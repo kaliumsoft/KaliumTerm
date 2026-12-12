@@ -11,7 +11,41 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  version:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      previous: ${{ steps.version.outputs.previous }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Determine release tag
+        id: version
+        shell: bash
+        run: |
+          latest_version=$(git tag --list |
+            sed -En 's/^v?((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$/\1/p' |
+            sort -V | tail -n 1)
+
+          next_tag=0.0.0
+          if [[ -n "$latest_version" ]]; then
+            patch=${latest_version##*.}
+            next_tag="${latest_version%.*}.$((patch + 1))"
+          fi
+
+          echo "tag=$next_tag" >> "$GITHUB_OUTPUT"
+          if [[ -n "$latest_version" ]]; then
+            previous_tag=$(git tag --list "$latest_version" "v$latest_version" | head -n 1)
+            echo "previous=$previous_tag" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    needs: version
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     strategy:
       matrix:
@@ -60,12 +94,14 @@ jobs:
       - name: Build release binary
         env:
           BINARY: ${{ matrix.binary }}
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
         run: |
           mkdir -p dist
+          flags="-X main.appVersion=$RELEASE_TAG"
           case "$RUNNER_OS" in
-            Windows) go build -ldflags=-H=windowsgui -o "dist/$BINARY" . ;;
-            macOS) CGO_ENABLED=1 go build -o "dist/$BINARY" . ;;
-            *) go build -o "dist/$BINARY" . ;;
+            Windows) go build -ldflags="$flags -H=windowsgui" -o "dist/$BINARY" . ;;
+            macOS) CGO_ENABLED=1 go build -ldflags="$flags" -o "dist/$BINARY" . ;;
+            *) go build -ldflags="$flags" -o "dist/$BINARY" . ;;
           esac
 
       - name: Download pinned terminal library
@@ -132,7 +168,7 @@ jobs:
 
   release:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-    needs: build
+    needs: [version, build]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -149,23 +185,14 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
+          PREVIOUS_TAG: ${{ needs.version.outputs.previous }}
         run: |
-          latest_version=$(git tag --list |
-            sed -En 's/^v?((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$/\1/p' |
-            sort -V | tail -n 1)
-
-          next_tag=0.0.0
-          if [[ -n "$latest_version" ]]; then
-            patch=${latest_version##*.}
-            next_tag="${latest_version%.*}.$((patch + 1))"
-          fi
-
           # GitHub's generated notes list only merged pull requests, so list the
           # commits since the previous release above them.
           range=$GITHUB_SHA
-          if [[ -n "$latest_version" ]]; then
-            previous_tag=$(git tag --list "$latest_version" "v$latest_version" | head -n 1)
-            range="$previous_tag..$GITHUB_SHA"
+          if [[ -n "$PREVIOUS_TAG" ]]; then
+            range="$PREVIOUS_TAG..$GITHUB_SHA"
           fi
           {
             echo "## Changes"
@@ -173,4 +200,4 @@ jobs:
             git log --no-merges --format='- %s (%h)' "$range"
           } > notes.md
 
-          gh release create "$next_tag" dist/* --target "$GITHUB_SHA" --notes-file notes.md --generate-notes
+          gh release create "$RELEASE_TAG" dist/* --target "$GITHUB_SHA" --notes-file notes.md --generate-notes

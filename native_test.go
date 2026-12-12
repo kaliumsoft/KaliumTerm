@@ -60,6 +60,15 @@ func TestNativeViewSmoke(t *testing.T) {
 		}
 	}
 
+	click("Menu")
+	if err := tt.ChooseMenuItem("About KyroTerm"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("Version " + appVersion) {
+		t.Fatal("About dialog did not show the build version")
+	}
+	click("OK")
+
 	// The connect dialog.
 	click("New connection")
 	for _, text := range []string{"Protocol", "Host or SSH config alias", "Uses your OpenSSH keys, agent and known hosts."} {

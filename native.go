@@ -63,6 +63,7 @@ type nativeApp struct {
 	prefs       terminalPrefs
 
 	sessionsOpen *ui.Signal[bool]
+	aboutOpen    *ui.Signal[bool]
 	// splitOpen shows the split dialog for splitReq; splitConnecting is set
 	// while a new session for it is being opened.
 	splitOpen       *ui.Signal[bool]
@@ -106,6 +107,7 @@ func newNativeApp(w *workspace, loadErr error) *nativeApp {
 		notice:       ui.NewSignal(""),
 		prefs:        terminalPrefsOf(data.Settings),
 		sessionsOpen: ui.NewSignal(false),
+		aboutOpen:    ui.NewSignal(false),
 		splitOpen:    ui.NewSignal(false),
 		closing:      ui.NewSignal[*tab](nil),
 		confirming:   ui.NewSignal[*confirmRequest](nil),
@@ -194,6 +196,9 @@ func (a *nativeApp) menu() *mygo.Menu {
 			{Role: mygo.RoleQuit},
 		}},
 		{Role: mygo.RoleEditMenu},
+		{Label: "Help", Submenu: []*mygo.MenuItem{
+			{Label: "About KyroTerm", Click: run(func() { a.aboutOpen.Set(true) })},
+		}},
 		{Label: "View", Submenu: []*mygo.MenuItem{
 			{Label: "Split side by side", Click: run(func() { a.splitActive("horizontal") })},
 			{Label: "Split top and bottom", Click: run(func() { a.splitActive("vertical") })},
@@ -592,6 +597,7 @@ func (a *nativeApp) view() {
 		})
 	})
 	a.sessionsDialog()
+	a.aboutDialog()
 	a.connectDialog()
 	a.splitDialog()
 	a.sftpDialog()
@@ -611,6 +617,7 @@ func (a *nativeApp) header() {
 			m.Item("Sessions").OnClick(func() { a.sessionsOpen.Set(true) })
 			m.Item("Library").OnClick(a.openLibrary)
 			m.Item("Settings…").OnClick(a.openSettings)
+			m.Item("About KyroTerm").OnClick(func() { a.aboutOpen.Set(true) })
 		}).Children(func() { ui.Text("≡").Style(iconGlyph) })
 		ui.Button("Library").Style(chipStyle).OnClick(a.openLibrary)
 		ui.Button("SFTP").Style(chipStyle).OnClick(a.openSFTP)
@@ -860,6 +867,20 @@ func (a *nativeApp) sessionBody(t *tab, focus bool) {
 			})
 		}
 	}
+}
+
+// appVersion is set by the release build to the published tag.
+var appVersion = "dev"
+
+func (a *nativeApp) aboutDialog() {
+	ui.Dialog(a.aboutOpen, func(panel ui.Element) {
+		panel.Label("About KyroTerm").Style(s.Width(320), s.Gap(10))
+		ui.Text("About KyroTerm").Style(titleStyle)
+		ui.Text("Version " + appVersion)
+		ui.Row().Style(buttonRow).Children(func() {
+			ui.PrimaryButton("OK").OnClick(func() { a.aboutOpen.Set(false) })
+		})
+	})
 }
 
 func (a *nativeApp) sessionsDialog() {
