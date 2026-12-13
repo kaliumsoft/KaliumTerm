@@ -847,6 +847,7 @@ func (a *nativeApp) sessionBody(t *tab, focus bool) {
 	{
 		if t.term != nil {
 			view := terminal.View(t.term).Style(terminalArea).Label("Session output")
+			view.DrawOver(func(p *ui.Painter, r ui.Rect) { drawCRT(p, r, t.prefs.Palette) })
 			if focus && t.info.Interactive {
 				view.Focus()
 			}

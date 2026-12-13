@@ -33,6 +33,29 @@ var terminalPalettes = []terminalPalette{
 	{"Monokai", "272822", "f8f8f2", "f8f8f0", "272822 f92672 a6e22e f4bf75 66d9ef ae81ff a1efe4 f8f8f2 75715e f92672 a6e22e f4bf75 66d9ef ae81ff a1efe4 f9f8f5"},
 	{"Solarized Dark", "002b36", "839496", "93a1a1", "073642 dc322f 859900 b58900 268bd2 d33682 2aa198 eee8d5 002b36 cb4b16 586e75 657b83 839496 6c71c4 93a1a1 fdf6e3"},
 	{"Solarized Light", "fdf6e3", "657b83", "586e75", "073642 dc322f 859900 b58900 268bd2 d33682 2aa198 eee8d5 002b36 cb4b16 586e75 657b83 839496 6c71c4 93a1a1 fdf6e3"},
+	{"CRT Green", "041309", "77ff94", "baffc4", "12361e 88ef95 54dc72 b1ffa0 41ba69 74d888 75f5aa 94fca4 398853 a4ffab 74ff87 d7ffc1 6be69c 96f8ad 9dffcd e2ffe6"},
+	{"CRT Amber", "190e03", "ffbc55", "ffdf95", "462706 ff9442 eead45 ffce65 d38e39 ed994f ffb970 ffc578 a86b28 ffb668 ffc35b ffe092 ffad53 ffc181 ffd696 fff0c0"},
+}
+
+// Paint above the terminal rows so selection and mouse coordinates stay unchanged.
+func drawCRT(p *ui.Painter, r ui.Rect, scheme string) {
+	var glow s.Color
+	switch scheme {
+	case "CRT Green":
+		glow = s.RGBA(65, 255, 108, 0.055)
+	case "CRT Amber":
+		glow = s.RGBA(255, 157, 32, 0.065)
+	default:
+		return
+	}
+	p.FillRadialGradient(r, ui.RadialGradient{Stops: []ui.GradientStop{
+		{Color: glow},
+		{At: 0.62, Color: glow.Alpha(0)},
+		{At: 1, Color: s.RGBA(0, 0, 0, 0.32)},
+	}}, 0)
+	for y := float32(2); y+1 <= r.H; y += 3 {
+		p.Fill(ui.Rect{X: r.X, Y: r.Y + y, W: r.W, H: 1}, s.RGBA(0, 0, 0, 0.18), 0)
+	}
 }
 
 // paletteNamed returns the color scheme of that name, or Default Dark.

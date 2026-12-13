@@ -394,7 +394,8 @@ func terminalPreview(prefs terminalPrefs) {
 		ui.Row().Style(s.Height(font.Size*1.3*font.LineHeight), s.Align(s.Center)).Children(fn)
 	}
 	ui.Column().Label("Preview").Style(previewStyle, s.Background(s.Hex("#"+palette.Background)), s.Font(font.Family),
-		s.FontSize(font.Size), s.TextColor(fg)).Children(func() {
+		s.FontSize(font.Size), s.TextColor(fg)).
+		DrawOver(func(p *ui.Painter, r ui.Rect) { drawCRT(p, r, palette.Name) }).Children(func() {
 		line(func() {
 			text("user@kyroterm", colors[2])
 			text(":", fg)
