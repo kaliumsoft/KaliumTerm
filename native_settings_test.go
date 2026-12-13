@@ -111,7 +111,9 @@ func TestSettingsWindow(t *testing.T) {
 	}
 
 	// Open links: a Ctrl+click opens a web link only while it is on.
-	opens := func() bool { return !a.terminalOptions(a.prefs, nil).OpenLink("https://example.com") }
+	opens := func() bool {
+		return !(&tab{prefs: a.prefs}).terminalOptions(a.prefs, nil).OpenLink("https://example.com")
+	}
 	if !opens() {
 		t.Fatal("links do not open by default")
 	}
@@ -132,6 +134,34 @@ func TestSettingsWindow(t *testing.T) {
 		t.Fatalf("parity saved as %q", got)
 	}
 
+	session := &tab{info: sessionInfo{Title: "Test session"}, override: ui.NewSignal[*Settings](nil), prefs: a.prefs}
+	a.openSettingsFor(session)
+	tt.Frame()
+	if tt.HasText("Serial") || tt.HasText("Interface theme") {
+		t.Fatal("global settings visible in session")
+	}
+	click("CRT Amber")
+	tt.Frame()
+	if session.prefs.Palette != "CRT Amber" || saved().ColorScheme != "Dracula" {
+		t.Fatalf("session %q global %q", session.prefs.Palette, saved().ColorScheme)
+	}
+	click("Terminal")
+	tt.Frame()
+	click("Open links")
+	tt.Frame()
+	if !session.prefs.OpenLinks || saved().OpenLinks {
+		t.Fatal("session link setting leaked")
+	}
+	click("Use global settings")
+	tt.Frame()
+	if session.override.Peek() != nil || session.prefs != a.prefs {
+		t.Fatal("failed to restore global settings")
+	}
+	a.openSettings()
+	tt.Frame()
+	if !tt.HasText("Serial") {
+		t.Fatal("global sections missing")
+	}
 	click("Close settings")
 	tt.Frame()
 	if a.settings.open.Peek() {

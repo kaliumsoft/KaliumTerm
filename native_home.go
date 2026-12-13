@@ -293,7 +293,7 @@ func (a *nativeApp) connectHost(id string) {
 // showGroups is the Show groups setting, which the home screen and the
 // Library share, kept across runs.
 func (a *nativeApp) showGroups() *ui.Signal[bool] {
-	return setting(a, func(s Settings) bool { return s.ShowGroups }, func(s *Settings, on bool) { s.ShowGroups = on })
+	return scopedSetting(a, nil, func(s Settings) bool { return s.ShowGroups }, func(s *Settings, on bool) { s.ShowGroups = on })
 }
 
 // groupHeading heads the cards of a group, or of the hosts in none.

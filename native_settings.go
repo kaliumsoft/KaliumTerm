@@ -52,6 +52,7 @@ func localShellChoices() []string {
 // settingsState is the state of the Settings window, a window of its own
 // that can be moved away from the terminals it changes.
 type settingsState struct {
+	target  *ui.Signal[*tab]
 	open    *ui.Signal[bool]
 	section *ui.Signal[string]
 	problem *ui.Signal[string]
@@ -60,11 +61,18 @@ type settingsState struct {
 }
 
 func newSettingsState() *settingsState {
-	return &settingsState{open: ui.NewSignal(false), section: ui.NewSignal(settingsSections[0]), problem: ui.NewSignal("")}
+	return &settingsState{target: ui.NewSignal[*tab](nil), open: ui.NewSignal(false), section: ui.NewSignal(settingsSections[0]), problem: ui.NewSignal("")}
 }
 
 // openSettings opens the Settings window, or brings it to the front.
-func (a *nativeApp) openSettings() {
+func (a *nativeApp) openSettings() { a.openSettingsFor(nil) }
+
+func (a *nativeApp) openSettingsFor(t *tab) {
+	if a.settings.target.Peek() != t {
+		a.settings.section.Set(settingsSections[0])
+		a.settings.target.Set(t)
+		a.settings.problem.Set("")
+	}
 	st := a.settings
 	if st.window != nil {
 		st.window.Show()
@@ -115,13 +123,36 @@ func (a *nativeApp) saveSettings(edit func(*Settings)) bool {
 	return true
 }
 
+func (a *nativeApp) currentSettings(t *tab) Settings {
+	if t != nil {
+		if local := t.override.Get(); local != nil {
+			return *local
+		}
+	}
+	return a.data.Get().Settings
+}
+
 // setting returns the signal of a control of one setting: it holds the
 // saved value, and a change to it is saved, or undone when it cannot be.
 func setting[T comparable](a *nativeApp, get func(Settings) T, set func(*Settings, T)) *ui.Signal[T] {
-	value := ui.NewSignal(get(a.data.Peek().Settings))
-	ui.Watch(func() T { return get(a.data.Get().Settings) }, func(saved, _ T) { value.Set(saved) })
+	return scopedSetting(a, a.settings.target.Peek(), get, set)
+}
+
+func scopedSetting[T comparable](a *nativeApp, t *tab, get func(Settings) T, set func(*Settings, T)) *ui.Signal[T] {
+	read := func() T { return get(a.currentSettings(t)) }
+	value := ui.NewSignal(ui.Untrack(read))
+	ui.Watch(read, func(saved, _ T) { value.Set(saved) })
 	ui.Watch(value.Get, func(v, _ T) {
-		if saved := get(a.data.Peek().Settings); v != saved && !a.saveSettings(func(s *Settings) { set(s, v) }) {
+		saved := ui.Untrack(read)
+		if v == saved {
+			return
+		}
+		if t != nil {
+			local := ui.Untrack(func() Settings { return a.currentSettings(t) })
+			set(&local, v)
+			t.override.Set(&local)
+			a.applyTab(t, terminalPrefsOf(local))
+		} else if !a.saveSettings(func(s *Settings) { set(s, v) }) {
 			value.Set(saved)
 		}
 	})
@@ -145,25 +176,35 @@ func (a *nativeApp) settingsView() {
 	}
 	ui.Column().Style(fillStyle, s.Background(s.Palette.Background)).Children(func() {
 		frame.titleBar(func() { ui.Text("Settings").Style(titleStyle); ui.Spacer() })
-		ui.Row().Style(settingsBody).Children(func() {
-			ui.Sidebar(st.section, func() {
-				for _, section := range settingsSections {
-					ui.SidebarItem(section, nil, section)
-				}
-			}).Label("Settings sections").Style(settingsSidebar)
-			ui.ScrollView().Style(settingsPane).Children(func() {
-				ui.DynamicOn(st.section.Get, func(section string) {
-					ui.Column().Style(settingsPage).Children(func() {
-						switch section {
-						case "Terminal":
-							a.terminalSettings()
-						case "Connections":
-							a.connectionSettings()
-						case "Serial":
-							a.serialSettings()
-						default:
-							a.appearanceSettings()
-						}
+		ui.DynamicOn(st.target.Get, func(t *tab) {
+			sections := settingsSections
+			if t != nil {
+				sections = settingsSections[:2]
+				ui.Row().Style(toolbarStyle).Children(func() {
+					ui.Text("Session settings · "+t.info.Title).Style(titleStyle, s.Grow(1), s.MinWidth(0))
+					ui.Button("Use global settings").OnClick(func() { t.override.Set(nil); a.applyTab(t, a.prefs) })
+				})
+			}
+			ui.Row().Style(settingsBody).Children(func() {
+				ui.Sidebar(st.section, func() {
+					for _, section := range sections {
+						ui.SidebarItem(section, nil, section)
+					}
+				}).Label("Settings sections").Style(settingsSidebar)
+				ui.ScrollView().Style(settingsPane).Children(func() {
+					ui.DynamicOn(st.section.Get, func(section string) {
+						ui.Column().Style(settingsPage).Children(func() {
+							switch section {
+							case "Terminal":
+								a.terminalSettings()
+							case "Connections":
+								a.connectionSettings()
+							case "Serial":
+								a.serialSettings()
+							default:
+								a.appearanceSettings()
+							}
+						})
 					})
 				})
 			})
@@ -179,20 +220,23 @@ func (a *nativeApp) settingsView() {
 }
 
 func (a *nativeApp) appearanceSettings() {
-	settingsHeading("Interface")
-	mode := setting(a, func(s Settings) int {
-		switch {
-		case s.UIFollowSystem:
-			return 2
-		case s.LightUI:
-			return 1
-		}
-		return 0
-	}, func(s *Settings, mode int) { s.UIFollowSystem, s.LightUI = mode == 2, mode == 1 })
-	settingRow("Theme", "The colors of the window around the terminals.", func() {
-		ui.Segmented(mode, themeModes...).Label("Interface theme")
-	})
+	t := a.settings.target.Peek()
+	if t == nil {
+		settingsHeading("Interface")
+		mode := setting(a, func(s Settings) int {
+			switch {
+			case s.UIFollowSystem:
+				return 2
+			case s.LightUI:
+				return 1
+			}
+			return 0
+		}, func(s *Settings, mode int) { s.UIFollowSystem, s.LightUI = mode == 2, mode == 1 })
+		settingRow("Theme", "The colors of the window around the terminals.", func() {
+			ui.Segmented(mode, themeModes...).Label("Interface theme")
+		})
 
+	}
 	settingsHeading("Terminal theme")
 	scheme := setting(a, func(s Settings) string { return paletteNamed(s.ColorScheme).Name },
 		func(s *Settings, name string) { s.ColorScheme = name })
@@ -221,7 +265,7 @@ func (a *nativeApp) appearanceSettings() {
 	settingSwitch("Ligatures", "Join symbols such as -> and != in fonts that have them, as Fira Code and Cascadia Code.", ligatures)
 
 	settingsHeading("Preview")
-	ui.DynamicOn(func() terminalPrefs { return terminalPrefsOf(a.data.Get().Settings) }, terminalPreview)
+	ui.DynamicOn(func() terminalPrefs { return terminalPrefsOf(a.currentSettings(t)) }, terminalPreview)
 }
 
 func (a *nativeApp) terminalSettings() {
@@ -251,6 +295,9 @@ func (a *nativeApp) terminalSettings() {
 		ui.NumberInput(scrollback, 0, 100_000, 1000).Label("Scrollback lines").Style(s.Width(140))
 	})
 
+	if a.settings.target.Peek() != nil {
+		return
+	}
 	settingsHeading("Sessions")
 	ask := setting(a, func(s Settings) bool { return !s.SkipCloseConfirm }, func(s *Settings, on bool) { s.SkipCloseConfirm = !on })
 	settingSwitch("Confirm closing", "Ask before closing a running session. Saved hosts can also skip it one by one.", ask)

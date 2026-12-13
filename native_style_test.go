@@ -42,3 +42,19 @@ func TestKeepNonWebLink(t *testing.T) {
 		}
 	}
 }
+
+func TestCRTGlass(t *testing.T) {
+	tt := ui.NewTester(func() {
+		ui.Box().Style(s.Width(32), s.Height(32), s.Background(s.Hex("#000000"))).DrawOver(func(p *ui.Painter, r ui.Rect) {
+			p.Fill(ui.Rect{X: 16, Y: 0, W: 1, H: 32}, s.Hex("#ffffff"), 0)
+			paintCRTGlass(p, r, s.Hex("#40ff70"), -1)
+		})
+	}, 32, 32)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+	img := tt.Image()
+	halo, gap := img.RGBAAt(17, 16), img.RGBAAt(22, 16)
+	if halo.G <= gap.G || halo.G <= halo.R {
+		t.Fatalf("expected green halo, got %v vs %v", halo, gap)
+	}
+}

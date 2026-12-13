@@ -4,10 +4,13 @@ import (
 	"io"
 	"net/url"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/egoist/mygo/plugins/terminal"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/shader"
 )
 
 // terminalPalette is a terminal color scheme of the settings: its
@@ -37,6 +40,32 @@ var terminalPalettes = []terminalPalette{
 	{"CRT Amber", "190e03", "ffbc55", "ffdf95", "462706 ff9442 eead45 ffce65 d38e39 ed994f ffb970 ffc578 a86b28 ffb668 ffc35b ffe092 ffad53 ffc181 ffd696 fff0c0"},
 }
 
+// Sample the rendered pane for phosphor bloom. Curve the scanlines and
+// reflections only, keeping glyphs on their original mouse targets.
+var crtGlass = sync.OnceValue(func() *shader.Shader {
+	return shader.MustCompile(`package main
+var Tint vec3
+var Sweep float
+
+func Fragment(dst vec4, pos vec2) vec4 {
+ size := rectSize()
+ uv := pos / size
+ q := uv*2-1
+ edge := dot(q,q)
+ base := backdropAt(pos).rgb
+ halo := backdropSample(clamp(pos+vec2(1.5,0),vec2(0.5),size-0.5)).rgb
+ halo += backdropSample(clamp(pos-vec2(1.5,0),vec2(0.5),size-0.5)).rgb
+ halo += backdropSample(clamp(pos+vec2(0,1.5),vec2(0.5),size-0.5)).rgb
+ halo += backdropSample(clamp(pos-vec2(0,1.5),vec2(0.5),size-0.5)).rgb
+ light := dot(halo,vec3(0.299,0.587,0.114))*0.25
+ scan := 0.94+0.09*cos((pos.y+q.x*q.x*q.y*2)*2.094395)
+ band := 1-smoothstep(0,0.12,abs(uv.y-Sweep))
+ glass := 1-0.30*smoothstep(0.55,2,edge)
+ phosphor := base + Tint*(0.024+light*0.42+band*0.025)
+ return vec4(min(vec3(1),phosphor*scan*glass),1)
+}`)
+})
+
 // Paint above the terminal rows so selection and mouse coordinates stay unchanged.
 func drawCRT(p *ui.Painter, r ui.Rect, scheme string) {
 	var glow s.Color
@@ -48,6 +77,16 @@ func drawCRT(p *ui.Painter, r ui.Rect, scheme string) {
 	default:
 		return
 	}
+	if p.Accelerated() {
+		sweep := float32(-1)
+		if !p.ReduceMotion() {
+			const period = 8 * time.Second
+			sweep = float32(p.Now().UnixNano()%int64(period))/float32(period)*1.3 - 0.15
+			p.AnimationFrameRate(24)
+		}
+		paintCRTGlass(p, r, glow, sweep)
+		return
+	}
 	p.FillRadialGradient(r, ui.RadialGradient{Stops: []ui.GradientStop{
 		{Color: glow},
 		{At: 0.62, Color: glow.Alpha(0)},
@@ -56,6 +95,11 @@ func drawCRT(p *ui.Painter, r ui.Rect, scheme string) {
 	for y := float32(2); y+1 <= r.H; y += 3 {
 		p.Fill(ui.Rect{X: r.X, Y: r.Y + y, W: r.W, H: 1}, s.RGBA(0, 0, 0, 0.18), 0)
 	}
+}
+
+func paintCRTGlass(p *ui.Painter, r ui.Rect, glow s.Color, sweep float32) {
+	tint := [3]float32{float32(glow.R) / 255, float32(glow.G) / 255, float32(glow.B) / 255}
+	crtGlass().Draw(p, r, shader.Options{Uniforms: map[string]any{"Tint": tint, "Sweep": sweep}})
 }
 
 // paletteNamed returns the color scheme of that name, or Default Dark.

@@ -23,6 +23,7 @@ type tab struct {
 	term             *terminal.Terminal
 	conn             *sessionConn
 	prefs            terminalPrefs
+	override         *ui.Signal[*Settings]
 	skipConfirm      bool
 	closed           *ui.Signal[bool]
 	command          *ui.Signal[string]
@@ -231,12 +232,16 @@ func (a *nativeApp) report(err error) {
 // start creates a session off the main thread, then shows it; done gets
 // the error, or nil.
 func (a *nativeApp) start(options sessionOptions, done func(info sessionInfo, err error)) {
+	a.startWithSettings(options, nil, done)
+}
+
+func (a *nativeApp) startWithSettings(options sessionOptions, override *Settings, done func(sessionInfo, error)) {
 	a.markUsed(options.HostID)
 	go func() {
 		info, err := a.w.createSession(options)
 		a.post(func() {
 			if err == nil {
-				a.register(info)
+				a.registerWithSettings(info, override)
 				a.notice.Set("")
 			}
 			done(info, err)
@@ -255,7 +260,7 @@ func (a *nativeApp) newLocalShell() {
 }
 
 func (a *nativeApp) duplicateSession(t *tab, newWindow bool) {
-	a.start(t.s.reconnect, func(info sessionInfo, err error) {
+	a.startWithSettings(t.s.reconnect, t.override.Peek(), func(info sessionInfo, err error) {
 		if err != nil {
 			a.report(err)
 			return
@@ -272,6 +277,10 @@ func (a *nativeApp) duplicateSession(t *tab, newWindow bool) {
 
 // register adds a tab for a session that the workspace created.
 func (a *nativeApp) register(info sessionInfo) *tab {
+	return a.registerWithSettings(info, nil)
+}
+
+func (a *nativeApp) registerWithSettings(info sessionInfo, override *Settings) *tab {
 	if t := a.tab(info.ID); t != nil {
 		return t
 	}
@@ -282,7 +291,8 @@ func (a *nativeApp) register(info sessionInfo) *tab {
 	t := &tab{id: info.ID, info: info, s: sess, skipConfirm: info.SkipCloseConfirm,
 		closed: ui.NewSignal(false), command: ui.NewSignal(""), sending: ui.NewSignal(false), findOpen: ui.NewSignal(false), undocked: ui.NewSignal(false)}
 	t.autoCloseSeconds = ui.NewSignal(0)
-	a.attachTerminal(t, a.prefs)
+	t.override = ui.NewSignal(override)
+	a.attachTerminal(t, a.tabPrefs(t))
 	a.detectSystem(sess)
 	a.tabs.Set(append(slices.Clone(a.tabs.Peek()), t))
 	if sess.done != nil {
@@ -309,7 +319,7 @@ func (a *nativeApp) attachTerminal(t *tab, prefs terminalPrefs) {
 	if a.loadErr != nil {
 		return
 	}
-	term, err := terminal.New(a.terminalOptions(prefs, t.conn))
+	term, err := terminal.New(t.terminalOptions(prefs, t.conn))
 	if err != nil {
 		a.report(fmt.Errorf("terminal for %s: %w", t.info.Title, err))
 		return
@@ -320,9 +330,9 @@ func (a *nativeApp) attachTerminal(t *tab, prefs terminalPrefs) {
 // terminalOptions are the options of a terminal of the window. Its links
 // follow the settings as they are when clicked, so that turning link
 // opening on or off needs no new terminal.
-func (a *nativeApp) terminalOptions(prefs terminalPrefs, conn io.ReadWriteCloser) terminal.Options {
+func (t *tab) terminalOptions(prefs terminalPrefs, conn io.ReadWriteCloser) terminal.Options {
 	options := prefs.options(conn)
-	options.OpenLink = func(link string) bool { return !a.prefs.OpenLinks || keepNonWebLink(link) }
+	options.OpenLink = func(link string) bool { return !t.prefs.OpenLinks || keepNonWebLink(link) }
 	return options
 }
 
@@ -336,7 +346,7 @@ func (a *nativeApp) remake(t *tab, prefs terminalPrefs) {
 		return
 	}
 	gate := newGatedConn(t.conn)
-	term, err := terminal.New(a.terminalOptions(prefs, gate))
+	term, err := terminal.New(t.terminalOptions(prefs, gate))
 	if err != nil {
 		a.report(fmt.Errorf("terminal for %s: %w", t.info.Title, err))
 		return
@@ -364,25 +374,38 @@ func (a *nativeApp) remake(t *tab, prefs terminalPrefs) {
 			t.term, t.prefs = term, prefs
 			_ = old.Close()
 			a.version.Update(func(v int) int { return v + 1 })
-			if t.prefs != a.prefs {
-				a.applyTab(t, a.prefs)
+			if wanted := a.tabPrefs(t); t.prefs != wanted {
+				a.applyTab(t, wanted)
 			}
 		})
 	}()
+}
+
+func (a *nativeApp) tabPrefs(t *tab) terminalPrefs {
+	if local := t.override.Peek(); local != nil {
+		return terminalPrefsOf(*local)
+	}
+	return a.prefs
 }
 
 // applyPrefs shows every terminal with the settings.
 func (a *nativeApp) applyPrefs(prefs terminalPrefs) {
 	a.prefs = prefs
 	for _, t := range a.tabs.Peek() {
-		a.applyTab(t, prefs)
+		if t.override.Peek() == nil {
+			a.applyTab(t, prefs)
+		}
 	}
 }
 
 // applyTab shows t's terminal with the settings; one being made again
 // takes them once made.
 func (a *nativeApp) applyTab(t *tab, prefs terminalPrefs) {
-	if t.term == nil || t.remaking {
+	if t.term == nil {
+		t.prefs = prefs
+		return
+	}
+	if t.remaking {
 		return
 	}
 	if !t.prefs.madeWith(prefs) {
@@ -426,6 +449,10 @@ func (a *nativeApp) requestClose(t *tab) {
 }
 
 func (a *nativeApp) closeTab(t *tab) {
+	if a.settings.target.Peek() == t {
+		a.closeSettings()
+		a.settings.target.Set(nil)
+	}
 	a.cancelAutoClose(t)
 	a.dock(t)
 	_ = a.w.closeSession(t.id)
@@ -484,7 +511,7 @@ func (a *nativeApp) reconnect(t *tab, failed func()) {
 				failed()
 				return
 			}
-			a.register(info)
+			a.registerWithSettings(info, t.override.Peek())
 			a.show(info.ID)
 			a.closeTab(t)
 		})
@@ -625,8 +652,8 @@ func (a *nativeApp) header() {
 		ui.Row().Style(tabStripStyle).Label("Sessions").Role(ui.RoleTabList).Children(func() {
 			ui.For(a.visibleTabs, func(t *tab) string { return t.id }, a.tabButton)
 		})
-		ui.ButtonBase().Label("New connection").Tooltip("New connection").Style(iconButton).
-			OnClick(func() { a.openConnectAs("SSH") }).Children(func() { ui.Text("+").Style(iconGlyph) })
+		ui.ButtonBase().Label("New connection").Tooltip("Open Library").Style(iconButton).
+			OnClick(func() { a.library.collection.Set("Hosts"); a.library.filter.Set(""); a.openLibrary() }).Children(func() { ui.Text("+").Style(iconGlyph) })
 		ui.Spacer()
 		ui.Show(func() bool { return a.tab(a.active.Get()) != nil }, func() {
 			ui.ButtonBase().Label("Layout").Tooltip("Split and layout").Style(iconButton).Menu(func(m *ui.Menu) {
@@ -675,6 +702,7 @@ func (a *nativeApp) tabMenu(t *tab) func(m *ui.Menu) {
 			m.Item("Find in terminal").OnClick(func() { a.findInTerminal(t) })
 			m.Separator()
 		}
+		m.Item("Session settings…").OnClick(func() { a.openSettingsFor(t) })
 		m.Item("Duplicate session").OnClick(func() { a.duplicateSession(t, false) })
 		m.Item("Duplicate in new window").OnClick(func() { a.duplicateSession(t, true) })
 		m.Separator()
@@ -764,6 +792,7 @@ func (a *nativeApp) undockedView(t *tab) {
 		t.frame.titleBar(func() {
 			statusDot(t.closed)
 			ui.Text(t.info.Title).Style(paneTitle, s.Grow(1), s.MinWidth(0))
+			ui.Button("Session settings").OnClick(func() { a.openSettingsFor(t) })
 			ui.Button("Dock").Label("Dock " + t.info.Title).OnClick(func() { a.dock(t) })
 		})
 		ui.Column().Style(paneStyle, s.Margin(0, 8, 8, 8)).Label(t.info.Title).Children(func() {

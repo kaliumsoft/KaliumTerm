@@ -67,10 +67,11 @@ Run the executable to open the KyroTerm window. Started from a terminal, it retu
 - **Its own title bar.** The tab strip drags the window, and KyroTerm draws the minimize, maximize and close buttons, as Termius does. macOS keeps its traffic lights.
 - **Panes without a header,** since the tab names the session. The pane you are typing in has an accent border. When a session ends, a strip at the bottom of its pane offers Reconnect and Close. The **◫** button at the end of the title bar splits side by side or top and bottom, or goes back to one pane. Splitting asks what goes in the new pane: another open session, a new local shell, or a new connection. Drag the divider to resize.
 - **Links.** Ctrl+click (Command+click on macOS) an http or https link in a terminal to open it in your browser. Other kinds of link do nothing. Turn this off with **Open links** in Settings → Terminal.
+- **Session settings.** Right-click a tab and choose **Session settings…** or use **Session settings** in a detached window. The first edit copies all current Appearance and Terminal preferences for that session, including clipboard permissions. Reconnects and duplicates inherit those preferences. Choose **Use global settings** to follow global changes again. Closing the session discards its overrides.
 - **A tab menu.** Right-click a tab to undock its session into a window of its own or dock it back, to reconnect an ended session, to change the layout, or to close it. Closing the undocked window also docks the session.
 - **A ≡ menu** with New local shell, Connect…, Sessions (a list of open sessions) and Library.
 - **Library and SFTP buttons.** **SFTP** lists your saved SSH hosts and open SSH sessions, with a search box. Click one to browse its files. **Quick connect** browses any other server: type `user@host` or an SSH config alias, and a port if needed.
-- **A + button** after the tabs. It opens the connect dialog for SSH, Telnet, Serial or SFTP.
+- **A + button** after the tabs. It opens **Library** on Hosts. Choose a saved host or **Quick connect…** for SSH, Telnet, Serial or SFTP.
 - **A menu bar with shortcuts:**
   - New local shell: Ctrl+Shift+T
   - Connect…: Ctrl+Shift+N
@@ -121,7 +122,7 @@ Import OpenSSH configuration from pasted text or a file. You can also import Win
 
 Open **Settings…** from the ≡ menu, or press Ctrl+, (Command+, on macOS). Settings opens in a window of its own, so you can move it off the terminals, or onto another screen, and watch them change. Opening it again brings that window to the front. Changes save and apply to open terminals at once. The window has four sections:
 
-- **Appearance:** interface theme (dark, light or match system), 16 terminal color schemes with a live preview (choose **CRT Green** or **CRT Amber** for scanlines, a soft phosphor tint and darker edges), font family, font size (10 to 32), line height and ligatures.
+- **Appearance:** interface theme (dark, light or match system), 16 terminal color schemes with a live preview (choose **CRT Green** or **CRT Amber** for scanlines, a soft phosphor tint and darker edges), font family, font size (10 to 32), line height and ligatures. With GPU acceleration, CRT themes add phosphor bloom, curved scanlines and a rolling refresh band. Reduced motion disables the band.
 - **Terminal:** cursor shape and blinking, scrollback, copy on select, right-click paste, and terminal type.
 - **Connections:** keepalive and the local shell.
 - **Serial:** default serial port options.

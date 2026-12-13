@@ -71,6 +71,10 @@ func TestNativeViewSmoke(t *testing.T) {
 
 	// The connect dialog.
 	click("New connection")
+	if !a.library.open.Peek() || a.library.collection.Peek() != "Hosts" {
+		t.Fatal("expected Hosts library")
+	}
+	click("Quick connect…")
 	for _, text := range []string{"Protocol", "Host or SSH config alias", "Uses your OpenSSH keys, agent and known hosts."} {
 		if !tt.HasText(text) {
 			t.Fatalf("connect dialog lacks %q: %q", text, tt.Texts())
@@ -85,13 +89,17 @@ func TestNativeViewSmoke(t *testing.T) {
 		t.Fatal("connect dialog stayed open")
 	}
 
-	// The SFTP chip opens the SFTP host picker; the + button opens SSH.
+	// The SFTP chip opens the SFTP host picker; the + button offers SSH through the library.
 	click("SFTP")
 	if !a.sftp.open.Peek() || a.connect.open.Peek() {
 		t.Fatalf("SFTP chip: picker open %v, connect open %v", a.sftp.open.Peek(), a.connect.open.Peek())
 	}
 	click("Close SFTP")
 	click("New connection")
+	if !a.library.open.Peek() || a.library.collection.Peek() != "Hosts" {
+		t.Fatal("expected Hosts library")
+	}
+	click("Quick connect…")
 	if a.connect.protocol.Peek() != "SSH" {
 		t.Fatalf("new connection protocol %q", a.connect.protocol.Peek())
 	}
@@ -183,7 +191,7 @@ func TestNativeViewSmoke(t *testing.T) {
 	if err := tt.RightClick("Local shell"); err != nil {
 		t.Fatal(err)
 	}
-	wantMenu := "Duplicate session,Duplicate in new window,-,Undock,-,Layout,-,Close"
+	wantMenu := "Session settings…,Duplicate session,Duplicate in new window,-,Undock,-,Layout,-,Close"
 	if tab := a.tab(info.ID); tab.term != nil {
 		wantMenu = "Copy,Paste,Select All,-,Find in terminal,-," + wantMenu
 	}

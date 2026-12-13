@@ -341,6 +341,7 @@ func (a *nativeApp) libraryDialog() {
 			})
 		})
 		ui.Row().Style(buttonRow).Children(func() {
+			ui.Button("Quick connect…").OnClick(func() { l.open.Set(false); a.openConnectAs("SSH") })
 			ui.Button("Close").Label("Close library").OnClick(func() { l.open.Set(false) })
 		})
 	})
