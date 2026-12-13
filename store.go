@@ -183,7 +183,7 @@ type Settings struct {
 
 func DefaultSettings() Settings {
 	return Settings{
-		ColorScheme: "Default Dark", FontSize: 14, LineHeight: 1, Ligatures: true, Scrollback: 40_000, TermType: "xterm-256color",
+		ColorScheme: "Flexoki Dark", FontSize: 14, LineHeight: 1, Ligatures: true, Scrollback: 40_000, TermType: "xterm-256color",
 		KeepaliveSecs: 60, Cursor: "Block", CursorBlink: true, BrightenBold: true, RightClickPaste: true, CopyOnSelect: true, OpenLinks: true,
 		Serial: DefaultSerialOptions(),
 	}

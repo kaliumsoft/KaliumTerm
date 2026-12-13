@@ -8,7 +8,7 @@ import (
 )
 
 func TestCRTScanlines(t *testing.T) {
-	for _, name := range []string{"CRT Green", "CRT Amber", "Default Dark"} {
+	for _, name := range []string{"CRT Green", "CRT Amber", "CRT DOS", "Default Dark"} {
 		palette := paletteNamed(name)
 		tt := ui.NewTester(func() {
 			ui.Box().Style(s.Width(100), s.Height(100), s.Background(s.Hex("#808080"))).
@@ -47,7 +47,7 @@ func TestCRTGlass(t *testing.T) {
 	tt := ui.NewTester(func() {
 		ui.Box().Style(s.Width(32), s.Height(32), s.Background(s.Hex("#000000"))).DrawOver(func(p *ui.Painter, r ui.Rect) {
 			p.Fill(ui.Rect{X: 16, Y: 0, W: 1, H: 32}, s.Hex("#ffffff"), 0)
-			paintCRTGlass(p, r, s.Hex("#40ff70"), -1)
+			paintCRTGlass(p, r, s.Hex("#40ff70"), -1, 0)
 		})
 	}, 32, 32)
 	t.Cleanup(tt.Close)

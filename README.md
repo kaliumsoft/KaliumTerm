@@ -122,7 +122,7 @@ Import OpenSSH configuration from pasted text or a file. You can also import Win
 
 Open **Settings…** from the ≡ menu, or press Ctrl+, (Command+, on macOS). Settings opens in a window of its own, so you can move it off the terminals, or onto another screen, and watch them change. Opening it again brings that window to the front. Changes save and apply to open terminals at once. The window has four sections:
 
-- **Appearance:** interface theme (dark, light or match system), 16 terminal color schemes with a live preview (choose **CRT Green** or **CRT Amber** for scanlines, a soft phosphor tint and darker edges), font family, font size (10 to 32), line height and ligatures. With GPU acceleration, CRT themes add phosphor bloom, curved scanlines and a rolling refresh band. Reduced motion disables the band.
+- **Appearance:** interface theme (dark, light or match system), 17 terminal color schemes with a live preview (choose **CRT Green**, **CRT Amber** or **CRT DOS** for scanlines, a soft phosphor tint and darker edges), font family, font size (10 to 32), line height and ligatures. With GPU acceleration, CRT themes add phosphor bloom, curved scanlines and a rolling refresh band. Reduced motion disables the band.
 - **Terminal:** cursor shape and blinking, scrollback, copy on select, right-click paste, and terminal type.
 - **Connections:** keepalive and the local shell.
 - **Serial:** default serial port options.

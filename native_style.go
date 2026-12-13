@@ -37,6 +37,7 @@ var terminalPalettes = []terminalPalette{
 	{"Solarized Dark", "002b36", "839496", "93a1a1", "073642 dc322f 859900 b58900 268bd2 d33682 2aa198 eee8d5 002b36 cb4b16 586e75 657b83 839496 6c71c4 93a1a1 fdf6e3"},
 	{"Solarized Light", "fdf6e3", "657b83", "586e75", "073642 dc322f 859900 b58900 268bd2 d33682 2aa198 eee8d5 002b36 cb4b16 586e75 657b83 839496 6c71c4 93a1a1 fdf6e3"},
 	{"CRT Green", "041309", "77ff94", "baffc4", "12361e 88ef95 54dc72 b1ffa0 41ba69 74d888 75f5aa 94fca4 398853 a4ffab 74ff87 d7ffc1 6be69c 96f8ad 9dffcd e2ffe6"},
+	{"CRT DOS", "0000aa", "aaaaaa", "aaaaaa", "000000 aa0000 00aa00 aa5500 0000aa aa00aa 00aaaa aaaaaa 555555 ff5555 55ff55 ffff55 5555ff ff55ff 55ffff ffffff"},
 	{"CRT Amber", "190e03", "ffbc55", "ffdf95", "462706 ff9442 eead45 ffce65 d38e39 ed994f ffb970 ffc578 a86b28 ffb668 ffc35b ffe092 ffad53 ffc181 ffd696 fff0c0"},
 }
 
@@ -46,6 +47,7 @@ var crtGlass = sync.OnceValue(func() *shader.Shader {
 	return shader.MustCompile(`package main
 var Tint vec3
 var Sweep float
+var Time float
 
 func Fragment(dst vec4, pos vec2) vec4 {
  size := rectSize()
@@ -61,8 +63,10 @@ func Fragment(dst vec4, pos vec2) vec4 {
  scan := 0.94+0.09*cos((pos.y+q.x*q.x*q.y*2)*2.094395)
  band := 1-smoothstep(0,0.12,abs(uv.y-Sweep))
  glass := 1-0.30*smoothstep(0.55,2,edge)
- phosphor := base + Tint*(0.024+light*0.42+band*0.025)
- return vec4(min(vec3(1),phosphor*scan*glass),1)
+ noise := fract(sin(dot(floor(pos),vec2(12.9898,78.233))+Time*43.0)*43758.5453)
+ flicker := 1+0.02*sin(Time*6.0)
+ phosphor := base + Tint*(0.024+light*0.42+band*0.025+noise*0.018)
+ return vec4(min(vec3(1),phosphor*scan*glass*flicker),1)
 }`)
 })
 
@@ -74,32 +78,39 @@ func drawCRT(p *ui.Painter, r ui.Rect, scheme string) {
 		glow = s.RGBA(65, 255, 108, 0.055)
 	case "CRT Amber":
 		glow = s.RGBA(255, 157, 32, 0.065)
+	case "CRT DOS":
+		glow = s.RGBA(120, 120, 255, 0.06)
 	default:
 		return
 	}
 	if p.Accelerated() {
-		sweep := float32(-1)
+		sweep, now := float32(-1), float32(0)
 		if !p.ReduceMotion() {
 			const period = 8 * time.Second
 			sweep = float32(p.Now().UnixNano()%int64(period))/float32(period)*1.3 - 0.15
+			now = float32(p.Now().UnixNano()%int64(time.Hour))/1e9
 			p.AnimationFrameRate(24)
 		}
-		paintCRTGlass(p, r, glow, sweep)
+		paintCRTGlass(p, r, glow, sweep, now)
 		return
 	}
 	p.FillRadialGradient(r, ui.RadialGradient{Stops: []ui.GradientStop{
 		{Color: glow},
 		{At: 0.62, Color: glow.Alpha(0)},
-		{At: 1, Color: s.RGBA(0, 0, 0, 0.32)},
+		{At: 0.86, Color: s.RGBA(0, 0, 0, 0.18)},
+		{At: 1, Color: s.RGBA(0, 0, 0, 0.45)},
 	}}, 0)
+	// Dim rim approximates the curved glass edge without a shader.
+	p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 2}, s.RGBA(0, 0, 0, 0.35), 0)
+	p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 2, W: r.W, H: 2}, s.RGBA(0, 0, 0, 0.35), 0)
 	for y := float32(2); y+1 <= r.H; y += 3 {
 		p.Fill(ui.Rect{X: r.X, Y: r.Y + y, W: r.W, H: 1}, s.RGBA(0, 0, 0, 0.18), 0)
 	}
 }
 
-func paintCRTGlass(p *ui.Painter, r ui.Rect, glow s.Color, sweep float32) {
+func paintCRTGlass(p *ui.Painter, r ui.Rect, glow s.Color, sweep, now float32) {
 	tint := [3]float32{float32(glow.R) / 255, float32(glow.G) / 255, float32(glow.B) / 255}
-	crtGlass().Draw(p, r, shader.Options{Uniforms: map[string]any{"Tint": tint, "Sweep": sweep}})
+	crtGlass().Draw(p, r, shader.Options{Uniforms: map[string]any{"Tint": tint, "Sweep": sweep, "Time": now}})
 }
 
 // paletteNamed returns the color scheme of that name, or Default Dark.
