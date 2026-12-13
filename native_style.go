@@ -88,7 +88,7 @@ func drawCRT(p *ui.Painter, r ui.Rect, scheme string) {
 		if !p.ReduceMotion() {
 			const period = 8 * time.Second
 			sweep = float32(p.Now().UnixNano()%int64(period))/float32(period)*1.3 - 0.15
-			now = float32(p.Now().UnixNano()%int64(time.Hour))/1e9
+			now = float32(p.Now().UnixNano()%int64(time.Hour)) / 1e9
 			p.AnimationFrameRate(24)
 		}
 		paintCRTGlass(p, r, glow, sweep, now)
