@@ -764,7 +764,14 @@ func (a *nativeApp) editorControl(r *editorRequest, f editorField) {
 		case spec.kind == "textarea":
 			ui.TextArea(f.text).Label(spec.label).Style(s.MinHeight(96), s.MaxHeight(220))
 		case spec.suggestions != nil:
-			suggestInput(f.text, spec.suggestions(a.data.Peek())).Label(spec.label)
+			// The list is made off the main thread: a serial port scan touches /dev.
+			options := ui.NewSignalFunc([]string(nil), slices.Equal[[]string])
+			c, data := ui.Current(), a.data.Peek()
+			go func() {
+				list := spec.suggestions(data)
+				c.Post(func() { options.Set(list) })
+			}()
+			suggestInput(f.text, options.Get).Label(spec.label)
 		default:
 			ui.TextInput(f.text).Password(spec.kind == "password").Label(spec.label)
 		}
@@ -810,14 +817,14 @@ func (a *nativeApp) referenceSelect(selected *ui.Signal[string], spec fieldSpec,
 // options below it: all of them on a click or Down, those containing what
 // is typed as the user types. ui.Combobox would put its last choice back
 // over a value typed that is not an option.
-func suggestInput(value *ui.Signal[string], options []string) *ui.TextInputElement {
+func suggestInput(value *ui.Signal[string], options func() []string) *ui.TextInputElement {
 	cb := ui.ComboboxBase(value)
 	cb.Input.Style(s.Padding(5, 10), s.Radius(6), s.Background(s.Palette.Surface), s.BorderWidth(1),
 		s.BorderColor(s.Palette.Border), s.MinHeight(30), s.Focused(s.BorderColor(s.Palette.Accent)))
 	cb.Popup(func(panel ui.Element) {
 		panel.Style(s.Padding(4), s.Radius(8), s.Background(s.Palette.Surface), s.BorderWidth(1),
 			s.BorderColor(s.Palette.Border), s.MaxHeight(280), s.Overflow(s.Scroll))
-		ui.For(func() []string { return matchingOptions(options, cb.Filter()) }, func(o string) string { return o }, func(o string) {
+		ui.For(func() []string { return matchingOptions(options(), cb.Filter()) }, func(o string) string { return o }, func(o string) {
 			cb.Item(o).Label(o).Style(s.Padding(5, 10), s.Radius(5), s.Checked(s.Background(s.Palette.SurfaceHover))).
 				Children(func() { ui.Text(o) })
 		})

@@ -144,6 +144,7 @@ func TestHomeScreen(t *testing.T) {
 			t.Fatalf("%s in group %q", h.Label, h.Group)
 		}
 	}
+	waitFor(t, tt, "the groups shown", func() bool { return a.data.Peek().Settings.ShowGroups })
 	if !a.data.Peek().Settings.ShowGroups || !tt.HasText("Prod · 1") || !tt.HasText("No group · 1") {
 		t.Fatalf("grouped view: %q", tt.Texts())
 	}
@@ -163,7 +164,7 @@ func TestHomeScreen(t *testing.T) {
 	if err := tt.Click("Show groups"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, tt, "groups off", func() bool { return !store.Snapshot().Settings.ShowGroups })
+	waitFor(t, tt, "groups off", func() bool { return !a.data.Peek().Settings.ShowGroups })
 	tt.Frame()
 	if tt.HasText("Prod · 1") {
 		t.Fatalf("groups still shown: %q", tt.Texts())
