@@ -164,7 +164,7 @@ func TestHomeScreen(t *testing.T) {
 	if err := tt.Click("Show groups"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, tt, "groups off", func() bool { return !store.Snapshot().Settings.ShowGroups })
+	waitFor(t, tt, "groups off", func() bool { return !a.data.Peek().Settings.ShowGroups })
 	tt.Frame()
 	if tt.HasText("Prod · 1") {
 		t.Fatalf("groups still shown: %q", tt.Texts())
