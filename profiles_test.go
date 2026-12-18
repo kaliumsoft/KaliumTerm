@@ -126,7 +126,7 @@ func TestSuggestInput(t *testing.T) {
 	group := ui.NewSignal("")
 	tt := ui.NewTester(func() {
 		ui.Column().Children(func() {
-			suggestInput(group, []string{"Prod", "Staging", "Lab"}).Label("Group")
+			suggestInput(group, func() []string { return []string{"Prod", "Staging", "Lab"} }).Label("Group")
 			ui.Button("Elsewhere")
 		})
 	}, 400, 400)

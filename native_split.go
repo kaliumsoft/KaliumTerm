@@ -94,12 +94,7 @@ func (a *nativeApp) splitDialog() {
 						a.placeSplit(t.id)
 					}).Children(func() {
 						ui.Text(t.info.Title).Style(s.Grow(1), s.MinWidth(0), s.MaxLines(1))
-						ui.Text(func() string {
-							if t.closed.Get() {
-								return "Exited"
-							}
-							return "Running"
-						}).Style(smallMuted)
+						ui.Text(func() string { return sessionState(t.closed.Get()) }).Style(smallMuted)
 					})
 				})
 			})

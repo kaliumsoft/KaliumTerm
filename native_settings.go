@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"os/exec"
@@ -110,17 +111,38 @@ func (a *nativeApp) closeSettings() {
 	a.settings.open.Set(false)
 }
 
-// saveSettings saves the settings as edit changes them, which shows them in
-// the open terminals; it reports whether they were saved.
-func (a *nativeApp) saveSettings(edit func(*Settings)) bool {
-	settings := a.w.snapshot().Settings // with what another window saved
-	edit(&settings)
-	if err := a.saveLibrary("settings", settings); err != nil {
-		a.settings.problem.Set("The settings could not be saved: " + err.Error())
-		return false
-	}
-	a.settings.problem.Set("")
-	return true
+// saveSettings saves the settings as edit changes them, off the main thread,
+// and then shows them in the open terminals. Saves run one after another, so
+// the last edit is the one kept. failed runs on the main thread when the save
+// did not happen.
+func (a *nativeApp) saveSettings(edit func(*Settings), failed func()) {
+	prev := a.settingsSaved
+	done := make(chan struct{})
+	a.settingsSaved = done
+	go func() {
+		defer close(done)
+		if prev != nil {
+			<-prev
+		}
+		settings := a.w.snapshot().Settings // with what another window saved
+		edit(&settings)
+		var data Data
+		raw, err := json.Marshal(settings)
+		if err == nil {
+			data, err = a.w.saveCollection("settings", raw)
+		}
+		a.post(func() {
+			if err != nil {
+				a.settings.problem.Set("The settings could not be saved: " + err.Error())
+				if failed != nil {
+					failed()
+				}
+				return
+			}
+			a.settings.problem.Set("")
+			a.data.Set(data)
+		})
+	}()
 }
 
 func (a *nativeApp) currentSettings(t *tab) Settings {
@@ -152,8 +174,8 @@ func scopedSetting[T comparable](a *nativeApp, t *tab, get func(Settings) T, set
 			set(&local, v)
 			t.override.Set(&local)
 			a.applyTab(t, terminalPrefsOf(local))
-		} else if !a.saveSettings(func(s *Settings) { set(s, v) }) {
-			value.Set(saved)
+		} else {
+			a.saveSettings(func(s *Settings) { set(s, v) }, func() { value.Set(ui.Untrack(read)) })
 		}
 	})
 	return value
@@ -316,9 +338,10 @@ func (a *nativeApp) connectionSettings() {
 	})
 
 	settingsHeading("Local terminal")
+	shells := localShellChoices()
 	shell := setting(a, func(s Settings) string { return s.LocalShell }, func(s *Settings, p string) { s.LocalShell = p })
 	settingRow("Shell", "The program a local shell runs; empty for the system's.", func() {
-		suggestInput(shell, localShellChoices()).Placeholder("System default").Label("Local shell").Style(s.Width(260))
+		suggestInput(shell, func() []string { return shells }).Placeholder("System default").Label("Local shell").Style(s.Width(260))
 	})
 }
 

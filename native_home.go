@@ -2,7 +2,6 @@ package main
 
 import (
 	"cmp"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
@@ -74,18 +73,29 @@ func hostTarget(h Host) string {
 // session logs, which name a host session by the host's label and its
 // destination, and from the connections of this run.
 func lastUsed(data Data, used map[string]time.Time) map[string]time.Time {
+	// Parse and index the log by title once; each host then reads its own entries.
+	type use struct {
+		at     time.Time
+		target string
+	}
+	byTitle := make(map[string][]use)
+	for _, entry := range data.Logs {
+		if started, err := time.Parse(time.RFC3339, entry.Started); err == nil {
+			byTitle[entry.Title] = append(byTitle[entry.Title], use{started, entry.Target})
+		}
+	}
 	last := make(map[string]time.Time, len(data.Hosts))
 	for _, h := range data.Hosts {
 		title := h.Label
 		if title == "" {
 			title = sshDestination(h.Username, h.Address)
 		}
-		for _, entry := range data.Logs {
-			if entry.Title != title || entry.Target != "" && !strings.HasSuffix(entry.Target, h.Address) {
+		for _, u := range byTitle[title] {
+			if u.target != "" && !strings.EqualFold(targetAddress(u.target), h.Address) {
 				continue
 			}
-			if started, err := time.Parse(time.RFC3339, entry.Started); err == nil && started.After(last[h.ID]) {
-				last[h.ID] = started
+			if u.at.After(last[h.ID]) {
+				last[h.ID] = u.at
 			}
 		}
 		if at, ok := used[h.ID]; ok && at.After(last[h.ID]) {
@@ -93,6 +103,24 @@ func lastUsed(data Data, used map[string]time.Time) map[string]time.Time {
 		}
 	}
 	return last
+}
+
+// targetAddress is the address of a session target such as "user@host",
+// "user@[2001:db8::1]:2222" or "host:22", without user, brackets or port.
+func targetAddress(target string) string {
+	if i := strings.LastIndex(target, "@"); i >= 0 {
+		target = target[i+1:]
+	}
+	if strings.HasPrefix(target, "[") {
+		if j := strings.Index(target, "]"); j > 0 {
+			return target[1:j]
+		}
+		return target
+	}
+	if strings.Count(target, ":") == 1 {
+		target = target[:strings.Index(target, ":")]
+	}
+	return target
 }
 
 // sortHosts orders hosts by: the most recently used first (never used
@@ -320,28 +348,19 @@ func (a *nativeApp) newGroup() {
 		if name == "" || len(name) > 120 {
 			return nil, fmt.Errorf("Enter a group name of up to 120 characters")
 		}
-		var data Data
-		moved := 0
+		chosen := make(map[string]bool)
 		for _, h := range a.w.snapshot().Hosts {
-			if on, _ := value["host:"+h.ID].(bool); !on {
-				continue
+			if on, _ := value["host:"+h.ID].(bool); on {
+				chosen[h.ID] = true
 			}
-			h.Group = name
-			raw, err := json.Marshal(h)
-			if err != nil {
-				return nil, err
-			}
-			if data, err = a.w.saveCollection("hosts", raw); err != nil {
-				return nil, err
-			}
-			moved++
 		}
-		if moved == 0 {
-			return nil, fmt.Errorf("Choose the hosts to put in the group")
+		data, err := a.w.setHostGroup(chosen, name)
+		if err != nil {
+			return nil, err
 		}
 		return func() {
 			a.data.Set(data)
-			a.saveSettings(func(s *Settings) { s.ShowGroups = true })
+			a.saveSettings(func(s *Settings) { s.ShowGroups = true }, nil)
 		}, nil
 	})
 }

@@ -30,7 +30,25 @@ func TestSettingsWindow(t *testing.T) {
 			t.Fatalf("click %q: %v (texts %q)", label, err, tt.Texts())
 		}
 	}
-	saved := func() Settings { t.Helper(); return store.Snapshot().Settings }
+	// settle waits for the settings save in flight and shows what it saved.
+	settle := func() {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for ch := a.settingsSaved; ch != nil; {
+			select {
+			case <-ch:
+				ch = nil
+			default:
+				if time.Now().After(deadline) {
+					t.Fatalf("the settings save did not finish")
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		}
+		tt.Frame()
+		main.Frame()
+	}
+	saved := func() Settings { t.Helper(); settle(); return store.Snapshot().Settings }
 
 	a.openSettings()
 	tt.Frame()
@@ -44,9 +62,14 @@ func TestSettingsWindow(t *testing.T) {
 	click("Dracula")
 	tt.Frame()
 	main.Frame()
+	waitFor(t, tt, "the color scheme saved", func() bool { return saved().ColorScheme == "Dracula" })
 	if got := saved().ColorScheme; got != "Dracula" {
 		t.Fatalf("color scheme saved as %q", got)
 	}
+	waitFor(t, tt, "the terminals take it", func() bool {
+		main.Frame()
+		return a.prefs.Palette == "Dracula" && tt.Checked("Dracula")
+	})
 	if a.prefs.Palette != "Dracula" || !tt.Checked("Dracula") {
 		t.Fatalf("terminals show %q; card checked %v", a.prefs.Palette, tt.Checked("Dracula"))
 	}

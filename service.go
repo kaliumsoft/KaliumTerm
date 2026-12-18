@@ -235,6 +235,34 @@ func (w *workspace) editCollection(method, collection, id string, body []byte) (
 	return w.store.Snapshot(), cleanupFailed, nil
 }
 
+// setHostGroup puts every host in chosen into group, in one save: either all
+// of them move or none does.
+func (w *workspace) setHostGroup(chosen map[string]bool, group string) (Data, error) {
+	if err := w.requireStore(); err != nil {
+		return Data{}, err
+	}
+	if len(chosen) == 0 {
+		return Data{}, failuref(http.StatusBadRequest, "Choose the hosts to put in the group")
+	}
+	err := w.store.Update(func(data *Data) error {
+		moved := 0
+		for i := range data.Hosts {
+			if chosen[data.Hosts[i].ID] {
+				data.Hosts[i].Group = group
+				moved++
+			}
+		}
+		if moved != len(chosen) {
+			return fmt.Errorf("a chosen host was removed meanwhile")
+		}
+		return nil
+	})
+	if err != nil {
+		return Data{}, failure(http.StatusBadRequest, err)
+	}
+	return w.store.Snapshot(), nil
+}
+
 // authorizeCredential reports whether id names a saved host, identity or
 // key, the only records with secrets.
 func (w *workspace) authorizeCredential(id string) error {

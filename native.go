@@ -70,11 +70,13 @@ type nativeApp struct {
 	splitOpen       *ui.Signal[bool]
 	splitReq        *splitRequest
 	splitConnecting bool
-	closing         *ui.Signal[*tab]
-	confirming      *ui.Signal[*confirmRequest]
-	editing         *ui.Signal[*editorRequest]
-	files           *ui.Signal[*filesRequest]
-	hostKey         *ui.Signal[*hostKeyRequest]
+	// settingsSaved is the last settings save; the next waits for it, so saves land in order.
+	settingsSaved chan struct{}
+	closing       *ui.Signal[*tab]
+	confirming    *ui.Signal[*confirmRequest]
+	editing       *ui.Signal[*editorRequest]
+	files         *ui.Signal[*filesRequest]
+	hostKey       *ui.Signal[*hostKeyRequest]
 	// scanKeys scans the keys of a host a connection did not trust.
 	scanKeys func(context.Context, hostKeyProblem) ([]scannedHostKey, error)
 	// resolveSSHTargets resolves the hosts a session's `ssh -G` arguments
@@ -684,12 +686,16 @@ func (a *nativeApp) tabButton(t *tab) {
 // statusDot is a session's state: green while it runs, grey once it has
 // ended. Assistive technology reads it as Running or Exited.
 func statusDot(closed *ui.Signal[bool]) {
-	ui.Box().Role(ui.RoleImage).Label(func() string {
-		if closed.Get() {
-			return "Exited"
-		}
-		return "Running"
-	}).Style(statusDotStyle, s.When(closed, s.Background(s.Palette.TextMuted)))
+	ui.Box().Role(ui.RoleImage).Label(func() string { return sessionState(closed.Get()) }).
+		Style(statusDotStyle, s.When(closed, s.Background(s.Palette.TextMuted)))
+}
+
+// sessionState is the word for a session that is running or has ended.
+func sessionState(closed bool) string {
+	if closed {
+		return "Exited"
+	}
+	return "Running"
 }
 
 // tabMenu is a session tab's secondary-click menu.
@@ -921,12 +927,7 @@ func (a *nativeApp) sessionsDialog() {
 		ui.For(a.tabs, func(t *tab) string { return t.id }, func(t *tab) {
 			ui.Row().Style(recordStyle).Children(func() {
 				ui.Text(t.info.Title).Style(s.Grow(1))
-				ui.Text(func() string {
-					if t.closed.Get() {
-						return "Exited"
-					}
-					return "Running"
-				}).Style(mutedText)
+				ui.Text(func() string { return sessionState(t.closed.Get()) }).Style(mutedText)
 				ui.Button("Open").Label("Open " + t.info.Title).OnClick(func() {
 					a.sessionsOpen.Set(false)
 					a.show(t.id)
