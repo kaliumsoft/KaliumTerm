@@ -17,6 +17,12 @@ sudo sh ./kyroterm-linux-amd64-install.sh
 
 The script installs the bundled executable at `/usr/local/bin/kyroterm`. To install just for your account, run `sh ./kyroterm-linux-amd64-install.sh --user` without `sudo`. This installs to `~/.local/bin/kyroterm`. Both modes install `libghostty-vt.so` beside the executable. Run `kyroterm` if the install directory is on your `PATH`. SSH and SFTP use system OpenSSH.
 
+### Updates
+
+Release builds check GitHub for a newer stable release at startup. KyroTerm asks before downloading and verifies the SHA-256 digest published by GitHub. Development builds skip the check.
+
+Linux installs retain their user or system scope. System updates require `pkexec`. On Windows, close KyroTerm before continuing in setup. On macOS, quit and drag the app from the mounted disk image to Applications. Standalone binaries update in place and require a writable directory. Restart to use the new version.
+
 ## Build
 
 Build with Go 1.27.3 or later, the minimum MyGo requires.
