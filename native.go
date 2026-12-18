@@ -143,6 +143,7 @@ func runNative(w *workspace, shutdown func()) error {
 			Content: ui.View(a.view),
 		}))
 		a.frame.track(a.win)
+		go checkUpdate(w.ctx, a.win)
 		if loadErr != nil {
 			go mygo.Dialog.Error("KyroTerm could not load its terminal", loadErr.Error()+"\n\nPut ghostty-vt.dll next to the executable, or connect to the internet once so that it can be downloaded.")
 		}
