@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>KyroTerm — native SSH, Telnet, Serial and SFTP terminal</title>
-<meta name="description" content="KyroTerm is a native desktop terminal workspace written in Go: SSH, Telnet, Serial, SFTP and local shells in tabs and split panes, with a host library and 14 color schemes.">
+<meta name="description" content="KyroTerm is a native desktop terminal workspace written in Go: SSH, Telnet, Serial, SFTP and local shells in tabs and split panes, with a host library and 17 color schemes.">
 <meta name="theme-color" content="#141729">
 <script>
   try { document.documentElement.dataset.theme = localStorage.getItem("theme") || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"); } catch (e) {}
@@ -114,11 +114,6 @@
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
           <h3>Secrets in your keychain</h3>
           <p>Passwords live in the operating system's credential store: Windows Credential Manager, the macOS Keychain (cgo builds), or Secret Service through <code>secret-tool</code> on Linux.</p>
-        </li>
-        <li class="card">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"/></svg>
-          <h3>Browser mode too</h3>
-          <p>Run <code>kyroterm --web</code> to serve the browser interface on a loopback URL, with xterm.js terminals and the same library.</p>
         </li>
       </ul>
     </div>
@@ -237,7 +232,7 @@ admin@build:~$</div><div class="scrim"></div>
   <section id="themes" class="section">
     <div class="wrap themes-inner">
       <div>
-        <h2>14 color schemes, applied live</h2>
+        <h2>17 color schemes, applied live</h2>
         <p class="section-lede">Settings opens in its own window. Pick a scheme, a font and a line height, and watch open terminals change as you go. Try one here.</p>
         <div class="swatches" role="radiogroup" aria-label="Terminal color scheme" id="swatches"></div>
       </div>
@@ -271,7 +266,7 @@ admin@build:~$</div><div class="scrim"></div>
   <section id="get-started" class="section">
     <div class="wrap">
       <h2>Get started</h2>
-      <p class="section-lede">Clone <a href="https://github.com/mbartsch/KyroTerm">the repository</a> and build with Go 1.27.3 or later. Until MyGo v1.0.0-beta.8 ships, the build also needs a patched MyGo checkout in <code>../mygo-local</code>; the README has the three commands. A plain build downloads libghostty-vt on first start. To run offline, put the library next to the executable.</p>
+      <p class="section-lede">Clone <a href="https://github.com/mbartsch/KyroTerm">the repository</a> and build with Go 1.27.3 or later. Until a MyGo release carries our patches, the build also needs a patched MyGo v1.0.0-beta.12 checkout in <code>../mygo-local</code>; the README has the commands. A plain build downloads libghostty-vt on first start. To run offline, put the library next to the executable.</p>
       <div class="steps">
         <div class="step">
           <h3><span class="num">1</span>Build</h3>
@@ -285,8 +280,7 @@ go test ./...</code></pre>
         <div class="step">
           <h3><span class="num">3</span>Run</h3>
 <pre class="code"><code>kyroterm              # native window
-kyroterm --foreground # keep the terminal attached
-kyroterm --web        # browser interface</code></pre>
+kyroterm --foreground # keep the terminal attached</code></pre>
         </div>
       </div>
     </div>

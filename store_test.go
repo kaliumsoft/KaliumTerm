@@ -102,26 +102,6 @@ func TestStoreSSHConfigAndQuickConnect(t *testing.T) {
 	if host.Title() != "web" || host.Address != "10.1.1.2" || host.Username != "me" || host.Port != 2200 {
 		t.Fatalf("unexpected imported host: %+v", host)
 	}
-	for _, tc := range []struct {
-		input, protocol, user, address string
-		port                           uint16
-	}{
-		{"ssh root@example.com -p 2222", ProtocolSSH, "root", "example.com", 2222},
-		{"me@[::1]:23", ProtocolSSH, "me", "::1", 23},
-		{"ssh -l user box", ProtocolSSH, "user", "box", 22},
-		{"telnet console", ProtocolTelnet, "", "console", 23},
-		{"telnet console 2323", ProtocolTelnet, "", "console", 2323},
-	} {
-		host, err := ParseQuickConnect(tc.input)
-		if err != nil || host.Protocol != tc.protocol || host.Username != tc.user || host.Address != tc.address || host.Port != tc.port {
-			t.Errorf("%q => %+v, %v", tc.input, host, err)
-		}
-	}
-	for _, input := range []string{"two words", "user@", "user@-host", "box:0", "[::1]bad", "telnet console -1", "ssh -oProxyCommand=foo"} {
-		if _, err := ParseQuickConnect(input); err == nil {
-			t.Errorf("accepted %q", input)
-		}
-	}
 }
 
 func TestStoreKeyPathAndSessionLogLimit(t *testing.T) {

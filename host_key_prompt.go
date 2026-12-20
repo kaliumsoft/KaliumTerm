@@ -203,6 +203,9 @@ func (w *workspace) scanForProblem(ctx context.Context, problem hostKeyProblem) 
 // keysForProblem keeps the scanned keys that match the key OpenSSH
 // reported the server sent, when it reported one.
 func keysForProblem(problem hostKeyProblem, keys []scannedHostKey) ([]scannedHostKey, error) {
+	if problem.Changed && problem.Fingerprint == "" {
+		return nil, failuref(http.StatusBadGateway, "OpenSSH did not report the key the server sent, so a changed key cannot be matched. Verify the new key independently, then edit the known hosts list.")
+	}
 	if problem.Fingerprint == "" {
 		return keys, nil
 	}

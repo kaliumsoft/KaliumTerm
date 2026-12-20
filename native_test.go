@@ -33,6 +33,50 @@ func TestTitleBarPreservesInputFocus(t *testing.T) {
 	}
 }
 
+func TestRenameTab(t *testing.T) {
+	w := &workspace{ctx: context.Background(), sessions: make(map[string]*session)}
+	a := newNativeApp(w, errNoTerminal)
+	tt := ui.NewTester(a.view, 1100, 700)
+	t.Cleanup(tt.Close)
+	tt.SetSystemMenus(true)
+	a.update(func() {
+		for _, id := range []string{"first", "second"} {
+			info := sessionInfo{ID: id, Title: id, Interactive: true}
+			w.sessions[id] = &session{info: info}
+			a.register(info)
+		}
+		a.show("second")
+	})
+	tt.Frame()
+	rename := func(title, next string) {
+		t.Helper()
+		if err := tt.RightClick(title); err != nil {
+			t.Fatal(err)
+		}
+		if err := tt.ChooseMenuItem("Rename tab…"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Type(next)
+	}
+	rename("first", "  Déploiement  ")
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if !tt.HasText("Close Déploiement") || !tt.HasText("Close second") || w.lookup("first").info.Title != "first" {
+		t.Fatalf("rename changed the wrong title: %q", tt.Texts())
+	}
+	rename("Déploiement", "discard")
+	if err := tt.Click("Cancel"); err != nil {
+		t.Fatal(err)
+	}
+	rename("Déploiement", "   ")
+	if err := tt.Click("Rename"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("Close first") {
+		t.Fatalf("blank name did not restore original title: %q", tt.Texts())
+	}
+}
+
 func TestNativeViewSmoke(t *testing.T) {
 	store, err := OpenStore(t.TempDir())
 	if err != nil {
@@ -191,7 +235,7 @@ func TestNativeViewSmoke(t *testing.T) {
 	if err := tt.RightClick("Local shell"); err != nil {
 		t.Fatal(err)
 	}
-	wantMenu := "Session settings…,Duplicate session,Duplicate in new window,-,Undock,-,Layout,-,Close"
+	wantMenu := "Rename tab…,Session settings…,Duplicate session,Duplicate in new window,-,Undock,-,Layout,-,Close"
 	if tab := a.tab(info.ID); tab.term != nil {
 		wantMenu = "Copy,Paste,Select All,-,Find in terminal,-," + wantMenu
 	}

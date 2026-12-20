@@ -14,12 +14,11 @@ type splitRequest struct {
 // splitActive splits the active session's pane. It asks what goes beside
 // it: another open session, a new local shell or a new connection.
 func (a *nativeApp) splitActive(orientation string) {
-	id := a.active.Peek()
-	if id == "" {
+	if t := a.target(); t == nil {
 		// Nothing to split; one session will show alone.
 		a.splitReq = nil
 	} else {
-		a.splitReq = &splitRequest{beside: id, orientation: orientation}
+		a.splitReq = &splitRequest{beside: t.id, orientation: orientation}
 	}
 	a.splitOpen.Set(true)
 }
@@ -89,11 +88,11 @@ func (a *nativeApp) splitDialog() {
 			ui.Text("Open sessions").Style(smallMuted)
 			ui.Column().Style(splitList).Children(func() {
 				ui.For(a.splitCandidates, func(t *tab) string { return t.id }, func(t *tab) {
-					ui.ButtonBase().Label("Use " + t.info.Title).Style(splitChoice).OnClick(func() {
+					ui.ButtonBase().Label(func() string { return "Use " + t.title.Get() }).Style(splitChoice).OnClick(func() {
 						a.splitOpen.Set(false)
 						a.placeSplit(t.id)
 					}).Children(func() {
-						ui.Text(t.info.Title).Style(s.Grow(1), s.MinWidth(0), s.MaxLines(1))
+						ui.Text(t.title).Style(s.Grow(1), s.MinWidth(0), s.MaxLines(1))
 						ui.Text(func() string { return sessionState(t.closed.Get()) }).Style(smallMuted)
 					})
 				})

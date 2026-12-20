@@ -81,7 +81,8 @@ func (c *sessionConn) push(data []byte) {
 	shown := c.display(data)
 	if len(c.pending)+len(shown) > connBacklog {
 		all := append(c.pending, shown...)
-		kept := safeCut(all[len(all)-connBacklog:])
+		// Drop down to half, so the next writes append instead of copying again.
+		kept := safeCut(all[len(all)-connBacklog/2:])
 		c.pending = append([]byte("\r\n"+discardedNotice), kept...)
 	} else {
 		c.pending = append(c.pending, shown...)
@@ -237,13 +238,15 @@ func (c *sessionConn) Close() error {
 func (c *sessionConn) handoff() *sessionConn {
 	next := &sessionConn{s: c.s, latin1: c.latin1, interactive: c.interactive}
 	next.cond = sync.NewCond(&next.mu)
+	// Lock order everywhere: writeMu, then the session's mu, then c.mu. A
+	// write echoing locally holds writeMu while it takes the session's.
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
 	c.s.mu.Lock()
 	defer c.s.mu.Unlock()
 	c.mu.Lock()
 	next.pending, next.lastCR, next.eof = c.pending, c.lastCR, c.eof
-	c.writeMu.Lock()
 	next.partial, c.partial = c.partial, nil
-	c.writeMu.Unlock()
 	c.pending, c.closed = nil, true
 	c.cond.Broadcast()
 	c.mu.Unlock()

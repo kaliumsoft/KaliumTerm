@@ -157,7 +157,7 @@ func TestSettingsWindow(t *testing.T) {
 		t.Fatalf("parity saved as %q", got)
 	}
 
-	session := &tab{info: sessionInfo{Title: "Test session"}, override: ui.NewSignal[*Settings](nil), prefs: a.prefs}
+	session := &tab{title: ui.NewSignal("Test session"), override: ui.NewSignal[*Settings](nil), prefs: a.prefs}
 	a.openSettingsFor(session)
 	tt.Frame()
 	if tt.HasText("Serial") || tt.HasText("Interface theme") {

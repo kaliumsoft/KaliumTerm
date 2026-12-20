@@ -293,9 +293,9 @@ func defaultStoreDir() (string, error) {
 // moveLegacyStoreDir renames the data folder saved before the app was renamed
 // to KyroTerm. It does nothing once dir exists and holds anything.
 func moveLegacyStoreDir(dir string) error {
-	if _, err := os.Lstat(dir); err == nil {
-		// os.Remove deletes only an empty folder, which would hide the old data.
-		if os.Remove(dir) != nil {
+	if info, err := os.Lstat(dir); err == nil {
+		// Only an empty real folder may be replaced; never remove a file or link.
+		if !info.IsDir() || os.Remove(dir) != nil {
 			return nil
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -364,11 +364,17 @@ func (s *Store) Snapshot() Data {
 func (s *Store) reload() error {
 	path := filepath.Join(s.dir, "data.json")
 	info, err := os.Stat(path)
-	if err != nil || (s.seen != nil && info.Size() == s.seen.Size() && info.ModTime().Equal(s.seen.ModTime())) {
+	if errors.Is(err, os.ErrNotExist) || (err == nil && s.seen != nil && info.Size() == s.seen.Size() && info.ModTime().Equal(s.seen.ModTime())) {
 		return nil
 	}
+	if err != nil {
+		return fmt.Errorf("read saved data at %s: %w", path, err)
+	}
 	disk, err := os.ReadFile(path)
-	if err != nil || bytes.Equal(disk, s.raw) {
+	if err != nil {
+		return fmt.Errorf("read saved data at %s: %w", path, err)
+	}
+	if bytes.Equal(disk, s.raw) {
 		s.seen = info
 		return nil
 	}
@@ -579,74 +585,6 @@ func parseConnectionPort(value string) (uint16, error) {
 		return 0, errors.New("port must be between 1 and 65535")
 	}
 	return uint16(port), nil
-}
-
-func ParseQuickConnect(text string) (Host, error) {
-	words := strings.Fields(text)
-	host := Host{ID: NewRecordID(), Protocol: ProtocolSSH, Port: DefaultSSHPort}
-	if len(words) > 0 && words[0] == "telnet" {
-		if len(words) < 2 || len(words) > 3 || strings.HasPrefix(words[1], "-") {
-			return Host{}, errors.New("enter telnet host [port]")
-		}
-		host.Protocol, host.Address, host.Port = ProtocolTelnet, words[1], DefaultTelnetPort
-		if len(words) == 3 {
-			port, err := parseConnectionPort(words[2])
-			if err != nil {
-				return Host{}, err
-			}
-			host.Port = port
-		}
-		return host, nil
-	}
-	if len(words) > 0 && words[0] == "ssh" {
-		words = words[1:]
-	}
-	var destination string
-	for len(words) > 0 {
-		word := words[0]
-		words = words[1:]
-		switch {
-		case word == "-p" && len(words) > 0:
-			port, err := parseConnectionPort(words[0])
-			if err != nil {
-				return Host{}, err
-			}
-			host.Port, words = port, words[1:]
-		case word == "-l" && len(words) > 0:
-			host.Username, words = words[0], words[1:]
-		case strings.HasPrefix(word, "-") || destination != "":
-			return Host{}, errors.New("enter a hostname or ssh [user@]host [-p port]")
-		default:
-			destination = word
-		}
-	}
-	if at := strings.LastIndexByte(destination, '@'); at >= 0 {
-		host.Username, destination = destination[:at], destination[at+1:]
-	}
-	var portText string
-	var hasPort bool
-	if inside, bracketed := strings.CutPrefix(destination, "["); bracketed {
-		address, tail, closed := strings.Cut(inside, "]")
-		portText, hasPort = strings.CutPrefix(tail, ":")
-		if !closed || (tail != "" && !hasPort) {
-			return Host{}, errors.New("invalid bracketed host")
-		}
-		destination = address
-	} else if strings.Count(destination, ":") == 1 {
-		destination, portText, hasPort = strings.Cut(destination, ":")
-	}
-	if hasPort {
-		port, err := parseConnectionPort(portText)
-		if err != nil {
-			return Host{}, err
-		}
-		host.Port = port
-	}
-	if destination == "" || strings.HasPrefix(destination, "-") || strings.ContainsAny(destination, "[]@") {
-		return Host{}, errors.New("enter an SSH host")
-	}
-	host.Address = destination
-	return host, nil
 }
 
 func (d Data) Groups() []string {

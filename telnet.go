@@ -183,12 +183,10 @@ type telnetConnection struct {
 	mu     sync.Mutex
 	proto  telnetProtocol
 	secret string
+	// login holds the first output, so a prompt split across reads is found.
+	login []byte
 	// afterCR is whether the last input written ended in CR.
 	afterCR bool
-}
-
-func openTelnet(ctx context.Context, address string, output io.Writer) (io.WriteCloser, func() error, error) {
-	return openTelnetWithOptions(ctx, address, output, telnetOptions{})
 }
 
 func openTelnetWithOptions(ctx context.Context, address string, output io.Writer, options telnetOptions) (io.WriteCloser, func() error, error) {
@@ -287,10 +285,15 @@ func (t *telnetConnection) receive(input []byte) error {
 	output, reply := t.proto.receive(input)
 	if len(output) != 0 {
 		// The existing client only checks the first display message.
-		if t.secret != "" && bytes.Contains(output, []byte("Password:")) {
-			reply = appendTelnetEscaped(reply, telnetLines([]byte(t.secret+"\n"), new(bool)))
+		if t.secret != "" {
+			t.login = append(t.login, output...)
+			if bytes.Contains(t.login, []byte("Password:")) {
+				reply = appendTelnetEscaped(reply, telnetLines([]byte(t.secret+"\n"), new(bool)))
+			}
+			if len(t.login) >= 1024 || bytes.Contains(t.login, []byte("Password:")) {
+				t.secret, t.login = "", nil // answer once, or give up on a long banner
+			}
 		}
-		t.secret = ""
 		if _, err := t.output.Write(output); err != nil {
 			return err
 		}

@@ -93,7 +93,8 @@ func TestSFTPFileOperations(t *testing.T) {
 	file := sftpString(nil, "/home/notes.txt")
 	directory := sftpString(nil, "/home/new")
 	open := append(append([]byte{}, file...), 0, 0, 0, 1, 0, 0, 0, 0)
-	create := append(append([]byte{}, file...), 0, 0, 0, 26, 0, 0, 0, 0)
+	part := sftpString(nil, "/home/notes.txt.kyroterm.part")
+	create := append(append([]byte{}, part...), 0, 0, 0, 26, 0, 0, 0, 0)
 	firstRead := binary.BigEndian.AppendUint64(append([]byte{}, handle...), 0)
 	firstRead = binary.BigEndian.AppendUint32(firstRead, sftpChunkSize)
 	secondRead := binary.BigEndian.AppendUint64(append([]byte{}, handle...), 5)
@@ -119,6 +120,7 @@ func TestSFTPFileOperations(t *testing.T) {
 		{sftpOpen, sftpHandle, create, handle},
 		{sftpWrite, sftpStatus, write, success},
 		{sftpClose, sftpStatus, handle, success},
+		{sftpRename, sftpStatus, sftpString(append([]byte{}, part...), "/home/notes.txt"), success},
 		{sftpMakeDir, sftpStatus, append(append([]byte{}, directory...), 0, 0, 0, 0), success},
 		{sftpRename, sftpStatus, sftpString(append([]byte{}, file...), "/home/new/notes.txt"), success},
 		{sftpRemove, sftpStatus, sftpString(nil, "/home/new/notes.txt"), success},

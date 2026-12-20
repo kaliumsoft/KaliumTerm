@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -75,11 +76,17 @@ func (w *workspace) listSessions() []sessionInfo {
 
 // createSession validates and resolves request, then starts its session.
 func (w *workspace) createSession(request sessionOptions) (sessionInfo, error) {
+	return w.openSession(request, false)
+}
+
+// openSession starts a session. replacing is a reconnect, whose ended
+// session leaves the limit once the new one is shown.
+func (w *workspace) openSession(request sessionOptions, replacing bool) (sessionInfo, error) {
 	prepared := request
 	if err := w.prepareSession(&prepared); err != nil {
 		return sessionInfo{}, failure(http.StatusBadRequest, err)
 	}
-	info, err := w.create(prepared, request)
+	info, err := w.create(prepared, request, replacing)
 	if err != nil {
 		return sessionInfo{}, failure(http.StatusServiceUnavailable, err)
 	}
@@ -139,7 +146,7 @@ func (w *workspace) reconnectSession(id string) (sessionInfo, error) {
 	if !closed {
 		return sessionInfo{}, failuref(http.StatusConflict, "Session is still running")
 	}
-	return w.createSession(previous.reconnect)
+	return w.openSession(previous.reconnect, true)
 }
 
 // Saved data.
@@ -166,10 +173,17 @@ func (w *workspace) saveCollection(collection string, raw []byte) (Data, error) 
 }
 
 // deleteRecord deletes a record and the secrets saved for it.
+// When the record is gone but a secret remains, it returns the new data
+// with errSecretKept; deleting again retries the cleanup.
 func (w *workspace) deleteRecord(collection, id string) (Data, error) {
-	data, _, err := w.editCollection(http.MethodDelete, collection, id, nil)
+	data, cleanupFailed, err := w.editCollection(http.MethodDelete, collection, id, nil)
+	if err == nil && cleanupFailed {
+		err = errSecretKept
+	}
 	return data, err
 }
+
+var errSecretKept = errors.New("record deleted, but a saved key file or credential could not be removed")
 
 // editCollection posts (body) or deletes (id) a record. cleanupFailed
 // reports a deleted record whose saved credential could not be removed.
@@ -179,7 +193,21 @@ func (w *workspace) editCollection(method, collection, id string, body []byte) (
 		return Data{}, false, err
 	}
 	decode := func(dst any) error { return decodeJSON(body, dst) }
+	var moved []string // hosts that now connect elsewhere
 	err = w.store.Update(func(data *Data) error {
+		moved = nil
+		before := slices.Clone(data.Hosts)
+		defer func() {
+			if method != http.MethodPost || collection != "hosts" {
+				return
+			}
+			for _, h := range data.Hosts {
+				if i := slices.IndexFunc(before, func(o Host) bool { return o.ID == h.ID }); i >= 0 &&
+					(!strings.EqualFold(before[i].Address, h.Address) || before[i].Port != h.Port || before[i].Protocol != h.Protocol) {
+					moved = append(moved, h.ID)
+				}
+			}
+		}()
 		if method == http.MethodDelete {
 			data.dropReferences(id)
 		}
@@ -216,12 +244,18 @@ func (w *workspace) editCollection(method, collection, id string, body []byte) (
 	if err != nil {
 		return Data{}, false, failure(http.StatusBadRequest, err)
 	}
+	// A saved password belongs to the destination it was typed for.
+	for _, id := range moved {
+		if err := setCredential(id, ""); err != nil {
+			cleanupFailed = true
+		}
+	}
 	if method == http.MethodDelete {
 		switch collection {
 		case "keys":
 			if keyPath, err := w.store.KeyPath(id); err == nil {
 				if err := os.Remove(keyPath); err != nil && !os.IsNotExist(err) {
-					return Data{}, false, failuref(http.StatusInternalServerError, "Key record deleted, but its private file could not be removed")
+					cleanupFailed = true
 				}
 			}
 			fallthrough
@@ -323,14 +357,39 @@ func (w *workspace) importPrivateKey(id string, pem []byte) error {
 	var err error
 	if len(pem) > 1<<20 {
 		err = fmt.Errorf("the private key exceeds 1 MiB")
-	} else if !strings.Contains(string(pem), "PRIVATE KEY-----") {
-		err = fmt.Errorf("expected a PEM or OpenSSH private key")
+	} else {
+		err = validatePrivateKey(pem)
 	}
 	if err == nil {
 		err = w.store.WriteKey(id, pem)
 	}
 	if err != nil {
 		return failure(http.StatusBadRequest, err)
+	}
+	return nil
+}
+
+// validatePrivateKey has the system OpenSSH read the whole key and derive its
+// public half. An encrypted key is accepted: its passphrase is not known here.
+func validatePrivateKey(pem []byte) error {
+	keygen, err := exec.LookPath("ssh-keygen")
+	if err != nil {
+		return errors.New("OpenSSH ssh-keygen is required to check the private key")
+	}
+	dir, err := os.MkdirTemp("", "kyroterm-key-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "key")
+	if err := os.WriteFile(path, pem, 0o600); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, keygen, "-y", "-P", "", "-f", path).CombinedOutput()
+	if err != nil && !strings.Contains(string(out), "passphrase") {
+		return errors.New("not a valid PEM or OpenSSH private key")
 	}
 	return nil
 }
@@ -469,9 +528,14 @@ func validRemotePath(remote string) bool {
 
 // withSFTP runs fn with an SFTP client over the system's ssh, which ends as
 // fn returns.
+const sftpIdleTimeout = 2 * time.Minute
+
 func (w *workspace) withSFTP(ctx context.Context, options sessionOptions, fn func(*sftpClient) error) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	// The transfer ends when the server answers nothing for sftpIdleTimeout.
+	idle := time.AfterFunc(sftpIdleTimeout, cancel)
+	defer idle.Stop()
 	batch := "yes"
 	if options.credentials != [3]string{} {
 		batch = "no"
@@ -503,14 +567,14 @@ func (w *workspace) withSFTP(ctx context.Context, options sessionOptions, fn fun
 	if err != nil {
 		return failuref(http.StatusBadGateway, "Could not open the SSH file subsystem: %s", err.Error())
 	}
+	client.onProgress = func() { idle.Reset(sftpIdleTimeout) }
 	if err := fn(client); err != nil {
 		return failure(http.StatusBadGateway, err)
 	}
 	return nil
 }
 
-// fileOperation prepares target, checks remote and runs fn over SFTP,
-// within the 15 minutes a transfer may take.
+// fileOperation prepares target, checks remote and runs fn over SFTP.
 func (w *workspace) fileOperation(ctx context.Context, target fileTarget, remote string, fn func(*sftpClient) error) error {
 	options, err := w.prepareFileTarget(target)
 	if err != nil {
@@ -519,8 +583,6 @@ func (w *workspace) fileOperation(ctx context.Context, target fileTarget, remote
 	if !validRemotePath(remote) {
 		return failuref(http.StatusBadRequest, "Invalid remote path")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
-	defer cancel()
 	return w.withSFTP(ctx, options, fn)
 }
 
