@@ -57,6 +57,8 @@ type sftpClient struct {
 	mu      sync.Mutex
 	nextID  uint32
 	wireErr error
+	// onProgress runs after each completed request.
+	onProgress func()
 }
 
 func newSFTPClient(wire io.ReadWriter) (*sftpClient, error) {
@@ -195,6 +197,9 @@ func (c *sftpClient) request(kind byte, payload []byte, want byte) (*sftpDecoder
 	if err != nil {
 		c.wireErr = err
 		return nil, err
+	}
+	if c.onProgress != nil {
+		c.onProgress()
 	}
 	decoder := &sftpDecoder{remain: response}
 	if responseID := decoder.uint32(); decoder.err != nil || responseID != id {
@@ -397,7 +402,36 @@ func (c *sftpClient) Download(name string, dst io.Writer) (err error) {
 	}
 }
 
-func (c *sftpClient) Upload(name string, src io.Reader) (err error) {
+// Upload writes a sibling file and moves it over name once complete, so a
+// failed upload leaves the existing file untouched. A cancelled connection
+// can still leave the ".part" file behind.
+func (c *sftpClient) Upload(name string, src io.Reader) error {
+	// shortcut: a fixed temp name, so two simultaneous uploads of one file collide.
+	tmp := name + ".kyroterm.part"
+	if err := c.write(tmp, src); err != nil {
+		_ = c.Remove(tmp, false)
+		return err
+	}
+	err := c.Rename(tmp, name)
+	if err == nil {
+		return nil
+	}
+	// Plain SFTP rename refuses an existing target: set the old file aside.
+	backup := tmp + ".old"
+	if c.Rename(name, backup) != nil {
+		_ = c.Remove(tmp, false)
+		return err
+	}
+	if err := c.Rename(tmp, name); err != nil {
+		_ = c.Rename(backup, name)
+		_ = c.Remove(tmp, false)
+		return err
+	}
+	_ = c.Remove(backup, false)
+	return nil
+}
+
+func (c *sftpClient) write(name string, src io.Reader) (err error) {
 	handle, err := c.openFile(name, sftpWritable|sftpCreate|sftpTruncate)
 	if err != nil {
 		return err

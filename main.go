@@ -209,9 +209,13 @@ func openProcess(ctx context.Context, program string, args []string, options ses
 	return input, func() error { defer cleanup(); return cmd.Wait() }, nil
 }
 
-func (w *workspace) create(options, request sessionOptions) (sessionInfo, error) {
+func (w *workspace) create(options, request sessionOptions, replacing bool) (sessionInfo, error) {
 	w.mu.Lock()
-	if len(w.sessions)+w.pending >= 24 {
+	limit := 24
+	if replacing {
+		limit++
+	}
+	if len(w.sessions)+w.pending >= limit {
 		w.mu.Unlock()
 		return sessionInfo{}, fmt.Errorf("session limit reached")
 	}
@@ -313,6 +317,25 @@ func (w *workspace) create(options, request sessionOptions) (sessionInfo, error)
 	return s.info, nil
 }
 
+// waitSessions waits, up to limit, for the stopped sessions to end and write
+// their logs.
+func (w *workspace) waitSessions(limit time.Duration) {
+	w.mu.Lock()
+	var done []chan struct{}
+	for _, s := range w.sessions {
+		done = append(done, s.done)
+	}
+	w.mu.Unlock()
+	timeout := time.After(limit)
+	for _, d := range done {
+		select {
+		case <-d:
+		case <-timeout:
+			return
+		}
+	}
+}
+
 func main() {
 	if runAskpass() {
 		return
@@ -332,7 +355,7 @@ func main() {
 		log.Fatal(err)
 	}
 	w := &workspace{ctx: ctx, sessions: make(map[string]*session), store: store}
-	if err := runNative(w, stop); err != nil {
+	if err := runNative(w, func() { stop(); w.waitSessions(5 * time.Second) }); err != nil {
 		showFatalError("KyroTerm could not start", err.Error())
 		log.Fatal(err)
 	}

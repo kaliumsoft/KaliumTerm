@@ -146,7 +146,7 @@ func TestServiceLibrary(t *testing.T) {
 	if count, err := w.importSSHConfig("Host one\n"); err != nil || count != 0 {
 		t.Fatalf("second import %d, %v", count, err)
 	}
-	if data, err = w.deleteRecord("keys", key); err != nil || len(data.Keys) != 0 {
+	if data, err = w.deleteRecord("keys", key); (err != nil && !errors.Is(err, errSecretKept)) || len(data.Keys) != 0 {
 		t.Fatalf("delete key: %v", err)
 	}
 	if path, _ := store.KeyPath(key); fileExists(path) {

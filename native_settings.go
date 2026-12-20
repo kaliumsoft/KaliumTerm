@@ -203,7 +203,7 @@ func (a *nativeApp) settingsView() {
 			if t != nil {
 				sections = settingsSections[:2]
 				ui.Row().Style(toolbarStyle).Children(func() {
-					ui.Text("Session settings · "+t.info.Title).Style(titleStyle, s.Grow(1), s.MinWidth(0))
+					ui.Text(func() string { return "Session settings · " + t.title.Get() }).Style(titleStyle, s.Grow(1), s.MinWidth(0))
 					ui.Button("Use global settings").OnClick(func() { t.override.Set(nil); a.applyTab(t, a.prefs) })
 				})
 			}

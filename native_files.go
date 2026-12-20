@@ -78,6 +78,7 @@ func (v *filesView) run(op func(ctx context.Context) error, done func(err error)
 func (v *filesView) browse(path string) {
 	v.generation++
 	generation := v.generation
+	v.prompt.Set(nil) // a pending confirmation names the folder being left
 	v.status.Set("Loading…")
 	v.entries.Set(nil)
 	var current string
@@ -187,11 +188,10 @@ func (v *filesView) upload() {
 				v.status.Set(err.Error())
 				return
 			}
-			dir := v.dir.Peek()
+			dir, remote := v.dir.Peek(), v.filePath(name)
 			v.ask(&filePrompt{message: "Upload " + name + " to " + dir + "? An existing file with the same name will be replaced.", ok: "Upload",
 				confirm: func(string) {
 					v.status.Set("Uploading " + name + "…")
-					remote := v.filePath(name)
 					v.act(func(ctx context.Context) error {
 						file, err := os.Open(local)
 						if err != nil {
@@ -294,6 +294,7 @@ func (v *filesView) rows(entries []sftpEntry, loading bool) {
 				ui.Button("Download").Label("Download " + name).OnClick(func() { v.download(name) })
 			}
 			ui.Button("Rename").Label("Rename " + name).OnClick(func() {
+				from := v.filePath(name)
 				v.ask(&filePrompt{message: "New name", name: name, asks: true, ok: "Rename", confirm: func(next string) {
 					if next == "" || next == name {
 						return
@@ -302,13 +303,13 @@ func (v *filesView) rows(entries []sftpEntry, loading bool) {
 						v.status.Set(err.Error())
 						return
 					}
-					from, to := v.filePath(name), v.filePath(next)
+					to := v.filePath(next)
 					v.act(func(ctx context.Context) error { return v.a.w.renameFile(ctx, v.request.target, from, to) })
 				}})
 			})
 			ui.Button("Delete").Label("Delete " + name).OnClick(func() {
+				remote, directory := v.filePath(name), entry.IsDir
 				v.ask(&filePrompt{message: "Delete " + name + " from the remote host?", ok: "Delete", confirm: func(string) {
-					remote, directory := v.filePath(name), entry.IsDir
 					v.act(func(ctx context.Context) error { return v.a.w.removeFile(ctx, v.request.target, remote, directory) })
 				}})
 			})

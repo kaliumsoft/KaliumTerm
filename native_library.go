@@ -519,7 +519,7 @@ func (a *nativeApp) recordActions(key string, r record, name, id string) []recor
 		button("Start", func() error { return a.connectFromLibrary(sessionOptions{RuleID: id}) })
 	case "snippets":
 		button("Run in active session", func() error {
-			t := a.tab(a.active.Peek())
+			t := a.target()
 			if t == nil {
 				return fmt.Errorf("Open a session first")
 			}
@@ -543,10 +543,22 @@ func (a *nativeApp) recordActions(key string, r record, name, id string) []recor
 		})
 	case "keys":
 		button("Import private key", func() error {
-			request := a.openEditor("Import private key", []fieldSpec{fieldOf("pem", "Private key", "textarea", nil)}, nil, func(value record) (func(), error) {
-				return nil, a.w.importPrivateKey(id, []byte(text(value["pem"])))
-			})
-			request.openFile = "pem"
+			open := func() {
+				request := a.openEditor("Import private key", []fieldSpec{fieldOf("pem", "Private key", "textarea", nil)}, nil, func(value record) (func(), error) {
+					return nil, a.w.importPrivateKey(id, []byte(text(value["pem"])))
+				})
+				request.openFile = "pem"
+			}
+			if a.w.store != nil {
+				if path, err := a.w.store.KeyPath(id); err == nil {
+					if _, err := os.Stat(path); err == nil {
+						a.ask(&confirmRequest{title: "Replace the saved private key?", message: "The current private key file is overwritten and cannot be recovered.",
+							ok: "Replace", destructive: true, onOK: open})
+						return nil
+					}
+				}
+			}
+			open()
 			return nil
 		})
 	}
@@ -598,11 +610,11 @@ func (a *nativeApp) recordActions(key string, r record, name, id string) []recor
 				return a.saveLibrary(key, kept)
 			}
 			data, err := a.w.deleteRecord(key, id)
-			if err != nil {
+			if err != nil && !errors.Is(err, errSecretKept) {
 				return err
 			}
 			a.data.Set(data)
-			return nil
+			return err
 		})})
 		return nil
 	})
@@ -634,19 +646,12 @@ func (a *nativeApp) verifyHostKeys(address string, portValue any) {
 				message: "Verify these fingerprints with the SSH server administrator before trusting them.\n\n" + strings.Join(lines, "\n"),
 				ok:      "Trust keys",
 				onOK: a.libraryAction(func() error {
-					var known []KnownHost
-					for _, key := range a.w.snapshot().KnownHosts {
-						if key.Host != keys[0].Host || key.Port != port {
-							known = append(known, key)
-						}
+					data, err := a.w.trustHostKeys(keys[0].Host, port, keys, true)
+					if err != nil {
+						return err
 					}
-					for _, key := range keys {
-						known = append(known, KnownHost{Host: key.Host, Port: port, Key: key.Key})
-					}
-					if known == nil {
-						known = []KnownHost{}
-					}
-					return a.saveLibrary("known_hosts", known)
+					a.data.Set(data)
+					return nil
 				}),
 			})
 		})

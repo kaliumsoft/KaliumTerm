@@ -65,7 +65,11 @@ func (a *nativeApp) sftpChoices(filter string) []sftpChoice {
 		if destination == "" {
 			continue
 		}
-		out = append(out, sftpChoice{key: "session:" + t.id, title: t.info.Title, detail: "Open session",
+		title, detail := t.title.Get(), "Open session"
+		if title != destination {
+			detail += " · " + destination
+		}
+		out = append(out, sftpChoice{key: "session:" + t.id, title: title, detail: detail,
 			connected: true, target: fileTarget{Destination: destination, Port: opts.Port}})
 	}
 	for _, h := range a.data.Get().Hosts {

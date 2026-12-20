@@ -114,7 +114,9 @@ func (w *workspace) readHostOS() map[string]hostOSRecord {
 	if err != nil || len(raw) > 1<<20 {
 		return systems
 	}
-	_ = json.Unmarshal(raw, &systems)
+	if json.Unmarshal(raw, &systems) != nil || systems == nil {
+		return map[string]hostOSRecord{} // malformed or `null`: start empty
+	}
 	return systems
 }
 
