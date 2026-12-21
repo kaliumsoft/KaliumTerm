@@ -25,15 +25,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      # go.mod replaces MyGo with ../mygo-local: beta.12 plus two patches.
-      - name: Set up patched MyGo
-        run: |
-          git clone --quiet --depth 1 --branch v1.0.0-beta.12 https://github.com/egoist/mygo.git ../mygo-local
-          # A tag can be moved; build only the reviewed commit.
-          test "$(git -C ../mygo-local rev-parse HEAD)" = 72c2188ea9563fe1d226d68a096395be4a1d74c9
-          git -C ../mygo-local apply "$PWD/patches/mygo-beta12-terminal-edit.patch"
-          git -C ../mygo-local apply "$PWD/patches/mygo-beta12-window-focus.patch"
-
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod

@@ -159,7 +159,7 @@ func runNative(w *workspace, shutdown func()) error {
 				e.PreventDefault()
 			}
 		})
-		go checkUpdate(w.ctx, a.win)
+		go checkUpdate(w.ctx, a.win, false)
 		if loadErr != nil {
 			go mygo.Dialog.Error("KyroTerm could not load its terminal", loadErr.Error()+"\n\nPut ghostty-vt.dll next to the executable, or connect to the internet once so that it can be downloaded.")
 		}
@@ -756,10 +756,9 @@ func sessionState(closed bool) string {
 
 // tabMenu is a session tab's secondary-click menu.
 func (a *nativeApp) tabMenu(t *tab) func(m *ui.Menu) {
-	ctx := ui.Current()
 	return func(m *ui.Menu) {
 		if t.term != nil {
-			t.term.EditMenu(m, ctx, t.info.Interactive && !t.closed.Peek())
+			t.term.EditMenu(m)
 			m.Separator()
 			m.Item("Find in terminal").OnClick(func() { a.findInTerminal(t) })
 			m.Separator()
@@ -892,7 +891,7 @@ func (a *nativeApp) layout(key layoutKey) {
 func (a *nativeApp) pane(t *tab, focus bool) {
 	// The tab names the session, so the pane has no header; the pane being
 	// typed in shows the accent.
-	ui.Column().Style(paneStyle, s.FocusWithin(paneFocused)).Label(t.title).Children(func() {
+	ui.Column().Style(paneStyle, s.FocusWithin(paneFocused)).Label(t.title).OnPressInside(func() { a.focused = t.id }).Children(func() {
 		a.paneBody(t, focus)
 		a.endedBar(t)
 	})
@@ -940,11 +939,8 @@ func (a *nativeApp) sessionBody(t *tab, focus bool) {
 		if t.term != nil {
 			view := terminal.View(t.term).Style(terminalArea).Label("Session output")
 			view.DrawOver(func(p *ui.Painter, r ui.Rect) { drawCRT(p, r, t.prefs.Palette) })
-			view.OnFocus(func(on bool) {
-				if on {
-					a.focused = t.id
-				}
-			})
+			// No view.OnFocus: it would replace the terminal's own focus handler
+			// and leave the cursor drawn hollow. The pane's press sets a.focused.
 			if focus && t.info.Interactive {
 				view.Focus()
 			}
@@ -977,10 +973,17 @@ var appVersion = "dev"
 
 func (a *nativeApp) aboutDialog() {
 	ui.Dialog(a.aboutOpen, func(panel ui.Element) {
-		panel.Label("About KyroTerm").Style(s.Width(320), s.Gap(10))
+		panel.Label("About KyroTerm").Style(dialogMedium)
 		ui.Text("About KyroTerm").Style(titleStyle)
 		ui.Text("Version " + appVersion)
+		ui.Text(buildInfo()).Style(mutedText)
+		ui.Text("License").Style(titleStyle)
+		ui.ScrollView().Style(s.MaxHeight(200)).Children(func() { ui.Text(licenseText).Style(mutedText) })
 		ui.Row().Style(buttonRow).Children(func() {
+			ui.Button("Check for updates").OnClick(func() {
+				a.aboutOpen.Set(false)
+				go checkUpdate(context.Background(), a.win, true)
+			})
 			ui.PrimaryButton("OK").OnClick(func() { a.aboutOpen.Set(false) })
 		})
 	})

@@ -69,15 +69,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # Use the same patched MyGo dependency as CI.
-      - name: Set up patched MyGo
-        run: |
-          git clone --quiet --depth 1 --branch v1.0.0-beta.12 https://github.com/egoist/mygo.git ../mygo-local
-          # A tag can be moved; build only the reviewed commit.
-          test "$(git -C ../mygo-local rev-parse HEAD)" = 72c2188ea9563fe1d226d68a096395be4a1d74c9
-          git -C ../mygo-local apply "$PWD/patches/mygo-beta12-terminal-edit.patch"
-          git -C ../mygo-local apply "$PWD/patches/mygo-beta12-window-focus.patch"
-
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
@@ -107,7 +98,7 @@ jobs:
       - name: Download pinned terminal library
         run: |
           platform="$(go env GOOS)-$(go env GOARCH)"
-          manifest=../mygo-local/plugins/terminal/mygo-plugin.json
+          manifest="$(go list -m -f '{{.Dir}}' github.com/egoist/mygo)/plugins/terminal/mygo-plugin.json"
           library=$(jq -ce --arg platform "$platform" '.libraries[] | select(.name == "libghostty-vt") | .files[$platform]' "$manifest")
           name=$(jq -er '.name' <<< "$library")
           mkdir -p package-input
