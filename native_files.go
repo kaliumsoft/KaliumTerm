@@ -1,321 +1,938 @@
 package main
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// filesRequest opens the SFTP files dialog for a host.
-type filesRequest struct {
-	target fileTarget
-	title  string
+// filesWindow is the two-pane file manager, after Norton Commander: this
+// computer on the left and an SSH host on the right, in a window of its own.
+type filesWindow struct {
+	a       *nativeApp
+	target  fileTarget
+	title   string
+	window  *mygo.Window // nil in tests
+	frame   *windowFrame
+	c       *ui.Context
+	ctx     context.Context
+	cancel  context.CancelFunc
+	session *fileSession
+	alive   bool
+	closeOK bool // the user confirmed closing with transfers running
+
+	left, right *filePane
+	active      *ui.Signal[*filePane]
+	ratio       *ui.Signal[float32]
+
+	// prompt is the question shown; those asked meanwhile wait in prompts.
+	prompt  *ui.Signal[*filePrompt]
+	prompts []*filePrompt
+	answer  *ui.Signal[string]
+
+	jobs     []*transferJob // waiting to run
+	busy     *ui.Signal[bool]
+	queued   *ui.Signal[int]
+	progress *ui.Signal[transferProgress]
+	kind     *ui.Signal[transferKind]
+	result   *ui.Signal[string]
+	stopJob  context.CancelFunc
+	idle     chan struct{} // closed once the running job ended; nil without one
+}
+
+// filePrompt asks for a name or a decision. The first button is the default.
+// canceled runs when it closes without an answer.
+type filePrompt struct {
+	title, message string
+	asks           bool
+	secret         bool // what it asks for is a password
+	name           string
+	buttons        []fileButton
+	canceled       func()
+}
+
+type fileButton struct {
+	label  string
+	danger bool
+	run    func(name string)
+}
+
+type filePane struct {
+	v       *filesWindow
+	label   string
+	files   fileSystem
+	dir     string // the folder entries are of; "" before the first listing
+	path    *ui.Signal[string]
+	entries []sftpEntry
+	rows    *ui.Signal[[]sftpEntry] // entries sorted, after ".."
+	order   *ui.Signal[ui.SortOrder]
+	cursor  *ui.Signal[string]
+	placed  string // where point last put the cursor, for moved to tell from a click
+	marks   *ui.Set[string]
+	status  *ui.Signal[string]
+	table   *ui.TableElement[sftpEntry, string]
+	// generation counts listings, so that only the latest one shows.
+	generation int
 }
 
 func (a *nativeApp) openFiles(target fileTarget, title string) {
-	a.files.Set(&filesRequest{target: target, title: title})
-}
-
-// validateFilename accepts a single file or folder name.
-func validateFilename(name string) error {
-	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00") {
-		return fmt.Errorf("Enter a single file or folder name")
-	}
-	return nil
-}
-
-// filePrompt is the question the files dialog asks in place: a name for a
-// new folder or a rename, or a confirmation.
-type filePrompt struct {
-	message string
-	// name is the field's first value, for prompts that ask for a name.
-	name    string
-	asks    bool
-	ok      string
-	confirm func(name string)
-}
-
-type filesView struct {
-	a       *nativeApp
-	request *filesRequest
-	dir     *ui.Signal[string]
-	path    *ui.Signal[string]
-	status  *ui.Signal[string]
-	entries *ui.Signal[[]sftpEntry]
-	prompt  *ui.Signal[*filePrompt]
-	answer  *ui.Signal[string]
-	// generation counts listings, so that a slow one shows only while it
-	// is the latest, and none once the dialog closed.
-	generation int
-	alive      bool
-	ctx        context.Context
-}
-
-func (v *filesView) filePath(name string) string {
-	return strings.TrimSuffix(v.dir.Peek(), "/") + "/" + name
-}
-
-// run does op off the main thread and then done on it, while the dialog
-// shows.
-func (v *filesView) run(op func(ctx context.Context) error, done func(err error)) {
-	c := ui.Current()
-	go func() {
-		err := op(v.ctx)
-		c.Post(func() {
-			if v.alive {
-				done(err)
+	for _, v := range a.files {
+		if v.target == target {
+			if v.window != nil {
+				v.window.Show()
+				v.window.Focus()
 			}
-		})
+			return
+		}
+	}
+	v := a.newFilesWindow(target, title)
+	a.files = append(a.files, v)
+	if a.win == nil { // no native app, as in tests: the caller shows v.view
+		return
+	}
+	v.frame = newWindowFrame(func() *mygo.Window { return v.window })
+	v.window = mygo.NewWindow(framed(mygo.WindowOptions{
+		Title: "SFTP · " + title, Width: 1100, Height: 700, MinWidth: 640, MinHeight: 360,
+		Content: ui.View(v.view),
+	}))
+	v.frame.track(v.window)
+	v.window.OnClose(func(e *mygo.CloseEvent) {
+		if v.closeBlocked() {
+			e.PreventDefault()
+		}
+	})
+	v.window.OnClosed(func() { a.update(v.closed) })
+}
+
+func (a *nativeApp) newFilesWindow(target fileTarget, title string) *filesWindow {
+	ctx, cancel := context.WithCancel(a.w.ctx)
+	v := &filesWindow{a: a, target: target, title: title, ctx: ctx, cancel: cancel, alive: true,
+		session: a.w.newFileSession(a.w.ctx, target), ratio: ui.NewSignal[float32](50),
+		prompt: ui.NewSignal[*filePrompt](nil), answer: ui.NewSignal(""),
+		busy: ui.NewSignal(false), queued: ui.NewSignal(0), progress: ui.NewSignal(transferProgress{}),
+		kind: ui.NewSignal(transferCopy), result: ui.NewSignal("")}
+	pane := func(label string, files fileSystem) *filePane {
+		return &filePane{v: v, label: label, files: files, path: ui.NewSignal(""),
+			rows: ui.NewSignalFunc([]sftpEntry(nil), nil), order: ui.NewSignal(ui.SortOrder{Column: "Name"}),
+			cursor: ui.NewSignal(""), marks: ui.NewSet[string](), status: ui.NewSignal("")}
+	}
+	v.left, v.right = pane("This computer", localFiles{}), pane(title, v.session)
+	v.active = ui.NewSignal(v.left)
+	v.session.secrets, v.session.ask = a.typedPasswords(target), v.askSecret
+	return v
+}
+
+// closed forgets the window and stops its transfers. The connection stays a
+// moment for the running one to remove its incomplete file.
+func (v *filesWindow) closed() {
+	if !v.alive {
+		return
+	}
+	v.alive = false
+	v.a.files = slices.DeleteFunc(v.a.files, func(o *filesWindow) bool { return o == v })
+	v.jobs = nil
+	v.cancel()
+	idle := v.idle
+	go func() {
+		if idle != nil {
+			select {
+			case <-idle:
+			case <-time.After(5 * time.Second):
+			}
+		}
+		v.session.Close()
 	}()
 }
 
-func (v *filesView) browse(path string) {
-	v.generation++
-	generation := v.generation
-	v.prompt.Set(nil) // a pending confirmation names the folder being left
-	v.status.Set("Loading…")
-	v.entries.Set(nil)
-	var current string
-	var entries []sftpEntry
-	v.run(func(ctx context.Context) error {
-		var err error
-		current, entries, err = v.a.w.listFiles(ctx, v.request.target, path)
-		return err
-	}, func(err error) {
-		if generation != v.generation {
-			return
+func (v *filesWindow) close() {
+	if v.window != nil {
+		v.window.Close()
+	} else if !v.closeBlocked() {
+		v.closed()
+	}
+}
+
+func (v *filesWindow) closeBlocked() bool {
+	if v.closeOK || v.a.quitOK || !v.busy.Peek() {
+		return false
+	}
+	v.ask(&filePrompt{title: "Stop the transfers?", message: "Files are still being transferred. Closing this window stops them.",
+		buttons: []fileButton{{label: "Close window", danger: true, run: func(string) { v.closeOK = true; v.close() }}}})
+	return true
+}
+
+// post runs fn on the main thread while the window is open.
+func (v *filesWindow) post(fn func()) {
+	v.c.Post(func() {
+		if v.alive {
+			fn()
 		}
-		if err != nil {
-			v.status.Set(err.Error())
-			return
-		}
-		v.dir.Set(current)
-		v.path.Set(current)
-		v.status.Set("")
-		v.entries.Set(entries)
 	})
 }
 
-// act runs a change of the remote files, then lists the folder again.
-func (v *filesView) act(op func(ctx context.Context) error) {
-	v.run(op, func(err error) {
-		if err != nil {
-			v.status.Set(err.Error())
-			return
-		}
-		v.browse(v.dir.Peek())
-	})
-}
-
-func (v *filesView) ask(p *filePrompt) {
+func (v *filesWindow) ask(p *filePrompt) {
+	if v.prompt.Peek() != nil {
+		v.prompts = append(v.prompts, p)
+		return
+	}
 	v.answer.Set(p.name)
 	v.prompt.Set(p)
 }
 
-func (v *filesView) download(name string) {
-	remote := v.filePath(name)
-	win := v.a.win
-	c := ui.Current()
+// Panes.
+
+func (p *filePane) other() *filePane {
+	if p == p.v.left {
+		return p.v.right
+	}
+	return p.v.left
+}
+
+// browse lists dir, with the cursor on the entry called on if it is there.
+func (p *filePane) browse(dir, on string) {
+	p.generation++
+	generation := p.generation
+	p.status.Set("Loading…")
 	go func() {
-		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: "Download " + name, DefaultPath: filepath.Base(strings.ReplaceAll(name, "\\", "/"))})
-		if err != nil || path == "" {
-			if err != nil {
-				c.Post(func() { v.status.Set(err.Error()) })
+		current, entries, err := p.files.list(dir)
+		p.v.post(func() {
+			if generation != p.generation {
+				return
 			}
+			if err != nil {
+				p.status.Set(err.Error())
+				return
+			}
+			p.status.Set("")
+			if current != p.dir {
+				p.marks.Clear()
+			}
+			p.dir, p.entries = current, entries
+			p.path.Set(current)
+			names := map[string]bool{"..": true}
+			for _, e := range entries {
+				names[e.Name] = true
+			}
+			for _, name := range p.marks.PeekKeys() {
+				if !names[name] {
+					p.marks.Delete(name)
+				}
+			}
+			p.sort()
+			if !names[on] {
+				on = ".."
+			}
+			p.point(on)
+		})
+	}()
+}
+
+func (p *filePane) refresh() { p.browse(p.dir, p.cursor.Peek()) }
+
+func (p *filePane) up() {
+	if p.dir == "" {
+		return
+	}
+	dir := p.files.parent(p.dir)
+	name := strings.TrimLeft(strings.TrimPrefix(p.dir, dir), `/\`)
+	p.browse(dir, name)
+}
+
+func (p *filePane) open(e sftpEntry) {
+	switch {
+	case e.Name == "..":
+		p.up()
+	case e.IsDir || e.isLink(): // a link to a file says so when listed
+		p.browse(p.files.join(p.dir, e.Name), "")
+	}
+}
+
+// sort shows the entries in the order chosen: folders first.
+func (p *filePane) sort() {
+	order := p.order.Peek()
+	rows := slices.Clone(p.entries)
+	slices.SortFunc(rows, func(a, b sftpEntry) int {
+		if a.IsDir != b.IsDir {
+			if a.IsDir {
+				return -1
+			}
+			return 1
+		}
+		n := 0
+		switch order.Column {
+		case "Size":
+			n = cmp.Compare(a.Size, b.Size)
+		case "Modified":
+			n = cmp.Compare(a.Modified, b.Modified)
+		}
+		if n == 0 {
+			n = cmp.Or(strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), strings.Compare(a.Name, b.Name))
+		}
+		if order.Descending {
+			n = -n
+		}
+		return n
+	})
+	p.rows.Set(append([]sftpEntry{{Name: "..", IsDir: true}}, rows...))
+}
+
+// chosen is what an action is for: the marked entries, else the one the
+// cursor is on.
+func (p *filePane) chosen() []sftpEntry {
+	var out []sftpEntry
+	for _, e := range p.entries {
+		if p.marks.PeekHas(e.Name) || p.marks.PeekLen() == 0 && e.Name == p.cursor.Peek() {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func (p *filePane) toggle(name string) {
+	if name != ".." && name != "" {
+		p.marks.Toggle(name)
+	}
+}
+
+func (p *filePane) index(name string) int {
+	return slices.IndexFunc(p.rows.Peek(), func(e sftpEntry) bool { return e.Name == name })
+}
+
+func (p *filePane) point(name string) {
+	if name != p.cursor.Peek() {
+		p.placed = name
+		p.cursor.Set(name)
+	}
+}
+
+// moved marks entries as the cursor moves by a click with Ctrl or Shift.
+func (p *filePane) moved(to, from string) {
+	placed := p.placed
+	p.placed = ""
+	if to == placed {
+		return
+	}
+	mods := p.v.c.Modifiers()
+	switch {
+	case mods&ui.Shift != 0:
+		i, k := p.index(from), p.index(to)
+		if i < 0 || k < 0 {
 			return
 		}
-		c.Post(func() { v.status.Set("Downloading " + name + "…") })
-		err = downloadTo(v.ctx, v.a.w, v.request.target, remote, path)
-		c.Post(func() {
-			if !v.alive {
-				return
+		for _, e := range p.rows.Peek()[min(i, k) : max(i, k)+1] {
+			if e.Name != ".." {
+				p.marks.Add(e.Name)
 			}
-			if err != nil {
-				v.status.Set(err.Error())
-				return
-			}
-			v.status.Set("Downloaded " + name)
-		})
-	}()
+		}
+	case mods&ui.Cmd != 0:
+		if p.marks.PeekLen() == 0 {
+			p.toggle(from)
+		}
+		p.toggle(to)
+	}
 }
 
-// downloadTo saves a remote file at path, replacing it only once the
-// download completed.
-func downloadTo(ctx context.Context, w *workspace, target fileTarget, remote, path string) error {
-	file, err := os.CreateTemp(filepath.Dir(path), ".kyroterm-download-*")
-	if err != nil {
-		return err
+func (p *filePane) key(k ui.KeyEvent) bool {
+	if k.Mods != 0 {
+		return false
 	}
-	temp := file.Name()
-	err = w.downloadFile(ctx, target, remote, file)
-	if closeErr := file.Close(); err == nil {
-		err = closeErr
+	switch k.Key {
+	case ui.KeyTab:
+		p.other().table.Rows.Focus()
+	case ui.KeyBackspace:
+		p.up()
+	case ui.KeyInsert:
+		name := p.cursor.Peek()
+		p.toggle(name)
+		if rows, i := p.rows.Peek(), p.index(name); i >= 0 && i+1 < len(rows) {
+			p.point(rows[i+1].Name)
+			p.table.Rows.ScrollTo(i+1, s.End)
+		}
+	default:
+		return false
 	}
-	if err == nil {
-		err = os.Rename(temp, path)
-	}
-	if err != nil {
-		_ = os.Remove(temp)
-	}
-	return err
+	return true
 }
 
-func (v *filesView) upload() {
-	win := v.a.win
-	c := ui.Current()
+// Actions.
+
+type fileAction struct {
+	key   ui.Key
+	label string
+	run   func()
+}
+
+func (v *filesWindow) actions() []fileAction {
+	return []fileAction{
+		{ui.KeyF2, "F2 Rename", v.rename},
+		{ui.KeyF3, "F3 Info", v.info},
+		{ui.KeyF5, "F5 Copy", func() { v.transfer(transferCopy) }},
+		{ui.KeyF6, "F6 Move", func() { v.transfer(transferMove) }},
+		{ui.KeyF7, "F7 New folder", v.newFolder},
+		{ui.KeyF8, "F8 Delete", v.delete},
+		{ui.KeyF10, "F10 Close", v.close},
+	}
+}
+
+// change runs an operation on p's folder and lists it again.
+func (p *filePane) change(op func() error, on string) {
 	go func() {
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "Upload file"})
-		c.Post(func() {
-			if !v.alive {
-				return
-			}
+		err := op()
+		p.v.post(func() {
 			if err != nil {
-				v.status.Set(err.Error())
+				p.status.Set(err.Error())
 				return
 			}
-			if len(paths) == 0 {
-				return
-			}
-			local := paths[0]
-			name := filepath.Base(local)
-			if err := validateFilename(name); err != nil {
-				v.status.Set(err.Error())
-				return
-			}
-			dir, remote := v.dir.Peek(), v.filePath(name)
-			v.ask(&filePrompt{message: "Upload " + name + " to " + dir + "? An existing file with the same name will be replaced.", ok: "Upload",
-				confirm: func(string) {
-					v.status.Set("Uploading " + name + "…")
-					v.act(func(ctx context.Context) error {
-						file, err := os.Open(local)
-						if err != nil {
-							return err
-						}
-						defer file.Close()
-						return v.a.w.uploadFile(ctx, v.request.target, remote, file)
-					})
-				}})
+			p.browse(p.dir, on)
 		})
 	}()
 }
 
-func (a *nativeApp) filesDialog() {
-	ui.DialogFor(a.files, func(request *filesRequest, panel ui.Element) {
-		panel.Label("SFTP · " + request.title).Style(dialogWide)
-		ctx, cancel := context.WithCancel(a.w.ctx)
-		v := &filesView{a: a, request: request, dir: ui.NewSignal("."), path: ui.NewSignal("."), status: ui.NewSignal("Loading…"),
-			entries: ui.NewSignalFunc([]sftpEntry(nil), nil), prompt: ui.NewSignal[*filePrompt](nil),
-			answer: ui.NewSignal(""), alive: true, ctx: ctx}
-		ui.OnCleanup(func() {
-			v.alive = false
-			v.generation++
-			cancel()
+func (v *filesWindow) rename() {
+	p := v.active.Peek()
+	dir, name := p.dir, p.cursor.Peek()
+	if dir == "" || name == ".." || p.index(name) < 0 {
+		return
+	}
+	v.ask(&filePrompt{title: "Rename", message: "New name", asks: true, name: name, buttons: []fileButton{{label: "Rename", run: func(next string) {
+		if next != name {
+			p.change(func() error { return renameEntry(p.files, dir, name, next) }, next)
+		}
+	}}}})
+}
+
+func (v *filesWindow) newFolder() {
+	p := v.active.Peek()
+	dir := p.dir
+	if dir == "" {
+		return
+	}
+	v.ask(&filePrompt{title: "New folder", message: "Folder name", asks: true, buttons: []fileButton{{label: "Create", run: func(name string) {
+		p.change(func() error {
+			if err := validateFilename(name); err != nil {
+				return err
+			}
+			return p.files.mkdir(p.files.join(dir, name))
+		}, name)
+	}}}})
+}
+
+// describe names one item, or counts several.
+func describe(items []sftpEntry) string {
+	if len(items) == 1 {
+		return items[0].Name
+	}
+	return fmt.Sprintf("%d items", len(items))
+}
+
+func (v *filesWindow) delete() {
+	p := v.active.Peek()
+	items := p.chosen()
+	if len(items) == 0 {
+		return
+	}
+	job := &transferJob{kind: transferDelete, from: p.files, fromDir: p.dir, items: items}
+	message := "Delete " + describe(items) + " from " + p.dir + " on " + p.label + "? Folders are deleted with everything in them. This cannot be undone."
+	v.ask(&filePrompt{title: "Delete", message: message, buttons: []fileButton{{label: "Delete", danger: true, run: func(string) { v.start(job) }}}})
+}
+
+func (v *filesWindow) transfer(kind transferKind) {
+	p := v.active.Peek()
+	v.offer(kind, p.files, p.dir, p.chosen(), p.other())
+}
+
+// offer asks before it copies or moves items from a folder to the one to shows.
+func (v *filesWindow) offer(kind transferKind, from fileSystem, dir string, items []sftpEntry, to *filePane) {
+	if len(items) == 0 || to.dir == "" {
+		return
+	}
+	verb := "Copy"
+	if kind == transferMove {
+		verb = "Move"
+	}
+	job := &transferJob{kind: kind, from: from, to: to.files, fromDir: dir, toDir: to.dir, items: items, conflict: v.conflict}
+	v.ask(&filePrompt{title: verb, message: verb + " " + describe(items) + " to " + to.dir + " on " + to.label + "?",
+		buttons: []fileButton{{label: verb, run: func(string) { v.start(job) }}}})
+}
+
+// draggedFiles are entries dragged from a pane, as they were at the start.
+type draggedFiles struct {
+	from  *filePane
+	dir   string
+	items []sftpEntry
+}
+
+// drag is what dragging a row takes along: the marked entries if it is one
+// of them, else its own.
+func (p *filePane) drag(row int) any {
+	rows := p.rows.Peek()
+	if row >= len(rows) || rows[row].Name == ".." {
+		return nil
+	}
+	items := []sftpEntry{rows[row]}
+	if p.marks.PeekHas(rows[row].Name) {
+		items = p.chosen()
+	}
+	return draggedFiles{p, p.dir, items}
+}
+
+// dropped offers to copy files dropped from another program to the host.
+func (p *filePane) dropped(names []string) {
+	folders := map[string][]sftpEntry{}
+	for _, name := range names {
+		e, err := localFiles{}.lstat(name)
+		if err == nil {
+			err = validateFilename(e.Name)
+		}
+		if err != nil {
+			p.status.Set(err.Error())
+			return
+		}
+		dir := filepath.Dir(name)
+		folders[dir] = append(folders[dir], e)
+	}
+	for dir, items := range folders {
+		p.v.offer(transferCopy, localFiles{}, dir, items, p)
+	}
+}
+
+// menu is an entry's secondary-click menu.
+func (p *filePane) menu(m *ui.Menu, e sftpEntry, _ int) {
+	v := p.v
+	v.active.Set(p)
+	p.point(e.Name)
+	// The menu is for the entry clicked, never for others marked before.
+	if !p.marks.PeekHas(e.Name) {
+		p.marks.Clear()
+	}
+	if e.IsDir || e.isLink() {
+		m.Item("Open").OnClick(func() { p.open(e) })
+	}
+	if e.Name != ".." {
+		m.Item("Copy to other pane…").OnClick(func() { v.transfer(transferCopy) })
+		m.Item("Move to other pane…").OnClick(func() { v.transfer(transferMove) })
+		m.Separator()
+		m.Item("Rename…").OnClick(v.rename)
+		m.Item("Delete…").OnClick(v.delete)
+		m.Item("File info").OnClick(v.info)
+	}
+	m.Separator()
+	p.folderMenu(m)
+}
+
+func (p *filePane) folderMenu(m *ui.Menu) {
+	m.Item("New folder…").OnClick(func() { p.v.active.Set(p); p.v.newFolder() })
+	m.Item("Refresh").OnClick(p.refresh)
+}
+
+// info shows what the listing says about the entry at the cursor.
+func (v *filesWindow) info() {
+	p := v.active.Peek()
+	i := p.index(p.cursor.Peek())
+	if i < 0 || p.cursor.Peek() == ".." {
+		return
+	}
+	e := p.rows.Peek()[i]
+	v.ask(&filePrompt{title: e.Name, message: fileInfo(e, p.files.join(p.dir, e.Name))})
+}
+
+func fileInfo(e sftpEntry, path string) string {
+	kind := "Special file"
+	switch {
+	case e.IsDir:
+		kind = "Folder"
+	case e.isLink():
+		kind = "Symbolic link"
+	case e.isFile():
+		kind = "File"
+	}
+	lines := []string{"Path: " + path, "Type: " + kind}
+	if e.isFile() {
+		lines = append(lines, fmt.Sprintf("Size: %s (%d bytes)", fileSize(e.Size), e.Size))
+	}
+	if e.Modified != 0 {
+		lines = append(lines, "Modified: "+time.Unix(int64(e.Modified), 0).Format("2006-01-02 15:04:05"))
+	}
+	if mode := e.Mode & 0o7777; mode != 0 {
+		lines = append(lines, fmt.Sprintf("Permissions: %s (%04o)", os.FileMode(mode & 0o777).String()[1:], mode))
+	}
+	if e.Owner != "" {
+		lines = append(lines, "Owner: "+e.Owner)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// conflict asks what to do about a file that exists, from a job's goroutine.
+func (v *filesWindow) conflict(ctx context.Context, name string) (conflictAnswer, error) {
+	answers := make(chan *conflictAnswer, 1)
+	button := func(label string, answer conflictAnswer) fileButton {
+		return fileButton{label: label, danger: answer.overwrite, run: func(string) { answers <- &answer }}
+	}
+	v.post(func() {
+		if ctx.Err() != nil {
+			return
+		}
+		v.ask(&filePrompt{title: "File exists", message: name + " already exists.", canceled: func() { answers <- nil },
+			buttons: []fileButton{button("Skip", conflictAnswer{}), button("Skip all", conflictAnswer{all: true}),
+				button("Overwrite", conflictAnswer{overwrite: true}), button("Overwrite all", conflictAnswer{overwrite: true, all: true})}})
+	})
+	select {
+	case answer := <-answers:
+		if answer == nil {
+			return conflictAnswer{}, context.Canceled
+		}
+		return *answer, nil
+	case <-ctx.Done():
+		return conflictAnswer{}, ctx.Err()
+	}
+}
+
+// askSecret asks for a password or code ssh wants, from the goroutine that
+// connects.
+func (v *filesWindow) askSecret(ctx context.Context, prompt string, again bool) (string, bool) {
+	answers := make(chan *string, 1)
+	message := prompt
+	if again {
+		message = "That was not accepted. " + prompt
+	}
+	p := &filePrompt{title: "Log in to " + v.title, message: message, asks: true, secret: true, canceled: func() { answers <- nil },
+		buttons: []fileButton{{label: "Log in", run: func(secret string) { answers <- &secret }}}}
+	v.post(func() {
+		if ctx.Err() == nil {
+			v.ask(p)
+		}
+	})
+	select {
+	case secret := <-answers:
+		if secret == nil {
+			return "", false
+		}
+		return *secret, true
+	case <-ctx.Done():
+		// The server gave up waiting.
+		v.post(func() {
+			v.prompts = slices.DeleteFunc(v.prompts, func(o *filePrompt) bool { return o == p })
+			if v.prompt.Peek() == p {
+				v.prompt.Set(nil)
+			}
 		})
-		ui.Text("SFTP · " + request.title).Style(titleStyle)
-		ui.Row().Style(toolbarStyle).Children(func() {
-			ui.Button("Up").Label("Parent folder").OnClick(func() { v.browse(v.filePath("..")) })
-			ui.TextInput(v.path).OnSubmit(func() { v.browse(v.path.Peek()) }).
-				Label("Remote directory").Style(s.Grow(1), s.MinWidth(160))
-			ui.Button("Open").Label("Open folder").OnClick(func() { v.browse(v.path.Peek()) })
-		})
-		ui.Row().Style(toolbarStyle).Children(func() {
-			ui.Button("Upload file").OnClick(v.upload)
-			ui.Button("New folder").OnClick(func() {
-				v.ask(&filePrompt{message: "Folder name", asks: true, ok: "Create", confirm: func(name string) {
-					if err := validateFilename(name); err != nil {
-						v.status.Set(err.Error())
-						return
-					}
-					remote := v.filePath(name)
-					v.act(func(ctx context.Context) error { return v.a.w.makeDirectory(ctx, request.target, remote) })
-				}})
-			})
-		})
-		ui.Show(func() bool { return v.prompt.Get() != nil }, func() {
-			p := v.prompt.Peek()
-			ui.Row().Style(toolbarStyle, s.Padding(8), s.Radius(8), s.Background(s.Palette.Surface)).Children(func() {
-				ui.Text(p.message).Style(s.MaxWidth(420))
-				finish := func() {
-					v.prompt.Set(nil)
-					p.confirm(strings.TrimSpace(v.answer.Peek()))
+		return "", false
+	}
+}
+
+// start queues a job; one runs at a time.
+func (v *filesWindow) start(job *transferJob) {
+	for _, p := range []*filePane{v.left, v.right} {
+		if p.files == job.from && p.dir == job.fromDir {
+			p.marks.Clear()
+		}
+	}
+	v.jobs = append(v.jobs, job)
+	if v.busy.Peek() {
+		v.queued.Set(len(v.jobs))
+		return
+	}
+	v.next()
+}
+
+func (v *filesWindow) next() {
+	if len(v.jobs) == 0 {
+		v.busy.Set(false)
+		return
+	}
+	job := v.jobs[0]
+	v.jobs = v.jobs[1:]
+	v.queued.Set(len(v.jobs))
+	ctx, stop := context.WithCancel(v.ctx)
+	v.stopJob = stop
+	v.kind.Set(job.kind)
+	v.progress.Set(transferProgress{})
+	v.result.Set("")
+	v.busy.Set(true)
+	job.progress = throttled(func(p transferProgress) { v.post(func() { v.progress.Set(p) }) })
+	idle := make(chan struct{})
+	v.idle = idle
+	go func() {
+		err := job.run(ctx)
+		stop()
+		close(idle)
+		v.post(func() {
+			v.result.Set(transferResult(job, err))
+			for _, p := range []*filePane{v.left, v.right} {
+				if p.dir != "" {
+					p.refresh()
 				}
-				if p.asks {
-					ui.TextInput(v.answer).OnSubmit(finish).Label(p.message).Style(s.Grow(1), s.MinWidth(140)).Focus()
+			}
+			v.next()
+		})
+	}()
+}
+
+func transferResult(job *transferJob, err error) string {
+	done := string(job.kind)
+	switch {
+	case errors.Is(err, context.Canceled):
+		return done + " was canceled. Finished files were kept."
+	case err != nil:
+		return done + " stopped: " + err.Error()
+	case job.state.Skipped > 0:
+		return fmt.Sprintf("%s finished. Skipped %d existing files, links or special files.", done, job.state.Skipped)
+	}
+	return done + " finished."
+}
+
+// The view.
+
+var fileColumns = []ui.TableColumn{
+	{Title: "Name", Sortable: true, MinWidth: 120},
+	{Title: "Size", Sortable: true, Width: 90, Align: s.End},
+	{Title: "Modified", Sortable: true, Width: 140},
+}
+
+var (
+	filesPaneStyle = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Padding(8), s.Gap(6),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(8), s.Overflow(s.Clip))
+	markedText = s.Of(s.TextColor(s.Palette.Accent), s.FontWeight(s.Bold))
+)
+
+func fileSize(n uint64) string {
+	if n < 1024 {
+		return fmt.Sprintf("%d B", n)
+	}
+	size, unit := float64(n)/1024, 0
+	for size >= 1024 && unit < 4 {
+		size, unit = size/1024, unit+1
+	}
+	return fmt.Sprintf("%.1f %cB", size, "KMGTP"[unit])
+}
+
+func (v *filesWindow) view() {
+	v.c = ui.Current()
+	v.a.applyChrome(v.c)
+	actions := v.actions()
+	ui.Column().Style(fillStyle, s.Background(s.Palette.Background)).OnKey(func(k ui.KeyEvent) bool {
+		if v.prompt.Peek() != nil {
+			return false
+		}
+		if k.Mods == ui.Cmd && k.Key == ui.KeyR {
+			v.active.Peek().refresh()
+			return true
+		}
+		for _, action := range actions {
+			if k.Mods == 0 && k.Key == action.key {
+				if !k.Repeat {
+					action.run()
 				}
-				ui.Button("Cancel").Label("Cancel " + strings.ToLower(p.ok)).OnClick(func() { v.prompt.Set(nil) })
-				ui.PrimaryButton(p.ok).OnClick(finish)
-			})
+				return true
+			}
+		}
+		return false
+	}).Children(func() {
+		if v.frame != nil {
+			v.frame.titleBar(func() { ui.Text("SFTP · " + v.title).Style(paneTitle) })
+		}
+		ui.Box().Style(workspaceStyle).Children(func() {
+			ui.SplitPercent(v.ratio, v.left.view, v.right.view).Gap(8).Reset(50).Style(fillStyle)
 		})
-		ui.Show(func() bool { return v.status.Get() != "" }, func() {
-			ui.Text(v.status).Role(ui.RoleStatus).Style(mutedText)
+		v.transferBar()
+		ui.Row().Style(toolbarStyle, s.Padding(0, 8, 8, 8)).Children(func() {
+			for _, action := range actions {
+				ui.Button(action.label).OnClick(action.run)
+			}
+			ui.Button("Refresh").OnClick(func() { v.active.Peek().refresh() })
 		})
-		ui.ScrollView().Style(listBox).Children(func() {
-			ui.Column().Children(func() {
-				ui.Dynamic(func() {
-					entries := v.entries.Get()
-					loading := v.status.Get() == "Loading…"
-					ui.Untrack(func() struct{} { v.rows(entries, loading); return struct{}{} })
-				})
-			})
-		})
-		ui.Row().Style(buttonRow).Children(func() {
-			ui.Button("Close").Label("Close files").OnClick(func() { a.files.Set(nil) })
-		})
-		ui.Current().Post(func() { v.browse(".") })
+	})
+	v.promptDialog()
+	v.c.Post(func() {
+		v.left.browse("", "")
+		v.right.browse("", "")
+		v.left.table.Rows.Focus()
 	})
 }
 
-func (v *filesView) rows(entries []sftpEntry, loading bool) {
-	shown := 0
-	for _, entry := range entries {
-		name := entry.Name
-		if name == "" || name == "." || name == ".." || strings.Contains(name, "/") {
-			continue
-		}
-		shown++
-		ui.Row().Style(recordStyle).Children(func() {
-			ui.Column().Style(recordText).Children(func() {
-				ui.Text(name).Style(s.FontWeight(s.Semibold))
-				if entry.IsDir {
-					ui.Text("Folder").Style(smallMuted)
-				} else {
-					ui.Text(fmt.Sprintf("%d bytes", entry.Size)).Style(smallMuted)
-				}
-			})
-			if entry.IsDir {
-				ui.Button("Open").Label("Open " + name).OnClick(func() { v.browse(v.filePath(name)) })
-			} else {
-				ui.Button("Download").Label("Download " + name).OnClick(func() { v.download(name) })
+func (p *filePane) view() {
+	v := p.v
+	over := ui.NewSignal(false)
+	pane := ui.Column().Label(p.label).Style(filesPaneStyle, s.When(func() bool { return v.active.Get() == p }, s.BorderColor(s.Palette.Accent)),
+		s.When(over, s.Background(s.Palette.Surface))).
+		OnPressInside(func() { v.active.Set(p) }).ContextMenu(p.folderMenu).
+		OnDragOver(func(d draggedFiles, in bool) { over.Set(in && d.from == p.other()) }).
+		OnDrop(func(d draggedFiles, _ ui.Point) {
+			if d.from == p.other() {
+				v.offer(transferCopy, d.from.files, d.dir, d.items, p)
 			}
-			ui.Button("Rename").Label("Rename " + name).OnClick(func() {
-				from := v.filePath(name)
-				v.ask(&filePrompt{message: "New name", name: name, asks: true, ok: "Rename", confirm: func(next string) {
-					if next == "" || next == name {
-						return
+		})
+	if p == v.right { // copies are between this computer and the host
+		pane.OnFileDragOver(over.Set).OnFileDrop(p.dropped)
+	}
+	pane.Children(func() {
+		ui.Text(p.label).Style(paneTitle, s.Grow(0))
+		ui.TextInput(p.path).OnSubmit(func() { p.browse(strings.TrimSpace(p.path.Peek()), "") }).Label("Folder on " + p.label)
+		table := ui.Table(p.rows, func(e sftpEntry) string { return e.Name }, fileColumns, p.cell).
+			Sort(p.order).Select(p.cursor).OnActivate(p.open).RowHeight(26).
+			CellMenu(p.menu).DragRows(func(rows []int) any { return p.drag(rows[0]) }).
+			DragLabel(func(rows []int) string {
+				if d, ok := p.drag(rows[0]).(draggedFiles); ok {
+					return describe(d.items)
+				}
+				return ""
+			}).
+			RowLabel(func(e sftpEntry) string { return e.Name }).Label("Files on "+p.label).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
+		table.OnKey(p.key)
+		p.table = table
+		ui.Watch(p.order.Get, func(_, _ ui.SortOrder) { p.sort() })
+		ui.Watch(p.cursor.Get, p.moved)
+		ui.Watch(table.FocusWithin, func(on, _ bool) {
+			if on {
+				v.active.Set(p)
+			}
+		})
+		ui.Text(p.summary).Role(ui.RoleStatus).Style(smallMuted)
+	})
+}
+
+func (p *filePane) cell(e sftpEntry, col int) {
+	marked := s.When(func() bool { return p.marks.Has(e.Name) }, markedText)
+	switch col {
+	case 0:
+		name := e.Name
+		if e.IsDir && name != ".." {
+			name += "/"
+		} else if e.isLink() {
+			name += " →"
+		}
+		ui.Text(name).Style(s.SingleLine(true), marked)
+	case 1:
+		if e.IsDir {
+			ui.Text("Folder").Style(smallMuted)
+		} else {
+			ui.Text(fileSize(e.Size)).Style(marked)
+		}
+	case 2:
+		if e.Modified != 0 {
+			ui.Text(time.Unix(int64(e.Modified), 0).Format("2006-01-02 15:04")).Style(smallMuted)
+		}
+	}
+}
+
+// summary is the pane's status line: a problem, the marks or the count.
+func (p *filePane) summary() string {
+	if status := p.status.Get(); status != "" {
+		return status
+	}
+	rows := p.rows.Get()
+	count, size := 0, uint64(0)
+	for _, e := range rows {
+		if p.marks.Has(e.Name) {
+			count++
+			if !e.IsDir {
+				size += e.Size
+			}
+		}
+	}
+	if count > 0 {
+		return fmt.Sprintf("%d marked, %s", count, fileSize(size))
+	}
+	return fmt.Sprintf("%d items", max(len(rows)-1, 0))
+}
+
+func (v *filesWindow) transferBar() {
+	ui.Show(func() bool { return v.busy.Get() || v.result.Get() != "" }, func() {
+		ui.Row().Style(toolbarStyle, s.Padding(0, 8, 8, 8)).Children(func() {
+			ui.Text(func() string {
+				if !v.busy.Get() {
+					return v.result.Get()
+				}
+				p := v.progress.Get()
+				text := fmt.Sprintf("%s %s · %d/%d files", v.kind.Get(), p.Name, p.Files, p.Total)
+				if p.Size > 0 {
+					text += " · " + fileSize(p.Bytes) + " of " + fileSize(p.Size)
+				}
+				if n := v.queued.Get(); n > 0 {
+					text += fmt.Sprintf(" · %d queued", n)
+				}
+				return text
+			}).Label("Transfer").Role(ui.RoleStatus).Style(s.Grow(1), s.MinWidth(200))
+			ui.Show(v.busy.Get, func() {
+				ui.ProgressBar(func() float64 {
+					p := v.progress.Get()
+					switch {
+					case p.Size > 0:
+						return min(float64(p.Bytes)/float64(p.Size), 1)
+					case p.Total > 0:
+						return float64(p.Files) / float64(p.Total)
 					}
-					if err := validateFilename(next); err != nil {
-						v.status.Set(err.Error())
-						return
-					}
-					to := v.filePath(next)
-					v.act(func(ctx context.Context) error { return v.a.w.renameFile(ctx, v.request.target, from, to) })
-				}})
-			})
-			ui.Button("Delete").Label("Delete " + name).OnClick(func() {
-				remote, directory := v.filePath(name), entry.IsDir
-				v.ask(&filePrompt{message: "Delete " + name + " from the remote host?", ok: "Delete", confirm: func(string) {
-					v.act(func(ctx context.Context) error { return v.a.w.removeFile(ctx, v.request.target, remote, directory) })
-				}})
+					return -1
+				}).Label("Transfer progress").Style(s.Width(180))
+				ui.Button("Cancel").Label("Cancel transfer").OnClick(func() { v.stopJob() })
 			})
 		})
-	}
-	if shown == 0 && !loading {
-		ui.Text("Empty folder").Style(mutedText, s.Padding(8, 0))
-	}
+	})
+}
+
+func (v *filesWindow) promptDialog() {
+	ui.DialogFor(v.prompt, func(p *filePrompt, panel ui.Element) {
+		panel.Label(p.title).Style(dialogMedium)
+		answered := false
+		ui.OnCleanup(func() {
+			if !answered && p.canceled != nil {
+				p.canceled()
+			}
+			if p.secret {
+				v.answer.Set("")
+			}
+			v.c.Post(func() {
+				if len(v.prompts) > 0 && v.prompt.Peek() == nil {
+					next := v.prompts[0]
+					v.prompts = v.prompts[1:]
+					v.ask(next)
+				}
+			})
+		})
+		answer := func(b fileButton) {
+			answered = true
+			text := v.answer.Peek()
+			if !p.secret {
+				text = strings.TrimSpace(text)
+			}
+			v.prompt.Set(nil)
+			b.run(text)
+		}
+		ui.Text(p.title).Style(titleStyle)
+		ui.Text(p.message)
+		if p.asks {
+			ui.TextInput(v.answer).Password(p.secret).OnSubmit(func() { answer(p.buttons[0]) }).Label(p.message).Focus()
+		}
+		ui.Row().Style(buttonRow, s.Wrap(true)).Children(func() {
+			if len(p.buttons) == 0 {
+				ui.PrimaryButton("Close").OnClick(func() { v.prompt.Set(nil) }).Focus()
+				return
+			}
+			ui.Button("Cancel").OnClick(func() { v.prompt.Set(nil) })
+			for i, b := range p.buttons {
+				newButton := ui.Button[string]
+				if i == 0 {
+					newButton = ui.PrimaryButton[string]
+				}
+				button := newButton(b.label)
+				if b.danger {
+					button.Style(s.Background(s.Palette.Danger))
+				}
+				button.OnClick(func() { answer(b) })
+				if i == 0 && !p.asks {
+					button.Focus()
+				}
+			}
+		})
+	})
 }

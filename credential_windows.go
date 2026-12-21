@@ -41,7 +41,7 @@ type windowsCredential struct {
 }
 
 func nativeWindowsTarget(service, id string) *uint16 {
-	// All callers use validated IDs. Rust's keyring backend uses user.service.
+	// All callers use validated IDs. The target is id.service, as earlier versions saved it.
 	target, _ := syscall.UTF16PtrFromString(id + "." + service)
 	return target
 }

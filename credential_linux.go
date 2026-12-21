@@ -56,7 +56,7 @@ func writeNativeCredential(service, id, value string) error {
 		return errors.New("credential exceeds secret-tool input limits")
 	}
 	args := append([]string{"store", "--label=KyroTerm", "--"}, attributes...)
-	// Match the application attribute on Rust-created items when replacing them.
+	// Match the application attribute on items made by earlier versions when replacing them.
 	_, err := secretTool(append(args, "application", "rust-keyring"), value)
 	return err
 }

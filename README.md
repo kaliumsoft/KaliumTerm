@@ -19,7 +19,7 @@ The script installs the bundled executable at `/usr/local/bin/kyroterm`. To inst
 
 ### Updates
 
-Release builds check GitHub for a newer stable release at startup. KyroTerm asks before downloading and verifies the SHA-256 digest published by GitHub. Development builds skip the check.
+Release builds check GitHub for a newer stable release at startup. KyroTerm asks before downloading and verifies the SHA-256 digest published by GitHub. Choose Skip this version to stop being asked about that release. The menu entry About KyroTerm has a Check for updates button that always checks, and shows the build details (Go, MyGo, platform, flags) and the license. Development builds skip the startup check.
 
 Linux installs retain their user or system scope. System updates require `pkexec`. On Windows, close KyroTerm before continuing in setup. On macOS, quit and drag the app from the mounted disk image to Applications. Standalone binaries update in place and require a writable directory. Restart to use the new version.
 
@@ -58,7 +58,8 @@ Run the executable to open the KyroTerm window. Started from a terminal, it retu
 - **Rename a tab.** Right-click a tab, choose **Rename tab…**, and press Enter to save. Leave the name blank to restore the original. The name stays through reconnects. Saved hosts and session logs keep their original names.
 - **A tab menu.** Right-click a tab to undock its session into a window of its own or dock it back, to reconnect an ended session, to change the layout, or to close it. Closing the undocked window also docks the session.
 - **A ≡ menu** with New local shell, Connect…, Sessions (a list of open sessions) and Library.
-- **Library and SFTP buttons.** **SFTP** lists your saved SSH hosts and open SSH sessions, with a search box. Click one to browse its files. **Quick connect** browses any other server: type `user@host` or an SSH config alias, and a port if needed.
+- **Library and SFTP buttons.** **SFTP** lists your saved SSH hosts and connected SSH sessions, with a search box. Click one to open its files in a window with two panes: this computer on the left, the host on the right. **Quick connect** browses any other server: type `user@host` or an SSH config alias, and a port if needed.
+- **SFTP window.** Start it from the SFTP button, or from the menu of a session tab once that session is connected. SFTP logs in on its own connection. It uses the password you typed in the session, which KyroTerm keeps only in memory, or the saved one, and otherwise asks. One-time codes are always asked for. **Tab** switches panes, **Enter** opens a folder and **Backspace** goes up. Mark items with **Insert** or Ctrl+click (Command on macOS), or a range with Shift+click. **F2** renames, **F3** shows file info, **F5** copies, **F6** moves, **F7** makes a folder, **F8** deletes, **F10** closes, and Ctrl+R lists again. Each has a button too, and right-clicking an entry shows the same actions. Drag entries from one pane to the other to copy them, or drop files from your file manager on the host's pane. Folders are copied, moved and deleted with their contents. Symbolic links are never followed: copying skips them. Transfers queue, and you can keep browsing or use your terminals meanwhile.
 - **A + button** after the tabs. It opens **Library** on Hosts. Choose a saved host or **Quick connect…** for SSH, Telnet, Serial or SFTP.
 - **A menu bar with shortcuts:**
   - New local shell: Ctrl+Shift+T
