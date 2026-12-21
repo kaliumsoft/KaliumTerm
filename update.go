@@ -93,16 +93,24 @@ func getUpdate(ctx context.Context, url string) (io.ReadCloser, error) {
 	return resp.Body, nil
 }
 
-func checkUpdate(ctx context.Context, win *mygo.Window) {
+// checkUpdate looks for a newer release. manual (the About button) also
+// reports "up to date" and failures; the startup check stays silent.
+func checkUpdate(ctx context.Context, win *mygo.Window, manual bool) {
+	say := func(msg string) {
+		if manual {
+			mygo.Dialog.Message(mygo.MessageOptions{Parent: win, Title: "KyroTerm update", Message: msg})
+		}
+	}
 	if !stableTag.MatchString(appVersion) {
+		say("Update checks need a release build (this is " + appVersion + ").")
 		return
 	}
 	exe, err := os.Executable()
-	if err != nil {
-		return
+	if err == nil {
+		exe, err = filepath.EvalSymlinks(exe)
 	}
-	exe, err = filepath.EvalSymlinks(exe)
 	if err != nil {
+		say("Could not locate the KyroTerm executable: " + err.Error())
 		return
 	}
 	home, _ := os.UserHomeDir()
@@ -111,12 +119,18 @@ func checkUpdate(ctx context.Context, win *mygo.Window) {
 	defer cancel()
 	body, err := getUpdate(lookup, "https://api.github.com/repos/mbartsch/KyroTerm/releases/latest")
 	if err != nil {
+		say("Could not check for updates: " + err.Error())
 		return
 	}
 	var release githubRelease
 	err = json.NewDecoder(io.LimitReader(body, 1<<20)).Decode(&release)
 	body.Close()
-	if err != nil || release.Draft || release.Prerelease || !newerRelease(release.Tag, appVersion) {
+	if err != nil {
+		say("Could not read the update information: " + err.Error())
+		return
+	}
+	if release.Draft || release.Prerelease || !newerRelease(release.Tag, appVersion) {
+		say("KyroTerm " + appVersion + " is up to date.")
 		return
 	}
 	for _, asset := range release.Assets {
@@ -144,6 +158,7 @@ func checkUpdate(ctx context.Context, win *mygo.Window) {
 		}
 		return
 	}
+	say("KyroTerm " + release.Tag + " is available, but has no verified download for this build.")
 }
 
 func stageUpdate(dir string, src io.Reader, asset releaseAsset) (string, error) {
