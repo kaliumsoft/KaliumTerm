@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -40,7 +41,40 @@ func (a *nativeApp) openSFTP() {
 	p.open.Set(true)
 }
 
-// sftpChoices are the open SSH sessions to unsaved addresses, then the saved
+// sessionFiles is the host an SSH session can be browsed on with SFTP.
+func (a *nativeApp) sessionFiles(t *tab) (fileTarget, bool) {
+	opts := t.s.reconnect
+	if opts.RuleID != "" {
+		return fileTarget{}, false
+	}
+	if opts.HostID != "" {
+		for _, h := range a.data.Get().Hosts {
+			if h.ID == opts.HostID {
+				return fileTarget{Host: h.ID}, h.Protocol == ProtocolSSH || h.Protocol == ""
+			}
+		}
+		return fileTarget{}, false
+	}
+	destination := opts.Destination
+	if destination == "" {
+		destination = opts.Address
+	}
+	return fileTarget{Destination: destination, Port: opts.Port}, opts.Protocol == "ssh" && destination != ""
+}
+
+// typedPasswords are those typed in the connected sessions to target.
+func (a *nativeApp) typedPasswords(target fileTarget) map[string]string {
+	out := map[string]string{}
+	for _, t := range a.tabs.Peek() {
+		if of, ok := a.sessionFiles(t); ok && of == target {
+			secrets, _ := t.s.loggedIn()
+			maps.Copy(out, secrets)
+		}
+	}
+	return out
+}
+
+// sftpChoices are the connected SSH sessions to unsaved addresses, then the saved
 // SSH hosts, marked connected while a session to them is open, that match
 // the filter.
 func (a *nativeApp) sftpChoices(filter string) []sftpChoice {
@@ -49,6 +83,9 @@ func (a *nativeApp) sftpChoices(filter string) []sftpChoice {
 	for _, t := range a.tabs.Get() {
 		opts := t.s.reconnect
 		if t.closed.Get() || opts.RuleID != "" {
+			continue
+		}
+		if _, ok := t.s.loggedIn(); !ok {
 			continue
 		}
 		if opts.HostID != "" {

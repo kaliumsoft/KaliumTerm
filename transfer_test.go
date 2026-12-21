@@ -1,0 +1,494 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
+
+// fakeRemote is a file session connected to an in-memory server.
+func fakeRemote(t *testing.T) (*fileSession, *fakeSFTPServer) {
+	t.Helper()
+	client, server := startFakeSFTP(t, sftpChunkSize)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	idle := time.NewTimer(time.Hour)
+	return &fileSession{ctx: ctx, cancel: cancel, conn: &fileConn{client: client, idle: idle, stop: cancel}}, server
+}
+
+func writeFile(t *testing.T, name, content string, mode os.FileMode) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(name, []byte(content), mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// itemsOf returns the entries of dir with these names.
+func itemsOf(t *testing.T, files fileSystem, dir string, names ...string) []sftpEntry {
+	t.Helper()
+	_, entries, err := files.list(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []sftpEntry
+	for _, e := range entries {
+		for _, name := range names {
+			if e.Name == name {
+				out = append(out, e)
+			}
+		}
+	}
+	if len(out) != len(names) {
+		t.Fatalf("%s holds %+v, want %v", dir, entries, names)
+	}
+	return out
+}
+
+func noPartialFiles(t *testing.T, dir string, server *fakeSFTPServer) {
+	t.Helper()
+	if left, _ := filepath.Glob(filepath.Join(dir, ".kyroterm-*")); len(left) != 0 {
+		t.Fatalf("partial downloads left: %v", left)
+	}
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	for name := range server.files {
+		if strings.Contains(name, ".part") {
+			t.Fatalf("partial upload left: %s", name)
+		}
+	}
+}
+
+func TestTransferFolders(t *testing.T) {
+	remote, server := fakeRemote(t)
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "src", "a.txt"), "alpha", 0o644)
+	writeFile(t, filepath.Join(dir, "src", "deep", "run.sh"), "script", 0o755)
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink(filepath.Join(dir, "src"), filepath.Join(dir, "src", "loop")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	up := &transferJob{kind: transferCopy, from: localFiles{}, to: remote, fromDir: dir, toDir: "/", items: itemsOf(t, localFiles{}, dir, "src")}
+	if err := up.run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if string(server.files["/src/a.txt"]) != "alpha" || string(server.files["/src/deep/run.sh"]) != "script" || len(server.files) != 2 {
+		t.Fatalf("uploaded %v", server.files)
+	}
+	if runtime.GOOS != "windows" && (server.modes["/src/deep/run.sh"] != 0o755 || up.state.Skipped != 1) {
+		t.Fatalf("mode %o, skipped %d", server.modes["/src/deep/run.sh"], up.state.Skipped)
+	}
+
+	// Moved back into another folder; the remote link stays, and its folder.
+	server.links["/src/link"] = true
+	back := t.TempDir()
+	down := &transferJob{kind: transferMove, from: remote, to: localFiles{}, fromDir: "/", toDir: back, items: itemsOf(t, remote, "/", "src")}
+	if err := down.run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(back, "src", "deep", "run.sh")); string(got) != "script" {
+		t.Fatalf("downloaded %q", got)
+	}
+	if len(server.files) != 0 || server.dirs["/src/deep"] || !server.dirs["/src"] || !server.links["/src/link"] {
+		t.Fatalf("after the move: files %v, folders %v, links %v", server.files, server.dirs, server.links)
+	}
+
+	// Deleting a tree deletes a link in it, not what it leads to.
+	outside := filepath.Join(dir, "keep.txt")
+	writeFile(t, outside, "keep", 0o644)
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink(dir, filepath.Join(back, "src", "outside")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	del := &transferJob{kind: transferDelete, from: localFiles{}, fromDir: back, items: itemsOf(t, localFiles{}, back, "src")}
+	if err := del.run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Fatal("deleting followed a link")
+	}
+	if _, err := os.Stat(filepath.Join(back, "src")); !os.IsNotExist(err) {
+		t.Fatal("folder not deleted")
+	}
+}
+
+func TestTransferConflicts(t *testing.T) {
+	for name, c := range map[string]struct {
+		answer conflictAnswer
+		err    error
+		asked  int
+		want   string
+	}{
+		"skip":          {answer: conflictAnswer{}, asked: 2, want: "old"},
+		"skip all":      {answer: conflictAnswer{all: true}, asked: 1, want: "old"},
+		"overwrite":     {answer: conflictAnswer{overwrite: true}, asked: 2, want: "new"},
+		"overwrite all": {answer: conflictAnswer{overwrite: true, all: true}, asked: 1, want: "new"},
+		"cancel":        {err: context.Canceled, asked: 1, want: "old"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			remote, server := fakeRemote(t)
+			dir := t.TempDir()
+			for _, file := range []string{"a", "b"} {
+				server.files["/"+file], server.modes["/"+file] = []byte("new"), 0o644
+				writeFile(t, filepath.Join(dir, file), "old", 0o644)
+			}
+			asked := 0
+			job := &transferJob{kind: transferMove, from: remote, to: localFiles{}, fromDir: "/", toDir: dir, items: itemsOf(t, remote, "/", "a", "b"),
+				conflict: func(context.Context, string) (conflictAnswer, error) { asked++; return c.answer, c.err }}
+			if err := job.run(t.Context()); !errors.Is(err, c.err) {
+				t.Fatal(err)
+			}
+			got, _ := os.ReadFile(filepath.Join(dir, "b"))
+			if asked != c.asked || string(got) != c.want {
+				t.Fatalf("asked %d times, file is %q", asked, got)
+			}
+			if kept := len(server.files) == 2; kept != (c.want == "old") {
+				t.Fatalf("sources after the move: %d", len(server.files))
+			}
+		})
+	}
+}
+
+func TestTransferCancelKeepsSource(t *testing.T) {
+	for _, upload := range []bool{true, false} {
+		remote, server := fakeRemote(t)
+		dir := t.TempDir()
+		big := randomBytes(80 * sftpChunkSize)
+		job := &transferJob{kind: transferMove, from: remote, to: localFiles{}, fromDir: "/", toDir: dir}
+		if upload {
+			writeFile(t, filepath.Join(dir, "big"), string(big), 0o644)
+			job = &transferJob{kind: transferMove, from: localFiles{}, to: remote, fromDir: dir, toDir: "/"}
+		} else {
+			server.files["/big"], server.modes["/big"] = big, 0o644
+		}
+		job.items = itemsOf(t, job.from, job.fromDir, "big")
+		ctx, cancel := context.WithCancel(t.Context())
+		job.progress = func(p transferProgress) {
+			if p.Bytes > 10*sftpChunkSize {
+				cancel()
+			}
+		}
+		if err := job.run(ctx); !errors.Is(err, context.Canceled) {
+			t.Fatalf("upload %v: %v", upload, err)
+		}
+		noPartialFiles(t, dir, server)
+		_, there := server.files["/big"]
+		_, err := os.Stat(filepath.Join(dir, "big"))
+		if there == upload || (err == nil) != upload {
+			t.Fatalf("upload %v: remote file %v, local %v", upload, there, err)
+		}
+	}
+}
+
+func TestTransferRefusesUnsafeTargets(t *testing.T) {
+	remote, server := fakeRemote(t)
+	dir := t.TempDir()
+	run := func(item sftpEntry) error {
+		return (&transferJob{kind: transferCopy, from: remote, to: localFiles{}, fromDir: "/", toDir: filepath.Join(dir, "in"), items: []sftpEntry{item}}).run(t.Context())
+	}
+	for _, name := range []string{"../evil", "..", ""} {
+		if run(sftpEntry{Name: name}) == nil {
+			t.Errorf("accepted the name %q", name)
+		}
+	}
+	// A folder does not replace a file, nor is anything written through a link.
+	server.dirs["/x"] = true
+	writeFile(t, filepath.Join(dir, "in", "x"), "file", 0o644)
+	if run(sftpEntry{Name: "x", IsDir: true, Mode: modeDir}) == nil {
+		t.Error("replaced a file with a folder")
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink(dir, filepath.Join(dir, "in", "y")); err != nil {
+			t.Fatal(err)
+		}
+		server.dirs["/y"] = true
+		if run(sftpEntry{Name: "y", IsDir: true, Mode: modeDir}) == nil {
+			t.Error("copied through a link")
+		}
+	}
+	if err := renameEntry(localFiles{}, dir, "in", "in"); err == nil && runtime.GOOS == "linux" {
+		t.Error("renamed over an existing name")
+	}
+}
+
+func TestFilesWindow(t *testing.T) {
+	store, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &workspace{ctx: t.Context(), sessions: make(map[string]*session), store: store}
+	a := newNativeApp(w, errNoTerminal)
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	writeFile(t, filepath.Join(dir, "a.txt"), "alpha", 0o644)
+	writeFile(t, filepath.Join(dir, "b.txt"), "beta", 0o644)
+	writeFile(t, filepath.Join(dir, "sub", "c.txt"), "gamma", 0o644)
+
+	v := a.newFilesWindow(fileTarget{Destination: "box.test"}, "box")
+	a.files = append(a.files, v)
+	remote, server := fakeRemote(t)
+	v.session, v.right.files = remote, remote
+	tt := ui.NewTester(v.view, 1100, 700)
+	t.Cleanup(tt.Close)
+	wait := func(what string, ok func() bool) {
+		t.Helper()
+		for range 300 {
+			tt.Frame()
+			if ok() {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("timed out: %s; %q", what, tt.Texts())
+	}
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	remoteFile := func(name string) string {
+		server.mu.Lock()
+		defer server.mu.Unlock()
+		return string(server.files[name])
+	}
+	wait("both listings", func() bool { return v.left.dir != "" && v.right.dir == "/" })
+
+	tt.Frame()
+	// Folders first: "..", sub, a.txt, b.txt. Insert marks and moves on.
+	for _, key := range []ui.Key{ui.KeyDown, ui.KeyInsert, ui.KeyInsert} {
+		tt.Key(0, key)
+		tt.Frame()
+	}
+	if v.left.marks.PeekLen() != 2 || v.left.cursor.Peek() != "b.txt" {
+		t.Fatalf("marked %v, cursor %q", v.left.marks.PeekKeys(), v.left.cursor.Peek())
+	}
+	tt.Key(0, ui.KeyUp)
+	tt.Frame()
+	if v.left.marks.PeekLen() != 2 {
+		t.Fatal("moving the cursor cleared the marks")
+	}
+	tt.Key(0, ui.KeyF5)
+	tt.Frame()
+	if !tt.HasText("Copy 2 items to / on box?") {
+		t.Fatalf("no copy question: %q", tt.Texts())
+	}
+	click("Copy")
+	wait("copy", func() bool { return !v.busy.Peek() && remoteFile("/sub/c.txt") == "gamma" && len(v.right.entries) == 2 })
+	if remoteFile("/a.txt") != "alpha" || remoteFile("/b.txt") != "" {
+		t.Fatal("copied the wrong files")
+	}
+
+	// Tab goes to the other pane, where F8 deletes the entry at the cursor.
+	tt.Advance(time.Second)
+	tt.Key(0, ui.KeyTab)
+	tt.Frame()
+	if v.active.Peek() != v.right {
+		t.Fatal("Tab did not switch panes")
+	}
+	tt.Key(0, ui.KeyDown)
+	tt.Key(0, ui.KeyF8)
+	tt.Frame()
+	tt.Key(0, ui.KeyEnter) // the default button
+	wait("delete", func() bool { return !v.busy.Peek() && len(v.right.entries) == 1 })
+	if remoteFile("/sub/c.txt") != "" || remoteFile("/a.txt") != "alpha" {
+		t.Fatal("deleted the wrong files")
+	}
+
+	// The menu of an unmarked entry is for that entry alone.
+	v.left.marks.Add("a.txt")
+	cell := func(name string) ui.Point {
+		t.Helper()
+		var at ui.Point
+		found := false
+		tt.Frame()
+		if e, ok := tt.Find(name); ok {
+			at, found = e.Center(), true
+		}
+		if !found {
+			t.Fatalf("%s is not shown", name)
+		}
+		return at
+	}
+	tt.RightClickAt(cell("b.txt"))
+	if menu := strings.Join(tt.Menu(), ","); !strings.Contains(menu, "Copy to other pane") || strings.Contains(menu, "Open") {
+		t.Fatalf("menu %q", menu)
+	}
+	if err := tt.ChooseMenuItem("File info"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if v.active.Peek() != v.left || v.left.marks.PeekLen() != 0 || !strings.Contains(strings.Join(tt.Texts(), " "), "Size: 4 B (4 bytes)") {
+		t.Fatalf("info: marks %v, %q", v.left.marks.PeekKeys(), tt.Texts())
+	}
+	click("Close")
+	tt.Advance(time.Second)
+
+	// Dragging a marked entry to the other pane takes all marked ones.
+	v.left.marks.Add("a.txt")
+	v.left.marks.Add("b.txt")
+	right := cell("Files on box")
+	tt.Drag(cell("b.txt"), right)
+	tt.Frame()
+	if !tt.HasText("Copy 2 items to / on box?") {
+		t.Fatalf("no question after a drag: %q", tt.Texts())
+	}
+	click("Cancel")
+	tt.Advance(time.Second)
+	v.left.marks.Clear()
+	tt.Drag(cell("b.txt"), cell("sub/")) // its own pane takes nothing
+	tt.Frame()
+	if v.prompt.Peek() != nil {
+		t.Fatal("dropped on its own pane")
+	}
+
+	// Files from another program go to the host, not to this computer.
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	writeFile(t, outside, "from outside", 0o644)
+	if tt.DropFiles(cell("Files on This computer"), outside) {
+		t.Fatal("the local pane took a file")
+	}
+	if !tt.DropFiles(right, outside) {
+		t.Fatal("the host's pane took no file")
+	}
+	tt.Frame()
+	click("Copy")
+	wait("dropped file", func() bool { return !v.busy.Peek() && remoteFile("/outside.txt") == "from outside" })
+
+	// A listing overtaken by a later one is not shown.
+	v.left.browse(filepath.Join(dir, "sub"), "")
+	v.left.browse(dir, "")
+	wait("last listing", func() bool { return v.left.status.Peek() == "" })
+	if v.left.dir != dir {
+		t.Fatalf("shows %s", v.left.dir)
+	}
+
+	// Closing asks while a transfer runs; so does quitting.
+	v.busy.Set(true)
+	v.close()
+	tt.Frame()
+	if !v.alive || !tt.HasText("Stop the transfers?") || !a.quitBlocked(false) {
+		t.Fatal("closed during a transfer without asking")
+	}
+	click("Close window")
+	if v.alive || len(a.files) != 0 {
+		t.Fatal("window not closed")
+	}
+}
+
+// TestTransferWithOpenSSH runs the engine against OpenSSH's own SFTP server.
+func TestTransferWithOpenSSH(t *testing.T) {
+	var server string
+	for _, name := range []string{"/usr/lib/openssh/sftp-server", "/usr/libexec/openssh/sftp-server", "/usr/libexec/sftp-server", "/usr/lib/ssh/sftp-server"} {
+		if _, err := os.Stat(name); err == nil {
+			server = name
+		}
+	}
+	if server == "" {
+		t.Skip("OpenSSH's sftp-server is not installed")
+	}
+	cmd := exec.Command(server)
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { in.Close(); cmd.Wait() })
+	client, err := newSFTPClient(sftpWire{out, in})
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote := &fileSession{ctx: t.Context(), cancel: func() {}, conn: &fileConn{client: client, idle: time.NewTimer(time.Hour), stop: func() {}}}
+
+	local, far, back := t.TempDir(), t.TempDir(), t.TempDir()
+	big := string(randomBytes(100*sftpChunkSize + 7))
+	writeFile(t, filepath.Join(local, "tree", "big"), big, 0o644)
+	writeFile(t, filepath.Join(local, "tree", "deep", "run.sh"), "script", 0o750)
+	writeFile(t, filepath.Join(local, "tree", "empty"), "", 0o600)
+	if err := os.Symlink(local, filepath.Join(local, "tree", "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(local, "tree", "deep"), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { // for the temporary folders to be removed
+		for _, dir := range []string{local, far, back} {
+			_ = os.Chmod(filepath.Join(dir, "tree", "deep"), 0o700)
+		}
+	})
+	check := func(dir string) {
+		t.Helper()
+		for name, want := range map[string]struct {
+			content string
+			mode    os.FileMode
+		}{"big": {big, 0o644}, "deep/run.sh": {"script", 0o750}, "empty": {"", 0o600}} {
+			got, err := os.ReadFile(filepath.Join(dir, "tree", name))
+			info, statErr := os.Stat(filepath.Join(dir, "tree", name))
+			if err != nil || statErr != nil || string(got) != want.content || info.Mode().Perm() != want.mode {
+				t.Fatalf("%s: %d bytes, %v, %v", name, len(got), info, err)
+			}
+		}
+		if info, err := os.Stat(filepath.Join(dir, "tree", "deep")); err != nil || info.Mode().Perm() != 0o500 {
+			t.Fatalf("folder mode %v, %v", info, err)
+		}
+	}
+	overwrite := func(context.Context, string) (conflictAnswer, error) { return conflictAnswer{overwrite: true}, nil }
+	run := func(kind transferKind, from, to fileSystem, fromDir, toDir string) error {
+		return (&transferJob{kind: kind, from: from, to: to, fromDir: fromDir, toDir: toDir, conflict: overwrite,
+			items: itemsOf(t, from, fromDir, "tree")}).run(t.Context())
+	}
+	if err := run(transferCopy, localFiles{}, remote, local, far); err != nil {
+		t.Fatal(err)
+	}
+	check(far)
+	if err := run(transferCopy, remote, localFiles{}, far, back); err != nil {
+		t.Fatal(err)
+	}
+	check(back)
+
+	// Again over what is there, once the read-only folder can be written.
+	if err := os.Chmod(filepath.Join(far, "tree", "deep"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(transferCopy, localFiles{}, remote, local, far); err != nil {
+		t.Fatal(err)
+	}
+
+	// Moving a folder onto itself over SSH must not delete its files.
+	if err := os.Chtimes(filepath.Join(far, "tree", "big"), time.Unix(1, 0), time.Unix(1, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&transferJob{kind: transferMove, from: localFiles{}, to: remote, fromDir: filepath.Join(far, "tree"), toDir: filepath.Join(far, "tree"),
+		conflict: overwrite, items: itemsOf(t, localFiles{}, filepath.Join(far, "tree"), "big")}).run(t.Context()); err == nil {
+		t.Fatal("moved a file onto itself")
+	}
+	if got, _ := os.ReadFile(filepath.Join(far, "tree", "big")); string(got) != big {
+		t.Fatal("moving a file onto itself lost it")
+	}
+	if err := run(transferDelete, remote, nil, far, ""); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := os.ReadDir(far); len(left) != 0 {
+		t.Fatalf("left after deleting: %v", left)
+	}
+}

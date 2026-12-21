@@ -41,6 +41,7 @@ type session struct {
 	// an interactive SSH session connects to; nil for other sessions. It is
 	// set before the session is published and never changes.
 	sshProbe []string
+	login    *sshLogin // of an interactive SSH session; nil for other sessions
 }
 
 type sessionInfo struct {
@@ -247,6 +248,9 @@ func (w *workspace) create(options, request sessionOptions, replacing bool) (ses
 	if options.Destination != "" && options.Protocol != "telnet" && options.Protocol != "serial" && !options.SFTP {
 		s.sshProbe = append(append([]string{"-G"}, options.sshArgs...), "--", options.Destination)
 	}
+	if s.sshProbe != nil && s.info.Interactive {
+		s.login = &sshLogin{}
+	}
 	var wait func() error
 	var err error
 	switch options.Protocol {
@@ -349,6 +353,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	go removeStaleKnownHostsFiles()
+	go removeStaleUpdates()
 	store, err := openWorkspaceStore()
 	if err != nil {
 		reportStartupError("KyroTerm could not open its saved data", err)

@@ -4,6 +4,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -56,5 +57,26 @@ func TestTelnetPasswordPromptSplitAcrossReads(t *testing.T) {
 	}
 	if reply := <-got; reply != "pw\r\n" && reply != "pw\n" {
 		t.Fatalf("reply %q", reply)
+	}
+}
+
+func TestValidatePrivateKeyAcceptsEncryptedKey(t *testing.T) {
+	keygen, err := exec.LookPath("ssh-keygen")
+	if err != nil {
+		t.Skip("ssh-keygen not installed")
+	}
+	path := filepath.Join(t.TempDir(), "key")
+	if out, err := exec.Command(keygen, "-q", "-t", "ed25519", "-N", "secret", "-f", path).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	pem, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validatePrivateKey(pem); err != nil {
+		t.Fatalf("rejected an encrypted key: %v", err)
+	}
+	if err := validatePrivateKey(pem[:len(pem)/2]); err == nil {
+		t.Fatal("accepted a truncated encrypted key")
 	}
 }

@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"net/http"
+	"fmt"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -204,7 +204,7 @@ func (w *workspace) scanForProblem(ctx context.Context, problem hostKeyProblem) 
 // reported the server sent, when it reported one.
 func keysForProblem(problem hostKeyProblem, keys []scannedHostKey) ([]scannedHostKey, error) {
 	if problem.Changed && problem.Fingerprint == "" {
-		return nil, failuref(http.StatusBadGateway, "OpenSSH did not report the key the server sent, so a changed key cannot be matched. Verify the new key independently, then edit the known hosts list.")
+		return nil, fmt.Errorf("OpenSSH did not report the key the server sent, so a changed key cannot be matched. Verify the new key independently, then edit the known hosts list.")
 	}
 	if problem.Fingerprint == "" {
 		return keys, nil
@@ -216,7 +216,7 @@ func keysForProblem(problem hostKeyProblem, keys []scannedHostKey) ([]scannedHos
 		}
 	}
 	if len(matching) == 0 {
-		return nil, failuref(http.StatusBadGateway, "The scanned keys do not match the key the server sent (%s)", problem.Fingerprint)
+		return nil, fmt.Errorf("The scanned keys do not match the key the server sent (%s)", problem.Fingerprint)
 	}
 	return matching, nil
 }

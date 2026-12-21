@@ -85,7 +85,7 @@ type hostOSRecord struct {
 }
 
 // The systems are kept beside the saved data, in a file of their own, so
-// that the saved data's format stays as the Rust application reads it.
+// that the saved data's format stays as earlier versions read it.
 const hostOSFile = "host-os.json"
 
 var hostOSMu sync.Mutex

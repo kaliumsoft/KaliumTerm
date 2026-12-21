@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -13,6 +15,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -77,12 +80,26 @@ type githubRelease struct {
 	Assets            []releaseAsset
 }
 
+var (
+	releaseAPI   = "https://api.github.com/repos/mbartsch/KyroTerm/releases/latest"
+	downloadBase = "https://github.com/mbartsch/KyroTerm/releases/download/"
+	// updateClient is replaced in tests.
+	updateClient = http.DefaultClient
+
+	errUpToDate = errors.New("up to date")
+	errNoAsset  = errors.New("no verified download for this build")
+
+	// checking is set while an update check or install runs, so that the
+	// startup check and the About button do not overlap.
+	checking atomic.Bool
+)
+
 func getUpdate(ctx context.Context, url string) (io.ReadCloser, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := updateClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -93,9 +110,41 @@ func getUpdate(ctx context.Context, url string) (io.ReadCloser, error) {
 	return resp.Body, nil
 }
 
-// checkUpdate looks for a newer release. manual (the About button) also
-// reports "up to date" and failures; the startup check stays silent.
-func checkUpdate(ctx context.Context, win *mygo.Window, manual bool) {
+// findUpdate returns the latest release and its asset called name when it is
+// newer than this build. errUpToDate means it is not; errNoAsset means it is
+// but has no download with a SHA-256 digest for this build.
+func findUpdate(ctx context.Context, name string) (githubRelease, releaseAsset, error) {
+	lookup, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	body, err := getUpdate(lookup, releaseAPI)
+	if err != nil {
+		return githubRelease{}, releaseAsset{}, err
+	}
+	var release githubRelease
+	err = json.NewDecoder(io.LimitReader(body, 1<<20)).Decode(&release)
+	body.Close()
+	if err != nil {
+		return githubRelease{}, releaseAsset{}, fmt.Errorf("read the update information: %w", err)
+	}
+	if release.Draft || release.Prerelease || !newerRelease(release.Tag, appVersion) {
+		return release, releaseAsset{}, errUpToDate
+	}
+	for _, asset := range release.Assets {
+		if asset.Name == name && asset.Size > 0 && asset.Size <= 512<<20 && strings.HasPrefix(asset.Digest, "sha256:") {
+			return release, asset, nil
+		}
+	}
+	return release, releaseAsset{}, errNoAsset
+}
+
+// checkUpdate looks for a newer release and offers it. manual (the About
+// button) also reports "up to date" and failures and ignores a skipped
+// version; the startup check stays silent.
+func checkUpdate(ctx context.Context, win *mygo.Window, store *Store, manual bool) {
+	if !checking.CompareAndSwap(false, true) {
+		return
+	}
+	defer checking.Store(false)
 	say := func(msg string) {
 		if manual {
 			mygo.Dialog.Message(mygo.MessageOptions{Parent: win, Title: "KyroTerm update", Message: msg})
@@ -115,50 +164,68 @@ func checkUpdate(ctx context.Context, win *mygo.Window, manual bool) {
 	}
 	home, _ := os.UserHomeDir()
 	name, kind := updateAsset(runtime.GOOS, runtime.GOARCH, exe, home)
-	lookup, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	body, err := getUpdate(lookup, "https://api.github.com/repos/mbartsch/KyroTerm/releases/latest")
-	if err != nil {
+	release, asset, err := findUpdate(ctx, name)
+	switch {
+	case errors.Is(err, errUpToDate):
+		say("KyroTerm " + appVersion + " is up to date.")
+		return
+	case errors.Is(err, errNoAsset):
+		say("KyroTerm " + release.Tag + " is available, but has no verified download for this build.")
+		return
+	case err != nil:
 		say("Could not check for updates: " + err.Error())
 		return
 	}
-	var release githubRelease
-	err = json.NewDecoder(io.LimitReader(body, 1<<20)).Decode(&release)
-	body.Close()
+	if !manual && store != nil && store.Snapshot().Settings.SkippedUpdate == release.Tag {
+		return
+	}
+	detail := "Download and run the " + kind + "?"
+	switch kind {
+	case "standalone binary":
+		detail = "Replace " + exe + "? Restart KyroTerm when ready to use the update."
+	case "disk image":
+		detail = "Download and open the disk image? Quit KyroTerm before dragging the app to Applications."
+	case "Windows installer":
+		detail = "Download and launch setup? Close KyroTerm before continuing in setup."
+	}
+	answer, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: win, Title: "KyroTerm update", Message: "KyroTerm " + release.Tag + " is available (current " + appVersion + ").", Detail: detail, Buttons: []string{"Later", "Skip this version", "Update"}})
 	if err != nil {
-		say("Could not read the update information: " + err.Error())
 		return
 	}
-	if release.Draft || release.Prerelease || !newerRelease(release.Tag, appVersion) {
-		say("KyroTerm " + appVersion + " is up to date.")
-		return
-	}
-	for _, asset := range release.Assets {
-		if asset.Name != name || asset.Size <= 0 || asset.Size > 512<<20 || !strings.HasPrefix(asset.Digest, "sha256:") {
-			continue
-		}
-		detail := "Download and run the " + kind + "?"
-		switch kind {
-		case "standalone binary":
-			detail = "Replace " + exe + "? Restart KyroTerm when ready to use the update."
-		case "disk image":
-			detail = "Download and open the disk image? Quit KyroTerm before dragging the app to Applications."
-		case "Windows installer":
-			detail = "Download and launch setup? Close KyroTerm before continuing in setup."
-		}
-		answer, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: win, Title: "KyroTerm update", Message: "KyroTerm " + release.Tag + " is available (current " + appVersion + ").", Detail: detail, Buttons: []string{"Cancel", "Update"}})
-		if err != nil || answer.Button != 1 {
-			return
-		}
-		msg, err := installUpdate(ctx, release.Tag, asset, exe, kind)
-		if err != nil {
-			mygo.Dialog.Error("KyroTerm update failed", err.Error())
-		} else if msg != "" {
-			mygo.Dialog.Message(mygo.MessageOptions{Parent: win, Title: "KyroTerm update", Message: msg})
+	switch answer.Button {
+	case 1:
+		if store != nil {
+			if err := store.Update(func(d *Data) error { d.Settings.SkippedUpdate = release.Tag; return nil }); err != nil {
+				log.Print(err)
+			}
 		}
 		return
+	case 2:
+	default:
+		return
 	}
-	say("KyroTerm " + release.Tag + " is available, but has no verified download for this build.")
+	msg, err := installUpdate(ctx, release.Tag, asset, exe, kind)
+	if err != nil {
+		mygo.Dialog.Error("KyroTerm update failed", err.Error())
+	} else if msg != "" {
+		mygo.Dialog.Message(mygo.MessageOptions{Parent: win, Title: "KyroTerm update", Message: msg})
+	}
+}
+
+// removeStaleUpdates deletes the old executables that Windows updates leave
+// beside the new one: a running program can be renamed but not deleted.
+func removeStaleUpdates() {
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	dir := filepath.Dir(exe)
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".kyroterm-") && strings.HasSuffix(e.Name(), ".previous") {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
 }
 
 func stageUpdate(dir string, src io.Reader, asset releaseAsset) (string, error) {
@@ -196,7 +263,7 @@ func installUpdate(ctx context.Context, tag string, asset releaseAsset, exe, kin
 	}
 	download, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	body, err := getUpdate(download, "https://github.com/mbartsch/KyroTerm/releases/download/"+tag+"/"+asset.Name)
+	body, err := getUpdate(download, downloadBase+tag+"/"+asset.Name)
 	if err != nil {
 		return "", err
 	}

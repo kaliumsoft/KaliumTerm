@@ -80,7 +80,7 @@ type nativeApp struct {
 	quitOK        bool // the user confirmed quitting with sessions running
 	confirming    *ui.Signal[*confirmRequest]
 	editing       *ui.Signal[*editorRequest]
-	files         *ui.Signal[*filesRequest]
+	files         []*filesWindow
 	hostKey       *ui.Signal[*hostKeyRequest]
 	// scanKeys scans the keys of a host a connection did not trust.
 	scanKeys func(context.Context, hostKeyProblem) ([]scannedHostKey, error)
@@ -121,7 +121,6 @@ func newNativeApp(w *workspace, loadErr error) *nativeApp {
 		closing:      ui.NewSignal[*tab](nil),
 		confirming:   ui.NewSignal[*confirmRequest](nil),
 		editing:      ui.NewSignal[*editorRequest](nil),
-		files:        ui.NewSignal[*filesRequest](nil),
 		hostKey:      ui.NewSignal[*hostKeyRequest](nil),
 		scanKeys:     w.scanForProblem,
 	}
@@ -159,7 +158,7 @@ func runNative(w *workspace, shutdown func()) error {
 				e.PreventDefault()
 			}
 		})
-		go checkUpdate(w.ctx, a.win, false)
+		go checkUpdate(w.ctx, a.win, a.w.store, false)
 		if loadErr != nil {
 			go mygo.Dialog.Error("KyroTerm could not load its terminal", loadErr.Error()+"\n\nPut ghostty-vt.dll next to the executable, or connect to the internet once so that it can be downloaded.")
 		}
@@ -491,10 +490,13 @@ func (a *nativeApp) quitBlocked(sessionEnding bool) bool {
 	if a.quitOK || sessionEnding {
 		return false
 	}
-	if !slices.ContainsFunc(a.tabs.Peek(), func(t *tab) bool { return !t.closed.Peek() && !t.skipConfirm }) {
+	message := "Sessions are still running. Quitting ends them."
+	if slices.ContainsFunc(a.files, func(v *filesWindow) bool { return v.busy.Peek() }) {
+		message = "Files are still being transferred. Quitting stops the transfers and ends all sessions."
+	} else if !slices.ContainsFunc(a.tabs.Peek(), func(t *tab) bool { return !t.closed.Peek() && !t.skipConfirm }) {
 		return false
 	}
-	a.ask(&confirmRequest{title: "Quit KyroTerm?", message: "Sessions are still running. Quitting ends them.", ok: "Quit", destructive: true,
+	a.ask(&confirmRequest{title: "Quit KyroTerm?", message: message, ok: "Quit", destructive: true,
 		onOK: func() { a.quitOK = true; mygo.App.Quit() }})
 	return true
 }
@@ -686,7 +688,6 @@ func (a *nativeApp) view() {
 	a.splitDialog()
 	a.sftpDialog()
 	a.libraryDialog()
-	a.filesDialog()
 	a.editorDialog()
 	a.renameDialog()
 	a.closeDialog()
@@ -720,7 +721,7 @@ func (a *nativeApp) header() {
 				}
 			}).Children(func() { ui.Text("◫").Style(s.FontSize(18), s.LineHeight(1)) })
 		})
-	})
+	}, func() { a.newLocalShell() })
 }
 
 // tabButton is a session's tab, with its close button at its leading edge,
@@ -767,6 +768,10 @@ func (a *nativeApp) tabMenu(t *tab) func(m *ui.Menu) {
 		m.Item("Session settings…").OnClick(func() { a.openSettingsFor(t) })
 		m.Item("Duplicate session").OnClick(func() { a.duplicateSession(t, false) })
 		m.Item("Duplicate in new window").OnClick(func() { a.duplicateSession(t, true) })
+		if target, ok := a.sessionFiles(t); ok {
+			_, connected := t.s.loggedIn()
+			m.Item("Start SFTP").Disabled(!connected).OnClick(func() { a.openFiles(target, t.title.Get()) })
+		}
 		m.Separator()
 		if t.undocked.Peek() {
 			m.Item("Dock").OnClick(func() { a.dock(t) })
@@ -982,7 +987,7 @@ func (a *nativeApp) aboutDialog() {
 		ui.Row().Style(buttonRow).Children(func() {
 			ui.Button("Check for updates").OnClick(func() {
 				a.aboutOpen.Set(false)
-				go checkUpdate(context.Background(), a.win, true)
+				go checkUpdate(context.Background(), a.win, a.w.store, true)
 			})
 			ui.PrimaryButton("OK").OnClick(func() { a.aboutOpen.Set(false) })
 		})

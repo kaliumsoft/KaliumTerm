@@ -41,6 +41,7 @@ func startSFTPTestPeer(t *testing.T, exchanges []sftpTestExchange) *sftpClient {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sftp.window = 1 // the scripted peer answers one request at a time
 	return sftp
 }
 
@@ -117,9 +118,11 @@ func TestSFTPFileOperations(t *testing.T) {
 		{sftpRead, sftpData, firstRead, sftpString(nil, "hello")},
 		{sftpRead, sftpStatus, secondRead, eof},
 		{sftpClose, sftpStatus, handle, success},
+		{sftpStat, sftpAttrs, file, stat},
 		{sftpOpen, sftpHandle, create, handle},
 		{sftpWrite, sftpStatus, write, success},
 		{sftpClose, sftpStatus, handle, success},
+		{sftpSetStat, sftpStatus, binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(append([]byte{}, part...), 4), 0o644), success},
 		{sftpRename, sftpStatus, sftpString(append([]byte{}, part...), "/home/notes.txt"), success},
 		{sftpMakeDir, sftpStatus, append(append([]byte{}, directory...), 0, 0, 0, 0), success},
 		{sftpRename, sftpStatus, sftpString(append([]byte{}, file...), "/home/new/notes.txt"), success},
@@ -143,7 +146,7 @@ func TestSFTPFileOperations(t *testing.T) {
 	if err := client.Download("/home/notes.txt", &data); err != nil || data.String() != "hello" {
 		t.Fatalf("download %q, err=%v", data.String(), err)
 	}
-	if err := client.Upload("/home/notes.txt", strings.NewReader("report")); err != nil {
+	if err := client.Upload("/home/notes.txt", strings.NewReader("report"), 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := client.Mkdir("/home/new"); err != nil {

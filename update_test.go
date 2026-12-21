@@ -1,10 +1,15 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -65,4 +70,93 @@ func TestStageUpdate(t *testing.T) {
 	if data, err := os.ReadFile(path); err != nil || string(data) != "abc" {
 		t.Fatal(data, err)
 	}
+}
+
+// updateServer serves a fake release list and downloads over TLS, and points
+// the updater at it.
+func updateServer(t *testing.T, tag, asset string, content []byte, digest string) {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/latest", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"tag_name":%q,"assets":[{"name":%q,"size":%d,"digest":%q}]}`, tag, asset, len(content), digest)
+	})
+	mux.HandleFunc("/download/", func(w http.ResponseWriter, r *http.Request) { w.Write(content) })
+	server := httptest.NewTLSServer(mux)
+	t.Cleanup(server.Close)
+	oldClient, oldAPI, oldBase, oldVersion := updateClient, releaseAPI, downloadBase, appVersion
+	t.Cleanup(func() { updateClient, releaseAPI, downloadBase, appVersion = oldClient, oldAPI, oldBase, oldVersion })
+	updateClient, releaseAPI, downloadBase, appVersion = server.Client(), server.URL+"/latest", server.URL+"/download/", "0.0.1"
+}
+
+func TestFindUpdate(t *testing.T) {
+	content := []byte("new binary")
+	digest := fmt.Sprintf("sha256:%x", sha256.Sum256(content))
+	updateServer(t, "0.0.2", "kyroterm-test", content, digest)
+	release, asset, err := findUpdate(context.Background(), "kyroterm-test")
+	if err != nil || release.Tag != "0.0.2" || asset.Digest != digest {
+		t.Fatalf("newer release: %+v %+v %v", release, asset, err)
+	}
+	if _, _, err := findUpdate(context.Background(), "kyroterm-other"); !errors.Is(err, errNoAsset) {
+		t.Fatalf("asset for another build: %v", err)
+	}
+	appVersion = "0.0.2"
+	if _, _, err := findUpdate(context.Background(), "kyroterm-test"); !errors.Is(err, errUpToDate) {
+		t.Fatalf("same version: %v", err)
+	}
+	updateServer(t, "0.0.2", "kyroterm-test", content, "")
+	if _, _, err := findUpdate(context.Background(), "kyroterm-test"); !errors.Is(err, errNoAsset) {
+		t.Fatalf("asset without a digest: %v", err)
+	}
+}
+
+func TestInstallUpdateReplacesStandaloneBinary(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows renames the running executable instead")
+	}
+	content := []byte("new binary")
+	good := fmt.Sprintf("sha256:%x", sha256.Sum256(content))
+	exe := filepath.Join(t.TempDir(), "kyroterm")
+	if err := os.WriteFile(exe, []byte("old binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A download that does not match its digest leaves the executable alone.
+	updateServer(t, "0.0.2", "kyroterm-test", content, good)
+	bad := releaseAsset{Name: "kyroterm-test", Size: int64(len(content)), Digest: "sha256:" + strings.Repeat("0", 64)}
+	if _, err := installUpdate(context.Background(), "0.0.2", bad, exe, "standalone binary"); err == nil {
+		t.Fatal("installed a download with the wrong digest")
+	}
+	if got, _ := os.ReadFile(exe); string(got) != "old binary" {
+		t.Fatalf("executable changed to %q", got)
+	}
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(exe), ".kyroterm-*")); len(left) != 0 {
+		t.Fatalf("staged files left behind: %v", left)
+	}
+	asset := releaseAsset{Name: "kyroterm-test", Size: int64(len(content)), Digest: good}
+	if _, err := installUpdate(context.Background(), "0.0.2", asset, exe, "standalone binary"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(exe); string(got) != "new binary" {
+		t.Fatalf("executable is %q", got)
+	}
+}
+
+func TestRemoveStaleUpdates(t *testing.T) {
+	dir := filepath.Dir(mustExecutable(t))
+	stale := filepath.Join(dir, ".kyroterm-test123.exe.previous")
+	if err := os.WriteFile(stale, nil, 0o644); err != nil {
+		t.Skip("test executable folder is not writable")
+	}
+	t.Cleanup(func() { os.Remove(stale) })
+	removeStaleUpdates()
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatal("stale update file kept")
+	}
+}
+
+func mustExecutable(t *testing.T) string {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return exe
 }

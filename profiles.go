@@ -261,6 +261,17 @@ func (options sessionOptions) hasPinnedHost() bool {
 }
 
 func runAskpass() bool {
+	if address := os.Getenv("KYROTERM_ASKPASS_ADDRESS"); address != "" && len(os.Args) == 2 {
+		if os.Getenv("SSH_ASKPASS_PROMPT") == "none" { // a notice, such as to touch a security key
+			return true
+		}
+		secret, ok := askApp(address, os.Args[1])
+		if !ok {
+			os.Exit(1)
+		}
+		fmt.Println(secret)
+		return true
+	}
 	host := os.Getenv("KYROTERM_ASKPASS_HOST")
 	identity := os.Getenv("KYROTERM_ASKPASS_IDENTITY")
 	key := os.Getenv("KYROTERM_ASKPASS_KEY")

@@ -53,11 +53,14 @@ func TestSFTPPicker(t *testing.T) {
 	}
 
 	click("Browse Web")
-	req := a.files.Peek()
-	if a.sftp.open.Peek() || req == nil || req.title != "Web" || req.target.Host == "" {
+	if len(a.files) != 1 {
+		t.Fatal("no files window opened")
+	}
+	req := a.files[0]
+	if a.sftp.open.Peek() || req.title != "Web" || req.target.Host == "" {
 		t.Fatalf("browse saved host: %+v", req)
 	}
-	a.update(func() { a.files.Set(nil) })
+	req.close()
 	tt.Advance(time.Second)
 	tt.Frame()
 
@@ -65,7 +68,7 @@ func TestSFTPPicker(t *testing.T) {
 	click("SFTP")
 	click("Quick connect")
 	click("Quick connect with SFTP")
-	if a.sftp.problem.Peek() == "" || a.files.Peek() != nil {
+	if a.sftp.problem.Peek() == "" || len(a.files) != 0 {
 		t.Fatal("empty quick connect was not refused")
 	}
 	type_ := func(label, text string) {
@@ -80,9 +83,8 @@ func TestSFTPPicker(t *testing.T) {
 	type_("SFTP destination", "me@box.test")
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	req = a.files.Peek()
-	if req == nil || req.target != (fileTarget{Destination: "me@box.test", Port: 2222}) {
-		t.Fatalf("quick connect: %+v, problem %q, dest %q, open %v", req, a.sftp.problem.Peek(), a.sftp.destination.Peek(), a.sftp.open.Peek())
+	if len(a.files) != 1 || a.files[0].target != (fileTarget{Destination: "me@box.test", Port: 2222}) {
+		t.Fatalf("quick connect: %+v, problem %q, dest %q, open %v", a.files, a.sftp.problem.Peek(), a.sftp.destination.Peek(), a.sftp.open.Peek())
 	}
-	a.update(func() { a.files.Set(nil) })
+	a.files[0].close()
 }

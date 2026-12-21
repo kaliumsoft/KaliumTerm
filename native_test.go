@@ -77,6 +77,22 @@ func TestRenameTab(t *testing.T) {
 	}
 }
 
+func TestTitleBarDoubleClickRunsAction(t *testing.T) {
+	frame := newWindowFrame(nil)
+	doubles := 0
+	tt := ui.NewTester(func() {
+		ui.Column().Children(func() {
+			frame.titleBar(func() { ui.Spacer() }, func() { doubles++ })
+		})
+	}, 600, 300)
+	t.Cleanup(tt.Close)
+
+	tt.ClickCount(ui.Point{X: 300, Y: 20}, 2)
+	if doubles != 1 || tt.TitleBarDoubleClicks() != 0 {
+		t.Fatalf("double click ran the action %d times, and maximized %d times", doubles, tt.TitleBarDoubleClicks())
+	}
+}
+
 func TestNativeViewSmoke(t *testing.T) {
 	store, err := OpenStore(t.TempDir())
 	if err != nil {

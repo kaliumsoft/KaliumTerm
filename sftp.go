@@ -25,7 +25,9 @@ const (
 	sftpMakeDir = 14
 	sftpRmDir   = 15
 	sftpResolve = 16
+	sftpLstat   = 7
 	sftpStat    = 17
+	sftpSetStat = 9
 	sftpRename  = 18
 
 	sftpStatus = 101
@@ -41,7 +43,9 @@ const (
 
 	sftpVersionNumber = 3
 	sftpChunkSize     = 32 * 1024
-	sftpMaxPacket     = 256 * 1024
+	// sftpWindow chunks in flight keep a high-latency link busy: 1 MiB.
+	sftpWindow    = 32
+	sftpMaxPacket = 256 * 1024
 )
 
 type sftpEntry struct {
@@ -50,15 +54,29 @@ type sftpEntry struct {
 	Mode     uint32 `json:"mode"`
 	Modified uint32 `json:"modified"`
 	IsDir    bool   `json:"is_dir"`
+	Owner    string `json:"-"` // as the server numbers it; empty for local files
 }
 
 type sftpClient struct {
-	wire    io.ReadWriter
+	wire io.ReadWriter
+	// wmu orders requests onto the wire, so ids leave in order.
+	wmu    sync.Mutex
+	nextID uint32
+	// mu guards pending and wireErr; the reader goroutine needs it while a
+	// request may be blocked writing, so it is never held across a write.
 	mu      sync.Mutex
-	nextID  uint32
+	pending map[uint32]chan sftpReply
 	wireErr error
-	// onProgress runs after each completed request.
+	// window is how many reads or writes of a transfer may be in flight.
+	window int
+	// onProgress runs after each response arrives.
 	onProgress func()
+}
+
+type sftpReply struct {
+	kind byte
+	data []byte
+	err  error
 }
 
 func newSFTPClient(wire io.ReadWriter) (*sftpClient, error) {
@@ -72,7 +90,56 @@ func newSFTPClient(wire io.ReadWriter) (*sftpClient, error) {
 	if kind != sftpVersion || len(payload) < 4 || binary.BigEndian.Uint32(payload) != sftpVersionNumber {
 		return nil, errors.New("server did not negotiate SFTP version 3")
 	}
-	return &sftpClient{wire: wire}, nil
+	c := &sftpClient{wire: wire, pending: map[uint32]chan sftpReply{}, window: sftpWindow}
+	go c.readLoop()
+	return c, nil
+}
+
+// readLoop hands each response to the request waiting for it. It ends, and
+// fails every waiting request, when the wire does.
+func (c *sftpClient) readLoop() {
+	for {
+		kind, data, err := readSFTPPacket(c.wire)
+		if err == nil && len(data) < 4 {
+			err = errors.New("truncated SFTP response")
+		}
+		if err != nil {
+			c.fail(err)
+			return
+		}
+		id := binary.BigEndian.Uint32(data)
+		c.mu.Lock()
+		ch := c.pending[id]
+		delete(c.pending, id)
+		c.mu.Unlock()
+		if ch == nil {
+			c.fail(errors.New("SFTP response did not match its request"))
+			return
+		}
+		ch <- sftpReply{kind: kind, data: data[4:]}
+		if c.onProgress != nil {
+			c.onProgress()
+		}
+	}
+}
+
+func (c *sftpClient) fail(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.wireErr == nil {
+		c.wireErr = err
+	}
+	for id, ch := range c.pending {
+		ch <- sftpReply{err: c.wireErr}
+		delete(c.pending, id)
+	}
+}
+
+// broken reports whether the connection has failed and cannot be reused.
+func (c *sftpClient) broken() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.wireErr != nil
 }
 
 func writeSFTPPacket(w io.Writer, kind byte, payload []byte) error {
@@ -180,33 +247,44 @@ func (e *sftpStatusError) Is(err error) bool {
 		(e.code == 3 && err == fs.ErrPermission)
 }
 
-func (c *sftpClient) request(kind byte, payload []byte, want byte) (*sftpDecoder, error) {
+// send queues a request and returns where its response will arrive.
+func (c *sftpClient) send(kind byte, payload []byte) (<-chan sftpReply, error) {
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	ch := make(chan sftpReply, 1)
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.wireErr != nil {
+		defer c.mu.Unlock()
 		return nil, c.wireErr
 	}
 	c.nextID++
 	id := c.nextID
+	c.pending[id] = ch
+	c.mu.Unlock()
 	request := binary.BigEndian.AppendUint32(make([]byte, 0, len(payload)+4), id)
 	if err := writeSFTPPacket(c.wire, kind, append(request, payload...)); err != nil {
-		c.wireErr = err
+		c.fail(err)
 		return nil, err
 	}
-	actual, response, err := readSFTPPacket(c.wire)
+	return ch, nil
+}
+
+func (c *sftpClient) request(kind byte, payload []byte, want byte) (*sftpDecoder, error) {
+	ch, err := c.send(kind, payload)
 	if err != nil {
-		c.wireErr = err
 		return nil, err
 	}
-	if c.onProgress != nil {
-		c.onProgress()
+	return parseSFTPReply(<-ch, want)
+}
+
+// parseSFTPReply checks a response for the type the request expects, and
+// turns an error status into an error.
+func parseSFTPReply(reply sftpReply, want byte) (*sftpDecoder, error) {
+	if reply.err != nil {
+		return nil, reply.err
 	}
-	decoder := &sftpDecoder{remain: response}
-	if responseID := decoder.uint32(); decoder.err != nil || responseID != id {
-		c.wireErr = errors.New("SFTP response did not match its request")
-		return nil, c.wireErr
-	}
-	if actual == sftpStatus {
+	decoder := &sftpDecoder{remain: reply.data}
+	if reply.kind == sftpStatus {
 		code := decoder.uint32()
 		message := string(decoder.blob())
 		_ = decoder.blob() // Language tag.
@@ -219,8 +297,8 @@ func (c *sftpClient) request(kind byte, payload []byte, want byte) (*sftpDecoder
 		if want != sftpStatus {
 			return nil, errors.New("SFTP server returned success without the requested data")
 		}
-	} else if actual != want {
-		return nil, fmt.Errorf("unexpected SFTP response type %d", actual)
+	} else if reply.kind != want {
+		return nil, fmt.Errorf("unexpected SFTP response type %d", reply.kind)
 	}
 	return decoder, nil
 }
@@ -240,8 +318,8 @@ func decodeSFTPAttrs(d *sftpDecoder, name string) sftpEntry {
 		entry.Size = d.uint64()
 	}
 	if flags&2 != 0 {
-		_ = d.uint32() // uid
-		_ = d.uint32() // gid
+		uid, gid := d.uint32(), d.uint32()
+		entry.Owner = fmt.Sprintf("user %d, group %d", uid, gid)
 	}
 	if flags&4 != 0 {
 		entry.Mode = d.uint32()
@@ -279,8 +357,12 @@ func decodeSFTPNames(d *sftpDecoder) ([]sftpEntry, error) {
 	return entries, d.finish()
 }
 
-func (c *sftpClient) Stat(name string) (sftpEntry, error) {
-	d, err := c.pathRequest(sftpStat, name, sftpAttrs)
+// Stat describes what name leads to; Lstat describes a link itself.
+func (c *sftpClient) Stat(name string) (sftpEntry, error)  { return c.stat(sftpStat, name) }
+func (c *sftpClient) Lstat(name string) (sftpEntry, error) { return c.stat(sftpLstat, name) }
+
+func (c *sftpClient) stat(kind byte, name string) (sftpEntry, error) {
+	d, err := c.pathRequest(kind, name, sftpAttrs)
 	if err != nil {
 		return sftpEntry{}, err
 	}
@@ -367,19 +449,32 @@ func (c *sftpClient) openFile(name string, flags uint32) (string, error) {
 	return decodeSFTPHandle(d)
 }
 
+// Download copies the file to dst. Reads are pipelined: a window of chunk
+// requests is outstanding, and answers are written out in order.
 func (c *sftpClient) Download(name string, dst io.Writer) (err error) {
 	handle, err := c.openFile(name, sftpReadOnly)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, c.closeHandle(handle)) }()
-	var offset uint64
+	var queue []<-chan sftpReply
+	var next, offset uint64 // next to request, next to write
 	for {
-		payload := binary.BigEndian.AppendUint64(sftpString(nil, handle), offset)
-		payload = binary.BigEndian.AppendUint32(payload, sftpChunkSize)
-		d, err := c.request(sftpRead, payload, sftpData)
+		for len(queue) < c.window {
+			payload := binary.BigEndian.AppendUint64(sftpString(nil, handle), next)
+			payload = binary.BigEndian.AppendUint32(payload, sftpChunkSize)
+			ch, err := c.send(sftpRead, payload)
+			if err != nil {
+				return err
+			}
+			queue = append(queue, ch)
+			next += sftpChunkSize
+		}
+		head := queue[0]
+		queue = queue[1:]
+		d, err := parseSFTPReply(<-head, sftpData)
 		if errors.Is(err, io.EOF) {
-			return nil
+			return nil // later reads are past the end; their answers are dropped
 		}
 		if err != nil {
 			return err
@@ -399,18 +494,36 @@ func (c *sftpClient) Download(name string, dst io.Writer) (err error) {
 			return io.ErrShortWrite
 		}
 		offset += uint64(n)
+		if len(data) < sftpChunkSize {
+			// A short read: the queued reads skip bytes. Ask again from here.
+			queue, next = nil, offset
+		}
 	}
 }
 
 // Upload writes a sibling file and moves it over name once complete, so a
-// failed upload leaves the existing file untouched. A cancelled connection
-// can still leave the ".part" file behind.
-func (c *sftpClient) Upload(name string, src io.Reader) error {
+// failed upload leaves the existing file untouched. An existing file's
+// permissions carry over, and a new file gets mode unless it is 0. A lost
+// connection can still leave the ".part" file behind.
+func (c *sftpClient) Upload(name string, src io.Reader, mode uint32) error {
 	// shortcut: a fixed temp name, so two simultaneous uploads of one file collide.
 	tmp := name + ".kyroterm.part"
+	replacing := false
+	if old, err := c.Stat(name); err == nil && !old.IsDir {
+		mode, replacing = old.Mode&0o7777, true
+	}
 	if err := c.write(tmp, src); err != nil {
-		_ = c.Remove(tmp, false)
+		if c.Remove(tmp, false) != nil && c.broken() {
+			err = fmt.Errorf("%w (an incomplete %s may remain)", err, tmp)
+		}
 		return err
+	}
+	if mode != 0 {
+		// A server that cannot set permissions still takes new files.
+		if err := c.SetMode(tmp, mode); err != nil && replacing {
+			_ = c.Remove(tmp, false)
+			return err
+		}
 	}
 	err := c.Rename(tmp, name)
 	if err == nil {
@@ -431,12 +544,36 @@ func (c *sftpClient) Upload(name string, src io.Reader) error {
 	return nil
 }
 
+// SetMode sets the permission bits of a file.
+func (c *sftpClient) SetMode(name string, mode uint32) error {
+	payload, err := sftpPath(name)
+	if err != nil {
+		return err
+	}
+	payload = binary.BigEndian.AppendUint32(payload, 4) // Attributes: permissions only.
+	_, err = c.request(sftpSetStat, binary.BigEndian.AppendUint32(payload, mode), sftpStatus)
+	return err
+}
+
+// write fills the file from src, with a window of writes in flight.
 func (c *sftpClient) write(name string, src io.Reader) (err error) {
 	handle, err := c.openFile(name, sftpWritable|sftpCreate|sftpTruncate)
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, c.closeHandle(handle)) }()
+	var queue []<-chan sftpReply
+	// finish waits for the oldest write's status.
+	finish := func() error {
+		_, err := parseSFTPReply(<-queue[0], sftpStatus)
+		queue = queue[1:]
+		return err
+	}
+	defer func() {
+		for len(queue) > 0 { // answers still due; the first error stands
+			err = errors.Join(err, finish())
+		}
+		err = errors.Join(err, c.closeHandle(handle))
+	}()
 	buf := make([]byte, sftpChunkSize)
 	var offset uint64
 	for {
@@ -444,10 +581,17 @@ func (c *sftpClient) write(name string, src io.Reader) (err error) {
 		if n > 0 {
 			payload := binary.BigEndian.AppendUint64(sftpString(nil, handle), offset)
 			payload = binary.BigEndian.AppendUint32(payload, uint32(n))
-			if _, err := c.request(sftpWrite, append(payload, buf[:n]...), sftpStatus); err != nil {
+			ch, err := c.send(sftpWrite, append(payload, buf[:n]...))
+			if err != nil {
 				return err
 			}
+			queue = append(queue, ch)
 			offset += uint64(n)
+			for len(queue) >= c.window {
+				if err := finish(); err != nil {
+					return err
+				}
+			}
 		}
 		switch readErr {
 		case io.EOF, io.ErrUnexpectedEOF:

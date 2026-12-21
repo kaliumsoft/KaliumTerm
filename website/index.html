@@ -83,12 +83,12 @@
         <li class="card">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M2 8h20M6 5.5h.01M9 5.5h.01"/></svg>
           <h3>A real native window</h3>
-          <p>Built with MyGo in native UI mode. Its own title bar, tabs with a status dot for each session, and a menu bar with shortcuts.</p>
+          <p>Built with MyGo in native UI mode. Its own title bar, tabs with a status dot for each session, and a menu bar with shortcuts. Double-click the empty tab bar for a new local shell. The About box has a Check for updates button, build details for bug reports, and the license.</p>
         </li>
         <li class="card">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
           <h3>SSH, Telnet, Serial, SFTP</h3>
-          <p>SSH, port forwarding and SFTP run on the system OpenSSH client. Serial ports and local shells use the operating system directly.</p>
+          <p>SSH, port forwarding and SFTP run on the system OpenSSH client. SFTP stays connected while you browse, keeps many transfers in flight on slow links, and keeps file permissions. Start it from a session tab's menu. Serial ports and local shells use the operating system directly.</p>
         </li>
         <li class="card">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18"/></svg>
@@ -181,21 +181,15 @@ admin@build:~$</div><div class="scrim"></div>
       </div>
 
       <div role="tabpanel" tabindex="0" id="shot-sftp" aria-labelledby="tab-sftp" hidden>
-        <div class="window mock" role="img" aria-label="The SFTP file browser for build-server, listing folders and files with Open and Download buttons">
-          <div class="app-bar"><span class="brand-name">KyroTerm</span><span class="pill on">× build-server</span><span class="spacer"></span><span class="pill hide-sm">+ Local shell</span><span class="pill">+ Connect</span><span class="pill hide-sm">Library</span><span class="pill hide-sm">Sessions</span></div>
-          <div class="backdrop">admin@build:~$ uptime
- 14:02:11 up 41 days, load 0.42
-admin@build:~$ ls /var/www
-app  releases  shared
-admin@build:~$</div><div class="scrim"></div>
-          <div class="dialog wide">
-            <h4>SFTP · build-server</h4>
-            <div class="files-path"><span class="pill">Up</span><span class="field mono" style="color:var(--text)">/var/www</span><span class="pill">Open</span></div>
-            <div class="files"><div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="name">releases</span><span class="muted">Folder</span><span class="pill">Open</span></div><div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="name">shared</span><span class="muted">Folder</span><span class="pill">Open</span></div><div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg><span class="name">deploy.sh</span><span class="muted">2.1 KB</span><span class="pill">Download</span></div><div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg><span class="name">nginx.conf</span><span class="muted">4.8 KB</span><span class="pill">Download</span></div><div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg><span class="name">release-2026-12-01.tar.gz</span><span class="muted">38.4 MB</span><span class="pill">Download</span></div></div>
-            <div class="actions"><span class="pill">Upload file</span><span class="pill">New folder</span><span class="pill">Close</span></div>
+        <div class="window mock" role="img" aria-label="The SFTP window: this computer in the left pane, build-server in the right pane, a transfer in progress and function-key buttons">
+          <div class="app-bar"><span class="brand-name">SFTP · build-server</span><span class="spacer"></span></div>
+          <div style="display:flex;gap:16px;padding:14px">
+            <div style="flex:1;min-width:0"><strong>This computer</strong><div class="files-path"><span class="field mono" style="color:var(--text)">/home/me/site</span></div><div class="files"><div><span class="name">..</span><span class="muted">Folder</span></div><div><span class="name">assets/</span><span class="muted">Folder</span></div><div><span class="name">deploy.sh</span><span class="muted">2.1 KB</span></div><div><span class="name">index.html</span><span class="muted">21.1 KB</span></div></div><span class="muted">2 marked, 23.2 KB</span></div>
+            <div style="flex:1;min-width:0"><strong>build-server</strong><div class="files-path"><span class="field mono" style="color:var(--text)">/var/www</span></div><div class="files"><div><span class="name">..</span><span class="muted">Folder</span></div><div><span class="name">releases/</span><span class="muted">Folder</span></div><div><span class="name">shared/</span><span class="muted">Folder</span></div><div><span class="name">nginx.conf</span><span class="muted">4.8 KB</span></div></div><span class="muted">3 items</span></div>
           </div>
+          <div class="actions" style="padding:0 14px 14px;flex-wrap:wrap"><span class="muted">Copying deploy.sh · 1/2 files</span><span class="pill">F2 Rename</span><span class="pill">F3 Info</span><span class="pill">F5 Copy</span><span class="pill">F6 Move</span><span class="pill">F7 New folder</span><span class="pill">F8 Delete</span></div>
         </div>
-        <p class="shot-caption">Browse, upload, download, rename and delete files on any SSH host.</p>
+        <p class="shot-caption">Two panes and function keys, as in Norton Commander. Copy, move and delete whole folders while your terminals stay usable.</p>
       </div>
 
       <div role="tabpanel" tabindex="0" id="shot-settings" aria-labelledby="tab-settings" hidden>
@@ -266,7 +260,7 @@ admin@build:~$</div><div class="scrim"></div>
   <section id="get-started" class="section">
     <div class="wrap">
       <h2>Get started</h2>
-      <p class="section-lede">Clone <a href="https://github.com/mbartsch/KyroTerm">the repository</a> and build with Go 1.27.3 or later. Until a MyGo release carries our patches, the build also needs a patched MyGo v1.0.0-beta.12 checkout in <code>../mygo-local</code>; the README has the commands. A plain build downloads libghostty-vt on first start. To run offline, put the library next to the executable.</p>
+      <p class="section-lede">Clone <a href="https://github.com/mbartsch/KyroTerm">the repository</a> and build with Go 1.27.3 or later. The build uses MyGo v1.0.0-beta.14 and needs nothing else. A plain build downloads libghostty-vt on first start. To run offline, put the library next to the executable.</p>
       <div class="steps">
         <div class="step">
           <h3><span class="num">1</span>Build</h3>

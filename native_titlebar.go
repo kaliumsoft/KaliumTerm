@@ -53,10 +53,11 @@ func (f *windowFrame) do(action func(*mygo.Window)) func() {
 }
 
 // titleBar is a title bar: a row that drags the window, holding what fn
-// makes, then the window buttons.
-func (f *windowFrame) titleBar(fn func()) {
+// makes, then the window buttons. A double click on its empty space runs
+// doubleClick, when given, instead of maximizing the window.
+func (f *windowFrame) titleBar(fn func(), doubleClick ...func()) {
 	bar := ui.Current().TitleBar()
-	ui.Row().DragWindow().Style(titleBarStyle, s.Dynamic(func() s.Attr {
+	row := ui.Row().DragWindow().Style(titleBarStyle, s.Dynamic(func() s.Attr {
 		// Room for the traffic lights on macOS; zero elsewhere.
 		return s.PaddingLeft(10 + bar.Get().Left)
 	})).Children(func() {
@@ -65,6 +66,9 @@ func (f *windowFrame) titleBar(fn func()) {
 			f.windowButtons()
 		}
 	})
+	if len(doubleClick) > 0 {
+		row.OnWindowDoubleClick(doubleClick[0])
+	}
 }
 
 // Segoe Fluent Icons (Windows 11) and Segoe MDL2 Assets (Windows 10) have

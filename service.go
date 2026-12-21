@@ -19,24 +19,8 @@ import (
 	"time"
 )
 
-// serviceError is a failure of a workspace operation with a status that
-// says what kind it is; the UI shows only its message.
-type serviceError struct {
-	status int
-	err    error
-}
-
-func (e *serviceError) Error() string { return e.err.Error() }
-func (e *serviceError) Unwrap() error { return e.err }
-
-func failure(status int, err error) error { return &serviceError{status: status, err: err} }
-
-func failuref(status int, format string, args ...any) error {
-	return failure(status, fmt.Errorf(format, args...))
-}
-
 var (
-	errSessionNotFound    = failuref(http.StatusNotFound, "session not found")
+	errSessionNotFound    = errors.New("session not found")
 	errSelectFile         = errors.New("select a file to download")
 	errInvalidDestination = errors.New("invalid destination path")
 )
@@ -84,11 +68,11 @@ func (w *workspace) createSession(request sessionOptions) (sessionInfo, error) {
 func (w *workspace) openSession(request sessionOptions, replacing bool) (sessionInfo, error) {
 	prepared := request
 	if err := w.prepareSession(&prepared); err != nil {
-		return sessionInfo{}, failure(http.StatusBadRequest, err)
+		return sessionInfo{}, err
 	}
 	info, err := w.create(prepared, request, replacing)
 	if err != nil {
-		return sessionInfo{}, failure(http.StatusServiceUnavailable, err)
+		return sessionInfo{}, err
 	}
 	return info, nil
 }
@@ -101,21 +85,22 @@ func (s *session) writeInput(data []byte) error {
 		data = []byte(strings.ReplaceAll(string(data), "\n", "\r\n"))
 	}
 	s.inputMu.Lock()
+	s.noteInput(data)
 	_, err := s.input.Write(data)
 	s.inputMu.Unlock()
 	if err != nil {
-		return failuref(http.StatusConflict, "Session input is closed")
+		return fmt.Errorf("Session input is closed")
 	}
 	return nil
 }
 
 func (s *session) resize(rows, cols uint16) error {
 	if rows == 0 || cols == 0 {
-		return failuref(http.StatusBadRequest, "Invalid terminal dimensions")
+		return fmt.Errorf("Invalid terminal dimensions")
 	}
 	if target, ok := s.input.(interface{ Resize(uint16, uint16) error }); ok {
 		if err := target.Resize(rows, cols); err != nil {
-			return failure(http.StatusConflict, err)
+			return err
 		}
 	}
 	return nil
@@ -144,7 +129,7 @@ func (w *workspace) reconnectSession(id string) (sessionInfo, error) {
 	closed := previous.closed
 	previous.mu.Unlock()
 	if !closed {
-		return sessionInfo{}, failuref(http.StatusConflict, "Session is still running")
+		return sessionInfo{}, fmt.Errorf("Session is still running")
 	}
 	return w.openSession(previous.reconnect, true)
 }
@@ -160,7 +145,7 @@ func (w *workspace) snapshot() Data {
 
 func (w *workspace) requireStore() error {
 	if w.store == nil {
-		return failuref(http.StatusServiceUnavailable, "saved profiles are unavailable")
+		return fmt.Errorf("saved profiles are unavailable")
 	}
 	return nil
 }
@@ -242,7 +227,7 @@ func (w *workspace) editCollection(method, collection, id string, body []byte) (
 		}
 	})
 	if err != nil {
-		return Data{}, false, failure(http.StatusBadRequest, err)
+		return Data{}, false, err
 	}
 	// A saved password belongs to the destination it was typed for.
 	for _, id := range moved {
@@ -276,7 +261,7 @@ func (w *workspace) setHostGroup(chosen map[string]bool, group string) (Data, er
 		return Data{}, err
 	}
 	if len(chosen) == 0 {
-		return Data{}, failuref(http.StatusBadRequest, "Choose the hosts to put in the group")
+		return Data{}, fmt.Errorf("Choose the hosts to put in the group")
 	}
 	err := w.store.Update(func(data *Data) error {
 		moved := 0
@@ -292,7 +277,7 @@ func (w *workspace) setHostGroup(chosen map[string]bool, group string) (Data, er
 		return nil
 	})
 	if err != nil {
-		return Data{}, failure(http.StatusBadRequest, err)
+		return Data{}, err
 	}
 	return w.store.Snapshot(), nil
 }
@@ -319,7 +304,7 @@ func (w *workspace) authorizeCredential(id string) error {
 			return nil
 		}
 	}
-	return failuref(http.StatusNotFound, "record not found")
+	return fmt.Errorf("record not found")
 }
 
 // saveCredential saves the password or passphrase of a record, or removes
@@ -329,10 +314,10 @@ func (w *workspace) saveCredential(id, secret string) error {
 		return err
 	}
 	if len(secret) > 4096 {
-		return failuref(http.StatusBadRequest, "the secret exceeds 4 KiB")
+		return fmt.Errorf("the secret exceeds 4 KiB")
 	}
 	if err := setCredential(id, secret); err != nil {
-		return failure(http.StatusBadRequest, err)
+		return err
 	}
 	return nil
 }
@@ -346,7 +331,7 @@ func (w *workspace) findKey(id string) error {
 			return nil
 		}
 	}
-	return failuref(http.StatusNotFound, "key not found")
+	return fmt.Errorf("key not found")
 }
 
 // importPrivateKey saves the private key file of a key record.
@@ -364,13 +349,13 @@ func (w *workspace) importPrivateKey(id string, pem []byte) error {
 		err = w.store.WriteKey(id, pem)
 	}
 	if err != nil {
-		return failure(http.StatusBadRequest, err)
+		return err
 	}
 	return nil
 }
 
 // validatePrivateKey has the system OpenSSH read the whole key and derive its
-// public half. An encrypted key is accepted: its passphrase is not known here.
+// public half. An encrypted key is accepted, because OpenSSH can read it but not decrypt it: its passphrase is not known here.
 func validatePrivateKey(pem []byte) error {
 	keygen, err := exec.LookPath("ssh-keygen")
 	if err != nil {
@@ -388,7 +373,7 @@ func validatePrivateKey(pem []byte) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, keygen, "-y", "-P", "", "-f", path).CombinedOutput()
-	if err != nil && !strings.Contains(string(out), "passphrase") {
+	if err != nil && !strings.Contains(string(out), "incorrect passphrase supplied") {
 		return errors.New("not a valid PEM or OpenSSH private key")
 	}
 	return nil
@@ -400,7 +385,7 @@ func (w *workspace) generateKey(label, algorithm string) (Data, error) {
 		return Data{}, err
 	}
 	if len(label) > 512 {
-		return Data{}, failuref(http.StatusBadRequest, "Invalid key request")
+		return Data{}, fmt.Errorf("Invalid key request")
 	}
 	entry, private, err := generateKey(algorithm, label)
 	defer clear(private)
@@ -418,7 +403,7 @@ func (w *workspace) generateKey(label, algorithm string) (Data, error) {
 		}
 	}
 	if err != nil {
-		return Data{}, failure(http.StatusBadRequest, err)
+		return Data{}, err
 	}
 	return w.store.Snapshot(), nil
 }
@@ -427,7 +412,7 @@ func (w *workspace) generateKey(label, algorithm string) (Data, error) {
 func (w *workspace) scanHostKeys(ctx context.Context, address string, port uint16) ([]scannedHostKey, error) {
 	address = strings.Trim(address, "[]")
 	if !validForwardHost(address) || len(address) > 253 {
-		return nil, failuref(http.StatusBadRequest, "Enter a direct SSH hostname or IP address")
+		return nil, fmt.Errorf("Enter a direct SSH hostname or IP address")
 	}
 	if port == 0 {
 		port = 22
@@ -446,7 +431,7 @@ func (w *workspace) scanHostKeys(ctx context.Context, address string, port uint1
 		if err == nil {
 			err = fmt.Errorf("no SSH public keys returned")
 		}
-		return nil, failuref(http.StatusBadGateway, "Host key scan failed: %s", err.Error())
+		return nil, fmt.Errorf("Host key scan failed: %s", err.Error())
 	}
 	return keys, nil
 }
@@ -458,11 +443,11 @@ func (w *workspace) importSSHConfig(config string) (int, error) {
 		return 0, err
 	}
 	if len(config) > 1<<20 {
-		return 0, failuref(http.StatusBadRequest, "the SSH config exceeds 1 MiB")
+		return 0, fmt.Errorf("the SSH config exceeds 1 MiB")
 	}
 	count, err := w.store.ImportSSHConfig(config)
 	if err != nil {
-		return 0, failure(http.StatusBadRequest, err)
+		return 0, err
 	}
 	return count, nil
 }
@@ -473,7 +458,7 @@ func (w *workspace) importPuTTY() (int, error) {
 	}
 	count, err := importPutty(w.store)
 	if err != nil {
-		return 0, failure(http.StatusBadRequest, err)
+		return 0, err
 	}
 	return count, nil
 }
@@ -487,13 +472,13 @@ func (w *workspace) importTermius(path string, includeSecrets bool) (int, error)
 	if strings.TrimSpace(path) == "" {
 		dir, err := os.UserConfigDir()
 		if err != nil {
-			return 0, failuref(http.StatusBadRequest, "Enter the path to a Termius export or IndexedDB folder")
+			return 0, fmt.Errorf("Enter the path to a Termius export or IndexedDB folder")
 		}
 		path = filepath.Join(dir, "Termius", "IndexedDB", "file__0.indexeddb.leveldb")
 	}
 	count, err := importTermius(w.store, path, includeSecrets)
 	if err != nil {
-		return 0, failure(http.StatusBadRequest, err)
+		return 0, err
 	}
 	return count, nil
 }
@@ -514,126 +499,14 @@ func (w *workspace) prepareFileTarget(target fileTarget) (sessionOptions, error)
 		if err == nil {
 			err = fmt.Errorf("file transfers require SSH")
 		}
-		return sessionOptions{}, failure(http.StatusBadRequest, err)
+		return sessionOptions{}, err
 	}
 	if options.Destination == "" {
-		return sessionOptions{}, failuref(http.StatusBadRequest, "Enter an SSH host for file transfer")
+		return sessionOptions{}, fmt.Errorf("Enter an SSH host for file transfer")
 	}
 	return options, nil
 }
 
 func validRemotePath(remote string) bool {
 	return remote != "" && !strings.ContainsRune(remote, 0) && len(remote) <= 4096
-}
-
-// withSFTP runs fn with an SFTP client over the system's ssh, which ends as
-// fn returns.
-const sftpIdleTimeout = 2 * time.Minute
-
-func (w *workspace) withSFTP(ctx context.Context, options sessionOptions, fn func(*sftpClient) error) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	// The transfer ends when the server answers nothing for sftpIdleTimeout.
-	idle := time.AfterFunc(sftpIdleTimeout, cancel)
-	defer idle.Stop()
-	batch := "yes"
-	if options.credentials != [3]string{} {
-		batch = "no"
-	}
-	args := []string{"-T", "-s", "-o", "BatchMode=" + batch, "-o", "StrictHostKeyChecking=yes", "-o", "ClearAllForwardings=yes", "-o", "ConnectTimeout=10"}
-	args = append(append(args, options.sshArgs...), "--", options.Destination, "sftp")
-	cmd, cleanup, err := processCommand(ctx, "ssh", args, options)
-	if err != nil {
-		return failure(http.StatusBadGateway, err)
-	}
-	defer cleanup()
-	input, err := cmd.StdinPipe()
-	if err != nil {
-		return failure(http.StatusBadGateway, err)
-	}
-	output, err := cmd.StdoutPipe()
-	if err != nil {
-		return failure(http.StatusBadGateway, err)
-	}
-	if err := cmd.Start(); err != nil {
-		return failure(http.StatusBadGateway, err)
-	}
-	defer func() {
-		_ = input.Close()
-		cancel()
-		_ = cmd.Wait()
-	}()
-	client, err := newSFTPClient(sftpWire{output, input})
-	if err != nil {
-		return failuref(http.StatusBadGateway, "Could not open the SSH file subsystem: %s", err.Error())
-	}
-	client.onProgress = func() { idle.Reset(sftpIdleTimeout) }
-	if err := fn(client); err != nil {
-		return failure(http.StatusBadGateway, err)
-	}
-	return nil
-}
-
-// fileOperation prepares target, checks remote and runs fn over SFTP.
-func (w *workspace) fileOperation(ctx context.Context, target fileTarget, remote string, fn func(*sftpClient) error) error {
-	options, err := w.prepareFileTarget(target)
-	if err != nil {
-		return err
-	}
-	if !validRemotePath(remote) {
-		return failuref(http.StatusBadRequest, "Invalid remote path")
-	}
-	return w.withSFTP(ctx, options, fn)
-}
-
-// listFiles resolves remote ("." when empty) and lists the folder.
-func (w *workspace) listFiles(ctx context.Context, target fileTarget, remote string) (string, []sftpEntry, error) {
-	if remote == "" {
-		remote = "."
-	}
-	var current string
-	var entries []sftpEntry
-	err := w.fileOperation(ctx, target, remote, func(client *sftpClient) error {
-		var err error
-		if current, err = client.RealPath(remote); err != nil {
-			return err
-		}
-		entries, err = client.List(current)
-		return err
-	})
-	return current, entries, err
-}
-
-func (w *workspace) downloadFile(ctx context.Context, target fileTarget, remote string, dst io.Writer) error {
-	return w.fileOperation(ctx, target, remote, func(client *sftpClient) error {
-		entry, err := client.Stat(remote)
-		if err != nil {
-			return err
-		}
-		if entry.IsDir {
-			return errSelectFile
-		}
-		return client.Download(remote, dst)
-	})
-}
-
-func (w *workspace) uploadFile(ctx context.Context, target fileTarget, remote string, src io.Reader) error {
-	return w.fileOperation(ctx, target, remote, func(client *sftpClient) error { return client.Upload(remote, src) })
-}
-
-func (w *workspace) makeDirectory(ctx context.Context, target fileTarget, remote string) error {
-	return w.fileOperation(ctx, target, remote, func(client *sftpClient) error { return client.Mkdir(remote) })
-}
-
-func (w *workspace) removeFile(ctx context.Context, target fileTarget, remote string, directory bool) error {
-	return w.fileOperation(ctx, target, remote, func(client *sftpClient) error { return client.Remove(remote, directory) })
-}
-
-func (w *workspace) renameFile(ctx context.Context, target fileTarget, remote, next string) error {
-	return w.fileOperation(ctx, target, remote, func(client *sftpClient) error {
-		if !validRemotePath(next) {
-			return errInvalidDestination
-		}
-		return client.Rename(remote, next)
-	})
 }

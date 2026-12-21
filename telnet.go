@@ -287,10 +287,11 @@ func (t *telnetConnection) receive(input []byte) error {
 		// The existing client only checks the first display message.
 		if t.secret != "" {
 			t.login = append(t.login, output...)
-			if bytes.Contains(t.login, []byte("Password:")) {
+			prompt := bytes.Contains(bytes.ToLower(t.login), []byte("password:"))
+			if prompt {
 				reply = appendTelnetEscaped(reply, telnetLines([]byte(t.secret+"\n"), new(bool)))
 			}
-			if len(t.login) >= 1024 || bytes.Contains(t.login, []byte("Password:")) {
+			if len(t.login) >= 1024 || prompt {
 				t.secret, t.login = "", nil // answer once, or give up on a long banner
 			}
 		}

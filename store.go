@@ -179,6 +179,8 @@ type Settings struct {
 	LocalShell       string        `json:"local_shell"`
 	ShowGroups       bool          `json:"show_groups"`
 	Serial           SerialOptions `json:"serial"`
+	// SkippedUpdate is the release tag the user chose not to be offered again.
+	SkippedUpdate string `json:"skipped_update"`
 }
 
 func DefaultSettings() Settings {
@@ -234,7 +236,7 @@ func cloneHost(host Host) Host {
 }
 
 func (d Data) clone() Data {
-	// Empty slices serialize as arrays and can be reopened by the Rust app.
+	// Empty slices serialize as arrays and can be reopened by earlier versions.
 	d.Hosts = append([]Host{}, d.Hosts...)
 	for i := range d.Hosts {
 		d.Hosts[i] = cloneHost(d.Hosts[i])
@@ -352,14 +354,27 @@ func OpenStore(dir string) (*Store, error) {
 }
 
 func (s *Store) Snapshot() Data {
+	s.mu.RLock()
+	if !s.stale() {
+		defer s.mu.RUnlock()
+		return s.data.clone()
+	}
+	s.mu.RUnlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_ = s.reload() // the error shows again at the next Update
 	return s.data.clone()
 }
 
-// reload adopts data.json when another KyroTerm window, or the Rust
-// application, saved it since this process last read or wrote it. The
+// stale reports whether data.json changed on disk since this process read or
+// wrote it. The caller holds s.mu.
+func (s *Store) stale() bool {
+	info, err := os.Stat(filepath.Join(s.dir, "data.json"))
+	return err == nil && (s.seen == nil || info.Size() != s.seen.Size() || !info.ModTime().Equal(s.seen.ModTime()))
+}
+
+// reload adopts data.json when another KyroTerm window, or an earlier
+// version, saved it since this process last read or wrote it. The
 // caller holds s.mu.
 func (s *Store) reload() error {
 	path := filepath.Join(s.dir, "data.json")
@@ -419,7 +434,6 @@ func (s *Store) Update(edit func(*Data) error) error {
 	if err := edit(&next); err != nil {
 		return err
 	}
-	next = next.clone()
 	raw, err := json.MarshalIndent(next, "", "  ")
 	if err != nil {
 		return fmt.Errorf("serialize saved data: %w", err)
