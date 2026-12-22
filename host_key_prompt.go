@@ -78,7 +78,7 @@ func problemMatchesTargets(problem hostKeyProblem, targets []hostPort) bool {
 // arguments and returns the host it connects to and each ProxyJump host,
 // as OpenSSH resolves them from its configuration.
 func resolveSSHTargets(ctx context.Context, probe []string) []hostPort {
-	target, jumps, ok := runSSHConfigDump(ctx, probe)
+	target, jumps, _, ok := runSSHConfigDump(ctx, probe)
 	if !ok {
 		return nil
 	}
@@ -92,7 +92,7 @@ func resolveSSHTargets(ctx context.Context, probe []string) []hostPort {
 		if port != 0 {
 			args = append(args, "-p", strconv.Itoa(int(port)))
 		}
-		if resolved, _, ok := runSSHConfigDump(ctx, append(args, "--", host)); ok {
+		if resolved, _, _, ok := runSSHConfigDump(ctx, append(args, "--", host)); ok {
 			targets = append(targets, resolved)
 		}
 	}
@@ -100,18 +100,17 @@ func resolveSSHTargets(ctx context.Context, probe []string) []hostPort {
 }
 
 // runSSHConfigDump runs ssh with -G arguments and reads its resolved
-// hostname, port and proxyjump.
-func runSSHConfigDump(ctx context.Context, args []string) (hostPort, []string, bool) {
+// hostname, port and proxyjump. proxied is set when a jump host or a
+// ProxyCommand makes the connection.
+func runSSHConfigDump(ctx context.Context, args []string) (target hostPort, jumps []string, proxied, ok bool) {
 	output, err := hideConsoleWindow(exec.CommandContext(ctx, "ssh", args...)).Output()
 	if err != nil {
-		return hostPort{}, nil, false
+		return hostPort{}, nil, false, false
 	}
 	return parseSSHConfigDump(string(output))
 }
 
-func parseSSHConfigDump(output string) (hostPort, []string, bool) {
-	var target hostPort
-	var jumps []string
+func parseSSHConfigDump(output string) (target hostPort, jumps []string, proxied, ok bool) {
 	for _, line := range strings.Split(output, "\n") {
 		key, value, _ := strings.Cut(strings.TrimSpace(line), " ")
 		value = strings.TrimSpace(value)
@@ -124,14 +123,16 @@ func parseSSHConfigDump(output string) (hostPort, []string, bool) {
 			}
 		case "proxyjump":
 			if value != "" && !strings.EqualFold(value, "none") {
-				jumps = strings.Split(value, ",")
+				jumps, proxied = strings.Split(value, ","), true
 			}
+		case "proxycommand":
+			proxied = proxied || value != "" && !strings.EqualFold(value, "none")
 		}
 	}
 	if target.Port == 0 {
 		target.Port = 22
 	}
-	return target, jumps, target.Host != ""
+	return target, jumps, proxied, target.Host != ""
 }
 
 // splitJumpHost splits a ProxyJump entry, [user@]host[:port] or
@@ -203,11 +204,12 @@ func (w *workspace) scanForProblem(ctx context.Context, problem hostKeyProblem, 
 }
 
 // scanAsConnected scans the keys of the host a problem names the way a
-// connection with options reaches it: through its jump hosts, or directly.
+// connection with options reaches it: through its jump hosts or
+// ProxyCommand, or directly.
 func (w *workspace) scanAsConnected(ctx context.Context, problem hostKeyProblem, options sessionOptions) ([]scannedHostKey, error) {
 	for i, hop := range append(slices.Clone(options.jumps), options) {
-		target, jumps, ok := runSSHConfigDump(ctx, hop.probe())
-		if ok && problemMatchesTargets(problem, []hostPort{target}) && (i > 0 || len(jumps) > 0) {
+		target, _, proxied, ok := runSSHConfigDump(ctx, hop.probe())
+		if ok && problemMatchesTargets(problem, []hostPort{target}) && (i > 0 || proxied) {
 			hop.jumps, hop.typed = options.jumps[:i], options.typed
 			return w.hostKeyThrough(ctx, problem, hop)
 		}
@@ -221,7 +223,7 @@ func (w *workspace) scanSavedHost(ctx context.Context, id string) ([]scannedHost
 	if err != nil {
 		return nil, err
 	}
-	target, _, ok := runSSHConfigDump(ctx, options.probe())
+	target, _, _, ok := runSSHConfigDump(ctx, options.probe())
 	if !ok {
 		return w.scanHostKeys(ctx, options.Address, options.Port)
 	}

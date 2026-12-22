@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -82,14 +84,20 @@ func TestTrustHostKeys(t *testing.T) {
 
 func TestResolveSSHTargetsParsing(t *testing.T) {
 	dump := "user marce\nhostname 192.168.98.107\nport 2222\nproxyjump admin@bastion:2200,ssh://[2001:db8::1]:23,gate\n"
-	target, jumps, ok := parseSSHConfigDump(dump)
+	target, jumps, _, ok := parseSSHConfigDump(dump)
 	if !ok || target != (hostPort{"192.168.98.107", 2222}) || len(jumps) != 3 {
 		t.Fatalf("parse: %+v %v %v", target, jumps, ok)
 	}
-	if target, jumps, ok := parseSSHConfigDump("hostname example.com\nproxyjump none\n"); !ok || target.Port != 22 || jumps != nil {
+	if target, jumps, _, ok := parseSSHConfigDump("hostname example.com\nproxyjump none\n"); !ok || target.Port != 22 || jumps != nil {
 		t.Fatalf("defaults: %+v %v %v", target, jumps, ok)
 	}
-	if _, _, ok := parseSSHConfigDump("port 22\n"); ok {
+	for dump, want := range map[string]bool{"hostname a\n": false, "hostname a\nproxycommand none\n": false,
+		"hostname a\nproxycommand cloudflared access ssh\n": true, "hostname a\nproxyjump gate\n": true} {
+		if _, _, proxied, _ := parseSSHConfigDump(dump); proxied != want {
+			t.Errorf("proxied %v for %q", proxied, dump)
+		}
+	}
+	if _, _, _, ok := parseSSHConfigDump("port 22\n"); ok {
 		t.Fatal("a dump without a hostname resolved")
 	}
 	for jump, want := range map[string]hostPort{
@@ -138,5 +146,27 @@ func TestSSHPathOptionReachesSSH(t *testing.T) {
 	want := "userknownhostsfile " + filepath.ToSlash(path)
 	if !strings.Contains(string(output), want+"\n") && !strings.Contains(string(output), want+"\r\n") {
 		t.Fatalf("ssh reads another path than %q:\n%s", filepath.ToSlash(path), output)
+	}
+}
+
+// The key of a host behind a ProxyCommand comes through that command, not
+// from the machine this computer finds at the address.
+func TestScanUsesProxyCommand(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the test's ProxyCommand needs a Unix shell")
+	}
+	if _, err := exec.LookPath("ssh"); err != nil {
+		t.Skip("ssh not installed")
+	}
+	dir := t.TempDir()
+	config, used := filepath.Join(dir, "config"), filepath.Join(dir, "used")
+	if err := os.WriteFile(config, []byte("Host inner\n HostName inner.invalid\n ProxyCommand echo > "+used+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w := &workspace{ctx: context.Background()}
+	options := sessionOptions{Destination: "inner", sshArgs: []string{"-F", config}}
+	_, _ = w.scanAsConnected(context.Background(), hostKeyProblem{Host: "inner.invalid", Port: 22}, options)
+	if _, err := os.Stat(used); err != nil {
+		t.Fatal("the scan did not go through the ProxyCommand")
 	}
 }
