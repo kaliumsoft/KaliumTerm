@@ -621,12 +621,16 @@ func (a *nativeApp) recordActions(key string, r record, name, id string) []recor
 				kept := slices.DeleteFunc(records(a.w.snapshot(), key), func(other record) bool { return sameKnownHostRecord(other, r) })
 				return a.saveLibrary(key, kept)
 			}
-			data, err := a.w.deleteRecord(key, id)
-			if err != nil && !errors.Is(err, errSecretKept) {
-				return err
-			}
-			a.data.Set(data)
-			return err
+			go func() { // the keyring can take long, as while it is locked
+				_, err := a.w.deleteRecord(key, id)
+				a.post(func() {
+					a.data.Set(a.w.snapshot())
+					if err != nil {
+						a.library.message.Set(err.Error())
+					}
+				})
+			}()
+			return nil
 		})})
 		return nil
 	})
