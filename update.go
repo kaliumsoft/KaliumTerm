@@ -81,8 +81,8 @@ type githubRelease struct {
 }
 
 var (
-	releaseAPI   = "https://api.github.com/repos/mbartsch/KyroTerm/releases/latest"
-	downloadBase = "https://github.com/mbartsch/KyroTerm/releases/download/"
+	releaseAPI   = "https://api.github.com/repos/kaliumsoft/KyroTerm/releases/latest"
+	downloadBase = "https://github.com/kaliumsoft/KyroTerm/releases/download/"
 	// updateClient is replaced in tests.
 	updateClient = http.DefaultClient
 

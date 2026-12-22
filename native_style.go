@@ -22,8 +22,8 @@ type terminalPalette struct {
 
 // terminalPalettes are the color schemes in the order the settings show them.
 var terminalPalettes = []terminalPalette{
-	{"Default Dark", "141729", "21b568", "21b568", "343851 f24e50 008463 eca855 08639f c13282 2091f6 e2e3e8 8d91a5 ff7375 3ed7be fdc47d 6ba0c3 ff7dc5 44a7ff ffffff"},
-	{"Default Light", "d5dde0", "32364a", "32364a", "141729 f24e50 198c51 ab6918 004878 8f3c91 2091f6 eeeeee 3e4257 ff7375 21b568 fdc47d 1d6da2 ff7dc5 44a7ff ffffff"},
+	{"Default Dark", "17122b", "efe4fc", "c9a4f4", "343851 f24e50 008463 eca855 08639f c13282 2091f6 e2e3e8 8d91a5 ff7375 3ed7be fdc47d 6ba0c3 ff7dc5 44a7ff ffffff"},
+	{"Default Light", "efe4fc", "17122b", "2233a6", "141729 f24e50 198c51 ab6918 004878 8f3c91 2091f6 eeeeee 3e4257 ff7375 21b568 fdc47d 1d6da2 ff7dc5 44a7ff ffffff"},
 	{"Flexoki Dark", "100f0f", "cecdc3", "cecdc3", "100f0f af3029 66800b ad8301 205ea6 a02f6f 24837b 878580 6f6e69 d14d41 879a39 d0a215 4385be ce5d97 3aa99f cecdc3"},
 	{"Kanagawa Wave", "1f1f28", "dcd7ba", "c8c093", "16161d c34043 5d864d c0a36e 7e9cd8 6f549b 6a9589 c8c093 727169 e9585b 98bb6c e6c384 7fb4ca a18bc4 8bc5b9 dcd7ba"},
 	{"Hacker Blue", "010515", "11b7ff", "10b6ff", "1e2644 0d7eaf 529cbd 00608a 034765 648593 7ad6ff d1f1ff 2f385a 0fbdff 6fb7d3 43c3f4 5cc0e6 7ab2c7 4dceff fefefe"},
@@ -265,13 +265,6 @@ func keepNonWebLink(link string) bool {
 	return err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == ""
 }
 
-// The window's chrome uses the Default Dark palette, or a light theme when
-// the settings ask for one.
-var (
-	chromeBackground = s.Hex("#141729")
-	chromeAccent     = s.Hex("#21b568")
-)
-
 // applyChrome gives a window the interface theme of the settings: dark,
 // light, or the system's appearance.
 func (a *nativeApp) applyChrome(c *ui.Context) {
@@ -288,31 +281,44 @@ func (a *nativeApp) applyChrome(c *ui.Context) {
 	})
 }
 
+// chromeTheme is the interface theme in the Kalium Software brand colors: ink,
+// lilac, mist and cobalt. Lilac text only goes on ink, never on mist or white.
 func chromeTheme(light bool) *ui.Theme {
 	if light {
 		t := *ui.LightTheme()
-		t.Accent = s.Hex("#198c51")
-		t.AccentHover = s.Hex("#1a9a58")
-		t.AccentPressed = s.Hex("#147a46")
-		t.AccentText = s.Hex("#ffffff")
-		t.Focus = s.Hex("#198c51")
+		t.Background = s.Hex("#efe4fc")
+		t.Surface = s.Hex("#ffffff")
+		t.SurfaceHover = s.Hex("#e0cdf7")
+		t.SurfacePressed = s.Hex("#d6bef3")
+		t.Border = s.Hex("#cdb9e6")
+		t.BorderStrong = s.Hex("#7d739c")
+		t.Text = s.Hex("#17122b")
+		t.TextMuted = s.Hex("#544e6b")
+		t.Accent = s.Hex("#2233a6")
+		t.AccentHover = s.Hex("#1b2a8c")
+		t.AccentPressed = s.Hex("#152170")
+		t.InactiveAccent = s.Hex("#544e6b")
+		t.Success = s.Hex("#128047")
+		t.Selection = s.Hex("#2233a6").Alpha(0.25)
+		t.Focus = s.Hex("#2233a6")
 		return &t
 	}
 	t := *ui.DarkTheme()
-	t.Background = chromeBackground
-	t.Surface = s.Hex("#1e2238")
-	t.SurfaceHover = s.Hex("#282d48")
-	t.SurfacePressed = s.Hex("#313757")
-	t.Border = s.Hex("#2f3555")
-	t.BorderStrong = s.Hex("#4a5178")
-	t.Text = s.Hex("#e2e3e8")
-	t.TextMuted = s.Hex("#8d91a5")
-	t.Accent = chromeAccent
-	t.AccentHover = s.Hex("#2bc777")
-	t.AccentPressed = s.Hex("#1a9a58")
-	t.AccentText = s.Hex("#ffffff")
-	t.Focus = chromeAccent
-	t.Selection = s.Hex("#21b568").Alpha(0.35)
+	t.Background = s.Hex("#17122b")
+	t.Surface = s.Hex("#221b3d")
+	t.SurfaceHover = s.Hex("#2b2348")
+	t.SurfacePressed = s.Hex("#372d5a")
+	t.Border = s.Hex("#453b66")
+	t.BorderStrong = s.Hex("#8f86ad")
+	t.Text = s.Hex("#efe4fc")
+	t.TextMuted = s.Hex("#b8afd1")
+	t.Accent = s.Hex("#c9a4f4")
+	t.AccentHover = s.Hex("#d9bff8")
+	t.AccentPressed = s.Hex("#b48ae6")
+	t.AccentText = s.Hex("#17122b")
+	t.InactiveAccent = s.Hex("#8f86ad")
+	t.Selection = s.Hex("#c9a4f4").Alpha(0.35)
+	t.Focus = s.Hex("#c9a4f4")
 	return &t
 }
 
@@ -334,13 +340,13 @@ var (
 		s.Radius(8, 8, 0, 0), s.BorderWidth(2, 0, 0, 0), s.BorderColor(s.Color{}), s.TextColor(s.Palette.TextMuted),
 		s.Cursor(s.CursorPointer), s.Width(180), s.MinWidth(110), s.Shrink(1), s.Hover(s.Background(s.Palette.SurfaceHover)))
 	tabActive      = s.Of(s.Background(s.Palette.Surface), s.BorderColor(s.Palette.Accent), s.TextColor(s.Palette.Text))
-	statusDotStyle = s.Of(s.Width(8), s.Height(8), s.Radius(4), s.NoShrink(true), s.Background(chromeAccent))
+	statusDotStyle = s.Of(s.Width(8), s.Height(8), s.Radius(4), s.NoShrink(true), s.Background(s.Palette.Success))
 	tabTitle       = s.Of(s.SingleLine(true), s.MinWidth(0), s.Grow(1))
 	tabClose       = s.Of(s.Width(18), s.Height(18), s.Radius(5), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 		s.Opacity(0), s.GroupHover(s.Opacity(1)), s.Hover(s.Background(s.Palette.SurfaceHover)), s.Cursor(s.CursorPointer))
 	tabCloseShown = s.Opacity(1)
 	noticeStyle   = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Padding(8, 14),
-		s.Background(s.Hex("#423022")), s.TextColor(s.Hex("#ffe1ba")))
+		s.Background(s.Hex("#c9a4f4")), s.TextColor(s.Hex("#17122b")))
 	workspaceStyle = s.Of(s.Grow(1), s.MinHeight(0), s.Padding(8))
 	paneStyle      = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0), s.BorderWidth(1),
 		s.BorderColor(s.Palette.Border), s.Radius(12), s.Overflow(s.Clip))
