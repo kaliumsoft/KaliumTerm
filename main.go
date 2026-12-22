@@ -14,8 +14,10 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -443,6 +445,26 @@ func (w *workspace) waitSessions(limit time.Duration) {
 	}
 }
 
+// keepLog also writes the program's errors, and the trace of a crash, to
+// kyroterm.log in dir: the window's process has no terminal to show them.
+func keepLog(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	path := filepath.Join(dir, "kyroterm.log")
+	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
+	if info, err := os.Stat(path); err == nil && info.Size() > 1<<20 {
+		flags |= os.O_TRUNC
+	}
+	file, err := os.OpenFile(path, flags, 0o600)
+	if err != nil {
+		return err
+	}
+	// The file first: a write to a missing stderr fails and ends the write.
+	log.SetOutput(io.MultiWriter(file, os.Stderr))
+	return debug.SetCrashOutput(file, debug.CrashOptions{})
+}
+
 func main() {
 	if runAskpass() || runJump() {
 		return
@@ -461,6 +483,9 @@ func main() {
 	if err != nil {
 		reportStartupError("KyroTerm could not open its saved data", err)
 		log.Fatal(err)
+	}
+	if err := keepLog(store.dir); err != nil {
+		log.Print(err)
 	}
 	w := &workspace{ctx: ctx, sessions: make(map[string]*session), store: store}
 	if err := runNative(w, func() { stop(); w.waitSessions(5 * time.Second) }); err != nil {
