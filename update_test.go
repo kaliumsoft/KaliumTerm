@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestNewerRelease(t *testing.T) {
@@ -185,5 +186,31 @@ func TestSystemInstallerRunsOnlyTheCheckedFile(t *testing.T) {
 		if got, _ := os.ReadFile(ran); string(got) != tc.want || (err == nil) != (tc.want != "") {
 			t.Errorf("%s: ran %q, error %v", tc.name, got, err)
 		}
+	}
+}
+
+func TestRemoveStaleInstallers(t *testing.T) {
+	temp := t.TempDir()
+	t.Setenv("TMPDIR", temp)
+	t.Setenv("TMP", temp)
+	old, recent := filepath.Join(temp, "kyroterm-update-1"), filepath.Join(temp, "kyroterm-update-2")
+	for _, dir := range []string{old, recent} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "setup.exe"), nil, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	yesterday := time.Now().Add(-25 * time.Hour)
+	if err := os.Chtimes(old, yesterday, yesterday); err != nil {
+		t.Fatal(err)
+	}
+	removeStaleUpdates()
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Error("old installer kept")
+	}
+	if _, err := os.Stat(recent); err != nil {
+		t.Error("removed an installer that may be running")
 	}
 }
