@@ -1,5 +1,7 @@
 # KyroTerm
 
+[Website](https://kaliumsoft.dev/kyroterm/)
+
 KyroTerm opens as a native desktop window. The interface is built with [MyGo](https://github.com/egoist/mygo) v1.0.0-beta.14 in native UI mode, with no webview. Terminals use MyGo's terminal plugin, which renders with libghostty-vt.
 
 ## Install
