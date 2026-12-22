@@ -108,6 +108,30 @@ func TestRenameTab(t *testing.T) {
 	if !tt.HasText("Close first") {
 		t.Fatalf("blank name did not restore original title: %q", tt.Texts())
 	}
+
+	center := func(label string) ui.Point {
+		t.Helper()
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("no %q: %q", label, tt.Texts())
+		}
+		return ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
+	}
+	tt.ClickCount(center("first"), 1)
+	if a.renaming.Peek() != nil || a.active.Peek() != "first" {
+		t.Fatal("a single click must only show the tab")
+	}
+	tt.ClickCount(center("first"), 2)
+	tt.Type("twice")
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if !tt.HasText("Close twice") {
+		t.Fatalf("double click did not rename: %q", tt.Texts())
+	}
+	tt.ClickCount(center("Close twice"), 2)
+	if a.renaming.Peek() != nil {
+		t.Fatal("double click on the close button opened the rename dialog")
+	}
 }
 
 func TestTitleBarDoubleClickRunsAction(t *testing.T) {
@@ -278,53 +302,46 @@ func TestNativeViewSmoke(t *testing.T) {
 			t.Fatalf("settings not applied: remade %v, prefs %+v, text %q", tab.term != before, tab.prefs, tab.term.Text())
 		}
 	}
-	// The tab's menu undocks the session, leaving a Dock button in its pane,
-	// and holds the layout choices.
+	// The tab's menu moves the session to a window of its own and holds the
+	// layout choices.
 	tt.SetSystemMenus(true)
 	if err := tt.RightClick("Local shell"); err != nil {
 		t.Fatal(err)
 	}
-	wantMenu := "Rename tab…,Session settings…,Duplicate session,Duplicate in new window,-,Undock,-,Layout,-,Close"
+	wantMenu := "Rename tab…,Session settings…,Duplicate session,Duplicate in new window,-,Move to new window,-,Layout,-,Close"
 	if tab := a.tab(info.ID); tab.term != nil {
 		wantMenu = "Copy,Paste,Select All,-,Find in terminal,-," + wantMenu
 	}
 	if menu := strings.Join(tt.Menu(), ","); menu != wantMenu {
 		t.Fatalf("tab menu: %s", menu)
 	}
-	for _, action := range []struct {
-		label     string
-		newWindow bool
-	}{
-		{label: "Duplicate session"},
-		{label: "Duplicate in new window", newWindow: true},
-	} {
-		if err := tt.ChooseMenuItem(action.label); err != nil {
+	for _, newWindow := range []bool{false, true} {
+		label, in := "Duplicate session", a
+		if newWindow {
+			label = "Duplicate in new window"
+		}
+		if err := tt.ChooseMenuItem(label); err != nil {
 			t.Fatal(err)
 		}
-		waitFor(t, tt, action.label, func() bool { return len(a.tabs.Peek()) == 2 })
-		original, duplicate := a.tabs.Peek()[0], a.tabs.Peek()[1]
-		if original.id != info.ID || original.closed.Peek() || original.undocked.Peek() ||
-			duplicate.id == info.ID || duplicate.undocked.Peek() != action.newWindow {
-			t.Fatalf("%s did not open an independent session in the expected place", action.label)
-		}
-		wantActive := duplicate.id
-		if action.newWindow {
-			wantActive = original.id
-		}
-		if a.active.Peek() != wantActive {
-			t.Fatalf("%s selected %q, want %q", action.label, a.active.Peek(), wantActive)
-		}
-		if action.newWindow {
-			if visible := a.visibleTabs(); len(visible) != 1 || visible[0] != original {
-				t.Fatal("duplicate appeared in the main window before docking")
+		if newWindow {
+			in = a.group.windows[1]
+			other := ui.NewTester(in.view, 1100, 700)
+			t.Cleanup(other.Close)
+			waitFor(t, other, label, func() bool { tt.Frame(); return len(in.tabs.Peek()) == 1 })
+			if !other.HasText("Library") || !other.HasText("New connection") {
+				t.Fatalf("the new window is not a full one: %q", other.Texts())
 			}
-			a.update(func() { a.dock(duplicate) })
-			waitFor(t, tt, "duplicate to dock", func() bool { return !duplicate.undocked.Peek() })
-			if visible := a.visibleTabs(); len(visible) != 2 || visible[1] != duplicate {
-				t.Fatal("docking did not restore the duplicate's tab")
-			}
+		} else {
+			waitFor(t, tt, label, func() bool { return len(a.tabs.Peek()) == 2 })
 		}
-		a.update(func() { a.closeTab(duplicate) })
+		original, duplicate := a.tabs.Peek()[0], in.tabs.Peek()[len(in.tabs.Peek())-1]
+		if original.id != info.ID || original.closed.Peek() || duplicate.id == info.ID || in.active.Peek() != duplicate.id {
+			t.Fatalf("%s did not open an independent session in the expected place", label)
+		}
+		if newWindow && len(a.tabs.Peek()) != 1 {
+			t.Fatal("the duplicate appeared in the first window")
+		}
+		a.update(func() { in.closeTab(duplicate) })
 		tt.Frame()
 		if err := tt.RightClick("Local shell"); err != nil {
 			t.Fatal(err)
@@ -351,22 +368,8 @@ func TestNativeViewSmoke(t *testing.T) {
 	if err := tt.ChooseMenuItem("Layout", "Show one pane"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.RightClick("Local shell"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.ChooseMenuItem("Undock"); err != nil {
-		t.Fatal(err)
-	}
 	tt.SetSystemMenus(false)
 	tt.Frame()
-	if !a.tab(info.ID).undocked.Peek() || !tt.HasText("Dock Local shell") || tt.HasText("Session output") {
-		t.Fatalf("undocked pane: %q", tt.Texts())
-	}
-	click("Dock Local shell")
-	tt.Frame()
-	if a.tab(info.ID).undocked.Peek() || tt.HasText("Dock Local shell") {
-		t.Fatalf("docked pane: %q", tt.Texts())
-	}
 	click("Close Local shell")
 	if a.closing.Peek() == nil || !tt.HasText("Don't ask again") {
 		t.Fatalf("close asked nothing: %q", tt.Texts())

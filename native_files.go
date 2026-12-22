@@ -87,7 +87,7 @@ type filePane struct {
 }
 
 func (a *nativeApp) openFiles(target fileTarget, title string) {
-	for _, v := range a.files {
+	for _, v := range a.group.files {
 		if v.target == target {
 			if v.window != nil {
 				v.window.Show()
@@ -97,7 +97,7 @@ func (a *nativeApp) openFiles(target fileTarget, title string) {
 		}
 	}
 	v := a.newFilesWindow(target, title)
-	a.files = append(a.files, v)
+	a.group.files = append(a.group.files, v)
 	if a.win == nil { // no native app, as in tests: the caller shows v.view
 		return
 	}
@@ -140,7 +140,7 @@ func (v *filesWindow) closed() {
 		return
 	}
 	v.alive = false
-	v.a.files = slices.DeleteFunc(v.a.files, func(o *filesWindow) bool { return o == v })
+	v.a.group.files = slices.DeleteFunc(v.a.group.files, func(o *filesWindow) bool { return o == v })
 	v.jobs = nil
 	v.cancel()
 	idle := v.idle
@@ -164,7 +164,7 @@ func (v *filesWindow) close() {
 }
 
 func (v *filesWindow) closeBlocked() bool {
-	if v.closeOK || v.a.quitOK || !v.busy.Peek() {
+	if v.closeOK || v.a.group.quitOK || !v.busy.Peek() {
 		return false
 	}
 	v.ask(&filePrompt{title: "Stop the transfers?", message: "Files are still being transferred. Closing this window stops them.",
@@ -214,7 +214,7 @@ func (p *filePane) browse(dir, on string) {
 				p.status.Set(err.Error())
 				var key *hostKeyError
 				if errors.As(err, &key) {
-					p.v.a.raiseHostKey(p.v.hostKey, &hostKeyRequest{problem: key.problem, options: key.options,
+					p.v.a.raiseHostKey(func() *ui.Signal[*hostKeyRequest] { return p.v.hostKey }, &hostKeyRequest{problem: key.problem, options: key.options,
 						retry: func() { p.v.post(func() { p.browse(dir, on) }) }},
 						key.options.probe(), func() bool { return p.v.alive && generation == p.generation })
 				}

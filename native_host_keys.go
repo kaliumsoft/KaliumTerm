@@ -47,12 +47,12 @@ func (a *nativeApp) checkHostKey(t *tab) {
 	if !found {
 		return
 	}
-	a.raiseHostKey(a.hostKey, &hostKeyRequest{problem: problem, options: options, retry: func() {
-		if a.tab(t.id) == t {
+	a.raiseHostKey(func() *ui.Signal[*hostKeyRequest] { return t.app.hostKey }, &hostKeyRequest{problem: problem, options: options, retry: func() {
+		if a := t.app; a.tab(t.id) == t {
 			a.reconnect(t, func() {})
 		}
 	}}, t.s.sshProbe, func() bool {
-		if a.tab(t.id) != t {
+		if t.app.tab(t.id) != t {
 			return false
 		}
 		a.cancelAutoClose(t)
@@ -63,7 +63,7 @@ func (a *nativeApp) checkHostKey(t *tab) {
 // raiseHostKey shows r in the window of shown, once its problem proves to be
 // about a host the connection was for. probe holds the destination's
 // `ssh -G` arguments. wanted runs last, on the main thread.
-func (a *nativeApp) raiseHostKey(shown *ui.Signal[*hostKeyRequest], r *hostKeyRequest, probe []string, wanted func() bool) {
+func (a *nativeApp) raiseHostKey(shown func() *ui.Signal[*hostKeyRequest], r *hostKeyRequest, probe []string, wanted func() bool) {
 	resolve := a.resolveSSHTargets
 	if resolve == nil {
 		resolve = resolveSSHTargets
@@ -81,7 +81,7 @@ func (a *nativeApp) raiseHostKey(shown *ui.Signal[*hostKeyRequest], r *hostKeyRe
 		a.post(func() {
 			if wanted() {
 				r.saved = a.w.savedHostKeys(r.problem.Host, r.problem.Port)
-				shown.Set(r)
+				shown().Set(r)
 			}
 		})
 	}()

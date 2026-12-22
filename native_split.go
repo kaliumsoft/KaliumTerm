@@ -24,14 +24,11 @@ func (a *nativeApp) splitActive(orientation string) {
 }
 
 // splitCandidates are the open sessions that can go beside the one being
-// split: not that one, and not one shown in a window of its own.
+// split.
 func (a *nativeApp) splitCandidates() []*tab {
 	var out []*tab
 	for _, t := range a.tabs.Get() {
 		if a.splitReq != nil && t.id == a.splitReq.beside {
-			continue
-		}
-		if t.undocked.Get() {
 			continue
 		}
 		out = append(out, t)

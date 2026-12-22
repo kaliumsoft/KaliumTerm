@@ -238,7 +238,7 @@ func TestFilesWindow(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "sub", "c.txt"), "gamma", 0o644)
 
 	v := a.newFilesWindow(fileTarget{Destination: "box.test"}, "box")
-	a.files = append(a.files, v)
+	a.group.files = append(a.group.files, v)
 	remote, server := fakeRemote(t)
 	v.session, v.right.files = remote, remote
 	tt := ui.NewTester(v.view, 1100, 700)
@@ -385,7 +385,7 @@ func TestFilesWindow(t *testing.T) {
 		t.Fatal("closed during a transfer without asking")
 	}
 	click("Close window")
-	if v.alive || len(a.files) != 0 {
+	if v.alive || len(a.group.files) != 0 {
 		t.Fatal("window not closed")
 	}
 }

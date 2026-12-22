@@ -116,9 +116,9 @@ func (a *nativeApp) closeSettings() {
 // the last edit is the one kept. failed runs on the main thread when the save
 // did not happen.
 func (a *nativeApp) saveSettings(edit func(*Settings), failed func()) {
-	prev := a.settingsSaved
+	prev := a.group.settingsSaved
 	done := make(chan struct{})
-	a.settingsSaved = done
+	a.group.settingsSaved = done
 	go func() {
 		defer close(done)
 		if prev != nil {
