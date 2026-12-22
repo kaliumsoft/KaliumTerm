@@ -213,8 +213,16 @@ func checkUpdate(ctx context.Context, win *mygo.Window, store *Store, manual boo
 }
 
 // removeStaleUpdates deletes the old executables that Windows updates leave
-// beside the new one: a running program can be renamed but not deleted.
+// beside the new one: a running program can be renamed but not deleted. It
+// also deletes installers a day old, as the Windows one ends the program
+// before it can.
 func removeStaleUpdates() {
+	dirs, _ := filepath.Glob(filepath.Join(os.TempDir(), "kyroterm-update-*"))
+	for _, dir := range dirs {
+		if info, err := os.Lstat(dir); err == nil && info.IsDir() && time.Since(info.ModTime()) > 24*time.Hour {
+			_ = os.RemoveAll(dir)
+		}
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return
