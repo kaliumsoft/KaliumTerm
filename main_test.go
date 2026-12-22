@@ -1,6 +1,7 @@
 package main
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -19,5 +20,17 @@ func TestSessionOutputTrim(t *testing.T) {
 	total += 3
 	if len(s.output) > 2*outputLimit || s.offset+int64(len(s.output)) != int64(total) || !strings.HasSuffix(string(s.output), "end") {
 		t.Fatalf("len %d offset %d total %d", len(s.output), s.offset, total)
+	}
+}
+
+func TestLocalShellIsTheUsers(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no SHELL")
+	}
+	for set, want := range map[string]string{"/bin/zsh": "/bin/zsh", "": "/bin/sh"} {
+		t.Setenv("SHELL", set)
+		if program, _, err := (sessionOptions{}).command(); err != nil || program != want {
+			t.Errorf("SHELL %q: %q, %v", set, program, err)
+		}
 	}
 }
