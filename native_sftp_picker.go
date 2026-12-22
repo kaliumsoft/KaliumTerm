@@ -65,7 +65,7 @@ func (a *nativeApp) sessionFiles(t *tab) (fileTarget, bool) {
 // typedPasswords are those typed in the connected sessions to target.
 func (a *nativeApp) typedPasswords(target fileTarget) map[string]string {
 	out := map[string]string{}
-	for _, t := range a.tabs.Peek() {
+	for _, t := range a.group.tabs() {
 		if of, ok := a.sessionFiles(t); ok && of == target {
 			secrets, _ := t.s.loggedIn()
 			maps.Copy(out, secrets)
@@ -80,7 +80,7 @@ func (a *nativeApp) typedPasswords(target fileTarget) map[string]string {
 func (a *nativeApp) sftpChoices(filter string) []sftpChoice {
 	connected := map[string]bool{}
 	var out []sftpChoice
-	for _, t := range a.tabs.Get() {
+	for _, t := range a.group.tabs() {
 		opts := t.s.reconnect
 		if t.closed.Get() || opts.RuleID != "" {
 			continue

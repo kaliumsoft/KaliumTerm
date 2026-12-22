@@ -7,6 +7,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -36,11 +37,7 @@ type tab struct {
 	connecting       *ui.Signal[bool]
 	retrying         *ui.Signal[bool]
 	stopRetry        context.CancelFunc
-	// A duplicate opened in its own window gets a tab when it docks.
-	openedInNewWindow bool
-	undocked          *ui.Signal[bool]
-	window            *mygo.Window
-	frame             *windowFrame
+	app              *nativeApp // the window showing the tab
 	// remaking is set while a new terminal waits to take over from term.
 	remaking bool
 }
@@ -53,9 +50,11 @@ type layoutKey struct {
 // nativeApp is the state of the native window, which the view shows.
 type nativeApp struct {
 	w       *workspace
+	group   *windowGroup
+	closeOK bool // the user confirmed closing the window with sessions running
 	win     *mygo.Window
 	frame   *windowFrame
-	ctx     *ui.Context
+	ctx     atomic.Pointer[ui.Context] // of the window that opened this one, until its view is made
 	loadErr error
 
 	tabs        *ui.Signal[[]*tab]
@@ -76,15 +75,11 @@ type nativeApp struct {
 	splitOpen       *ui.Signal[bool]
 	splitReq        *splitRequest
 	splitConnecting bool
-	// settingsSaved is the last settings save; the next waits for it, so saves land in order.
-	settingsSaved chan struct{}
-	renaming      *ui.Signal[*tab]
-	closing       *ui.Signal[*tab]
-	quitOK        bool // the user confirmed quitting with sessions running
-	confirming    *ui.Signal[*confirmRequest]
-	editing       *ui.Signal[*editorRequest]
-	files         []*filesWindow
-	hostKey       *ui.Signal[*hostKeyRequest]
+	renaming        *ui.Signal[*tab]
+	closing         *ui.Signal[*tab]
+	confirming      *ui.Signal[*confirmRequest]
+	editing         *ui.Signal[*editorRequest]
+	hostKey         *ui.Signal[*hostKeyRequest]
 	// scanKeys scans the keys of a host a connection did not trust.
 	scanKeys func(context.Context, hostKeyProblem, sessionOptions) ([]scannedHostKey, error)
 	// resolveSSHTargets resolves the hosts a session's `ssh -G` arguments
@@ -127,6 +122,7 @@ func newNativeApp(w *workspace, loadErr error) *nativeApp {
 		hostKey:      ui.NewSignal[*hostKeyRequest](nil),
 		scanKeys:     w.scanForProblem,
 	}
+	a.group = &windowGroup{windows: []*nativeApp{a}, focused: a}
 	a.connect = newConnectForm()
 	a.home = newHomeState(w.hostSystemsSaved())
 	a.library = newLibraryState()
@@ -146,18 +142,9 @@ func runNative(w *workspace, shutdown func()) error {
 	a := newNativeApp(w, loadErr)
 	mygo.App.WhenReady(func() {
 		mygo.App.SetMenu(a.menu())
-		a.win = mygo.NewWindow(framed(mygo.WindowOptions{
-			Title: "KyroTerm", Width: 1180, Height: 760, MinWidth: 640, MinHeight: 420,
-			Content: ui.View(a.view),
-		}))
-		a.frame.track(a.win)
+		a.openNative(nil)
 		mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
-			if a.quitBlocked(e.SessionEnding) {
-				e.PreventDefault()
-			}
-		})
-		a.win.OnClose(func(e *mygo.CloseEvent) {
-			if a.quitBlocked(false) {
+			if a.group.focused.quitBlocked(e.SessionEnding) {
 				e.PreventDefault()
 			}
 		})
@@ -167,7 +154,7 @@ func runNative(w *workspace, shutdown func()) error {
 		}
 	})
 	err := mygo.App.Run()
-	if saved := a.settingsSaved; saved != nil {
+	if saved := a.group.settingsSaved; saved != nil {
 		select {
 		case <-saved:
 		case <-time.After(5 * time.Second):
@@ -191,31 +178,32 @@ func reportStartupError(title string, err error) {
 func (a *nativeApp) update(fn func()) {
 	if a.win != nil {
 		a.win.Update(fn)
-	} else if a.ctx != nil {
-		a.ctx.Post(fn)
+	} else if c := a.ctx.Load(); c != nil {
+		c.Post(fn)
 	}
 }
 
-func (a *nativeApp) post(fn func()) {
-	if a.ctx != nil {
-		a.ctx.Post(fn)
-	}
-}
+// post is update, for goroutines. It runs fn even once the window has closed,
+// which Context.Post does not: fn may be about a tab that moved to another.
+func (a *nativeApp) post(fn func()) { a.update(fn) }
 
 func (a *nativeApp) menu() *mygo.Menu {
-	run := func(fn func()) func(*mygo.MenuItem, *mygo.Window) {
-		return func(*mygo.MenuItem, *mygo.Window) { a.update(fn) }
+	run := func(fn func(a *nativeApp)) func(*mygo.MenuItem, *mygo.Window) {
+		return func(*mygo.MenuItem, *mygo.Window) {
+			a := a.group.focused
+			a.update(func() { fn(a) })
+		}
 	}
 	return mygo.NewMenu([]*mygo.MenuItem{
 		{Role: mygo.RoleAppMenu},
 		{Label: "File", Submenu: []*mygo.MenuItem{
-			{Label: "New local shell", Accelerator: "CmdOrCtrl+Shift+T", Click: run(func() { a.newLocalShell() })},
-			{Label: "Connect…", Accelerator: "CmdOrCtrl+Shift+N", Click: run(a.openConnect)},
-			{Label: "Library", Accelerator: "CmdOrCtrl+Shift+L", Click: run(a.openLibrary)},
-			{Label: "Settings…", Accelerator: "CmdOrCtrl+,", Click: run(a.openSettings)},
-			{Label: "Sessions", Click: run(func() { a.sessionsOpen.Set(true) })},
+			{Label: "New local shell", Accelerator: "CmdOrCtrl+Shift+T", Click: run(func(a *nativeApp) { a.newLocalShell() })},
+			{Label: "Connect…", Accelerator: "CmdOrCtrl+Shift+N", Click: run((*nativeApp).openConnect)},
+			{Label: "Library", Accelerator: "CmdOrCtrl+Shift+L", Click: run((*nativeApp).openLibrary)},
+			{Label: "Settings…", Accelerator: "CmdOrCtrl+,", Click: run((*nativeApp).openSettings)},
+			{Label: "Sessions", Click: run(func(a *nativeApp) { a.sessionsOpen.Set(true) })},
 			mygo.Separator(),
-			{Label: "Close tab", Accelerator: "CmdOrCtrl+Shift+W", Click: run(func() {
+			{Label: "Close tab", Accelerator: "CmdOrCtrl+Shift+W", Click: run(func(a *nativeApp) {
 				if t := a.target(); t != nil {
 					a.requestClose(t)
 				}
@@ -225,12 +213,12 @@ func (a *nativeApp) menu() *mygo.Menu {
 		}},
 		{Role: mygo.RoleEditMenu},
 		{Label: "Help", Submenu: []*mygo.MenuItem{
-			{Label: "About KyroTerm", Click: run(func() { a.aboutOpen.Set(true) })},
+			{Label: "About KyroTerm", Click: run(func(a *nativeApp) { a.aboutOpen.Set(true) })},
 		}},
 		{Label: "View", Submenu: []*mygo.MenuItem{
-			{Label: "Split side by side", Click: run(func() { a.splitActive("horizontal") })},
-			{Label: "Split top and bottom", Click: run(func() { a.splitActive("vertical") })},
-			{Label: "Show one pane", Click: run(func() {
+			{Label: "Split side by side", Click: run(func(a *nativeApp) { a.splitActive("horizontal") })},
+			{Label: "Split top and bottom", Click: run(func(a *nativeApp) { a.splitActive("vertical") })},
+			{Label: "Show one pane", Click: run(func(a *nativeApp) {
 				if t := a.target(); t != nil {
 					a.show(t.id)
 				}
@@ -278,6 +266,10 @@ func (a *nativeApp) startWithSettings(options sessionOptions, override *Settings
 	go func() {
 		info, err := a.w.createSession(options)
 		a.post(func() {
+			if err == nil && a.live() != a { // closed meanwhile
+				_ = a.w.closeSession(info.ID)
+				return
+			}
 			if err == nil {
 				a.registerWithSettings(info, override)
 				a.notice.Set("")
@@ -298,15 +290,12 @@ func (a *nativeApp) newLocalShell() {
 }
 
 func (a *nativeApp) duplicateSession(t *tab, newWindow bool) {
+	if newWindow {
+		a = a.openWindow(nil)
+	}
 	a.startWithSettings(t.s.reconnect, t.override.Peek(), func(info sessionInfo, err error) {
 		if err != nil {
 			a.report(err)
-			return
-		}
-		if newWindow {
-			duplicate := a.tab(info.ID)
-			duplicate.openedInNewWindow = true
-			a.undock(duplicate)
 			return
 		}
 		a.show(info.ID)
@@ -322,8 +311,8 @@ func (a *nativeApp) registerWithSettings(info sessionInfo, override *Settings) *
 	if sess == nil {
 		return nil
 	}
-	t := &tab{id: info.ID, info: info, title: ui.NewSignal(info.Title), s: sess, skipConfirm: info.SkipCloseConfirm,
-		closed: ui.NewSignal(false), command: ui.NewSignal(""), sending: ui.NewSignal(false), findOpen: ui.NewSignal(false), undocked: ui.NewSignal(false)}
+	t := &tab{app: a, id: info.ID, info: info, title: ui.NewSignal(info.Title), s: sess, skipConfirm: info.SkipCloseConfirm,
+		closed: ui.NewSignal(false), command: ui.NewSignal(""), sending: ui.NewSignal(false), findOpen: ui.NewSignal(false)}
 	t.autoCloseSeconds = ui.NewSignal(0)
 	t.connecting = ui.NewSignal(false)
 	t.retrying = ui.NewSignal(false)
@@ -364,6 +353,7 @@ func (a *nativeApp) watchSession(t *tab) {
 		}
 		<-sess.done
 		a.post(func() {
+			a := t.app
 			// The session's log entry is saved now; show it.
 			a.data.Set(a.w.snapshot())
 			if a.tab(t.id) != t {
@@ -432,6 +422,7 @@ func (a *nativeApp) remake(t *tab, prefs terminalPrefs) {
 		case <-time.After(2 * time.Second):
 		}
 		a.post(func() {
+			a := t.app
 			if t.conn != next || !slices.Contains(a.tabs.Peek(), t) {
 				_ = term.Close()
 				return
@@ -489,24 +480,8 @@ func (a *nativeApp) applyTab(t *tab, prefs terminalPrefs) {
 }
 
 func (a *nativeApp) show(id string) {
-	if t := a.tab(id); t != nil && t.undocked.Peek() && t.openedInNewWindow {
-		if t.window != nil {
-			t.window.Focus()
-		}
-		return
-	}
 	a.active.Set(id)
 	a.split.Set("")
-}
-
-func (a *nativeApp) visibleTabs() []*tab {
-	var visible []*tab
-	for _, t := range a.tabs.Get() {
-		if !t.undocked.Get() || !t.openedInNewWindow {
-			visible = append(visible, t)
-		}
-	}
-	return visible
 }
 
 // requestClose closes t, asking first while its session runs.
@@ -521,46 +496,27 @@ func (a *nativeApp) requestClose(t *tab) {
 // quitBlocked asks before quitting with running sessions, as closing one tab
 // does, and reports whether the quit must wait for the answer.
 func (a *nativeApp) quitBlocked(sessionEnding bool) bool {
-	if a.quitOK || sessionEnding {
+	// A destroyed window cannot ask, so it must not keep the program running.
+	if a.group.quitOK || sessionEnding || a.win != nil && a.win.IsDestroyed() {
 		return false
 	}
 	message := "Sessions are still running. Quitting ends them."
-	if slices.ContainsFunc(a.files, func(v *filesWindow) bool { return v.busy.Peek() }) {
+	if slices.ContainsFunc(a.group.files, func(v *filesWindow) bool { return v.busy.Peek() }) {
 		message = "Files are still being transferred. Quitting stops the transfers and ends all sessions."
-	} else if !slices.ContainsFunc(a.tabs.Peek(), func(t *tab) bool { return !t.closed.Peek() && !t.skipConfirm }) {
+	} else if !slices.ContainsFunc(a.group.tabs(), (*tab).needsConfirm) {
 		return false
 	}
 	a.ask(&confirmRequest{title: "Quit KyroTerm?", message: message, ok: "Quit", destructive: true,
-		onOK: func() { a.quitOK = true; mygo.App.Quit() }})
+		onOK: func() { a.group.quitOK = true; mygo.App.Quit() }})
 	return true
 }
 
 func (a *nativeApp) closeTab(t *tab) {
-	if a.renaming.Peek() == t {
-		a.renaming.Set(nil)
-	}
-	if a.settings.target.Peek() == t {
-		a.closeSettings()
-		a.settings.target.Set(nil)
-	}
 	a.cancelAutoClose(t)
 	t.stopReconnecting()
-	a.dock(t)
 	_ = a.w.closeSession(t.info.ID)
 	t.detachTerminal()
-	tabs := slices.DeleteFunc(slices.Clone(a.tabs.Peek()), func(other *tab) bool { return other == t })
-	a.tabs.Set(tabs)
-	if a.split.Peek() == t.id {
-		a.split.Set("")
-	}
-	if a.active.Peek() == t.id {
-		next := a.split.Peek()
-		if visible := a.visibleTabs(); next == "" && len(visible) > 0 {
-			next = visible[0].id
-		}
-		a.active.Set(next)
-		a.split.Set("")
-	}
+	a.removeTab(t)
 }
 
 func (t *tab) detachTerminal() {
@@ -584,7 +540,7 @@ func (a *nativeApp) updateAutoClose(t *tab, deadline time.Time) {
 	t.autoCloseTimer = time.AfterFunc(remaining-time.Duration(seconds-1)*time.Second, func() {
 		a.post(func() {
 			if t.autoCloseTimer != nil {
-				a.updateAutoClose(t, deadline)
+				t.app.updateAutoClose(t, deadline)
 			}
 		})
 	})
@@ -608,7 +564,8 @@ func (a *nativeApp) reconnect(t *tab, failed func()) {
 	go func() {
 		info, err := a.w.reconnectSession(a.w.ctx, id)
 		a.post(func() {
-			if a.tab(t.id) != t {
+			a := t.app
+			if a.tab(t.id) != t || t.info.ID != id { // closed, or reconnected already
 				if err == nil {
 					_ = a.w.closeSession(info.ID)
 				}
@@ -619,14 +576,29 @@ func (a *nativeApp) reconnect(t *tab, failed func()) {
 				failed()
 				return
 			}
-			next := a.registerWithSettings(info, t.override.Peek())
-			if title := t.title.Peek(); title != t.info.Title {
-				next.title.Set(title)
+			a.replaceSession(t, info)
+			if t.id != a.active.Peek() && t.id != a.split.Peek() {
+				a.show(t.id)
 			}
-			a.show(info.ID)
-			a.closeTab(t)
 		})
 	}()
+}
+
+// replaceSession shows the new session info in t, in place of its ended one,
+// so that t keeps its tab, pane and window.
+func (a *nativeApp) replaceSession(t *tab, info sessionInfo) {
+	sess := a.w.lookup(info.ID)
+	_ = a.w.closeSession(t.info.ID)
+	t.detachTerminal()
+	if t.title.Peek() == t.info.Title {
+		t.title.Set(info.Title)
+	}
+	t.info, t.s, t.skipConfirm = info, sess, info.SkipCloseConfirm
+	t.closed.Set(false)
+	a.attachTerminal(t, a.tabPrefs(t))
+	a.version.Update(func(v int) int { return v + 1 })
+	a.detectSystem(sess)
+	a.watchSession(t)
 }
 
 const reconnectPause = 2 * time.Second
@@ -660,19 +632,9 @@ func (a *nativeApp) retryConnection(t *tab) {
 					_ = a.w.closeSession(info.ID)
 					return
 				}
+				a := t.app
 				t.stopReconnecting()
-				sess := a.w.lookup(info.ID)
-				_ = a.w.closeSession(id)
-				t.detachTerminal()
-				if t.title.Peek() == t.info.Title {
-					t.title.Set(info.Title)
-				}
-				t.info, t.s, t.skipConfirm = info, sess, info.SkipCloseConfirm
-				t.closed.Set(false)
-				a.attachTerminal(t, a.tabPrefs(t))
-				a.version.Update(func(v int) int { return v + 1 })
-				a.detectSystem(sess)
-				a.watchSession(t)
+				a.replaceSession(t, info)
 			})
 			return
 		}
@@ -721,7 +683,7 @@ func (a *nativeApp) rememberSkipClose(t *tab) error {
 		return err
 	}
 	a.data.Set(data)
-	for _, other := range a.tabs.Peek() {
+	for _, other := range a.group.tabs() {
 		if a.hostOf(other) == hostID {
 			other.skipConfirm = true
 		}
@@ -739,7 +701,7 @@ func (a *nativeApp) sendCommand(t *tab) {
 		a.post(func() {
 			t.sending.Set(false)
 			if err != nil {
-				a.report(err)
+				t.app.report(err)
 				return
 			}
 			if t.command.Peek() == command {
@@ -757,8 +719,8 @@ func (a *nativeApp) writeText(t *tab, text string) error {
 // The view.
 
 func (a *nativeApp) view() {
-	a.ctx = ui.Current()
-	c := a.ctx
+	c := ui.Current()
+	a.ctx.Store(c)
 	a.applyChrome(c)
 	ui.Watch(func() terminalPrefs { return terminalPrefsOf(a.data.Get().Settings) }, func(prefs, _ terminalPrefs) {
 		a.applyPrefs(prefs)
@@ -770,7 +732,7 @@ func (a *nativeApp) view() {
 			a.ratio.Set(80)
 		}
 	})
-	ui.Column().Style(fillStyle, s.Background(s.Palette.Background)).Children(func() {
+	ui.Column().Style(fillStyle, s.Background(s.Palette.Background)).OnDrop(func(d *draggedTab, _ ui.Point) { d.to = a }).Children(func() {
 		a.header()
 		ui.Show(func() bool { return a.notice.Get() != "" }, func() {
 			ui.Row().Style(noticeStyle).Label("Notice").Children(func() {
@@ -811,7 +773,7 @@ func (a *nativeApp) header() {
 		ui.Button("SFTP").Style(chipStyle).OnClick(a.openSFTP)
 		ui.Row().Style(headerDivider)
 		ui.Row().Style(tabStripStyle).Label("Sessions").Role(ui.RoleTabList).Children(func() {
-			ui.For(a.visibleTabs, func(t *tab) string { return t.id }, a.tabButton)
+			ui.For(a.tabs.Get, func(t *tab) string { return t.id }, a.tabButton)
 		})
 		ui.ButtonBase().Label("New connection").Tooltip("Open Library").Style(iconButton).
 			OnClick(func() { a.library.collection.Set("Hosts"); a.library.filter.Set(""); a.openLibrary() }).Children(func() { ui.Text("+").Style(iconGlyph) })
@@ -831,15 +793,21 @@ func (a *nativeApp) header() {
 func (a *nativeApp) tabButton(t *tab) {
 	current := func() bool { return a.active.Get() == t.id || a.split.Get() == t.id }
 	// Styled after Selected, which would otherwise fill the active tab with the accent.
-	ui.Row().Group().Role(ui.RoleTab).Label(t.title).Selected(current).
-		Style(tabStyle, s.Checked(tabActive)).OnClick(func() { a.show(t.id) }).ContextMenu(a.tabMenu(t)).Children(func() {
+	over := ui.NewSignal(false)
+	dragTab(ui.Row().Group().Role(ui.RoleTab).Label(t.title).Selected(current).
+		Style(tabStyle, s.Checked(tabActive), s.When(over, s.Background(s.Palette.SurfacePressed))).
+		OnDragOver(func(_ *draggedTab, in bool) { over.Set(in) }).OnDrop(func(d *draggedTab, _ ui.Point) { d.to, d.at = a, t }).OnClick(func() { a.show(t.id) }).OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerRelease && ev.Button == 0 && ev.Clicks == 2 {
+			a.renaming.Set(t)
+		}
+	}).ContextMenu(a.tabMenu(t)).Children(func() {
 		statusDot(t)
 		ui.Text(t.title).Style(tabTitle)
 		ui.ButtonBase().Label(func() string { return "Close " + t.title.Get() }).Tooltip("Close").Style(tabClose, s.When(current, tabCloseShown)).
 			OnClick(func() { a.requestClose(t) }).Children(func() {
 			ui.Text("×").Style(s.FontSize(14), s.LineHeight(1))
 		})
-	})
+	}), t)
 }
 
 // statusDot is a session's state: green while it runs, grey once it has
@@ -879,10 +847,15 @@ func (a *nativeApp) tabMenu(t *tab) func(m *ui.Menu) {
 			m.Item("Start SFTP").Disabled(!connected).OnClick(func() { a.openFiles(target, t.title.Get()) })
 		}
 		m.Separator()
-		if t.undocked.Peek() {
-			m.Item("Dock").OnClick(func() { a.dock(t) })
-		} else {
-			m.Item("Undock").OnClick(func() { a.undock(t) })
+		m.Item("Move to new window").Disabled(len(a.tabs.Peek()) < 2).OnClick(func() { a.detachTab(t, nil) })
+		if len(a.group.windows) > 1 {
+			m.Submenu("Move to window", func(m *ui.Menu) {
+				for _, b := range a.group.windows {
+					if b != a {
+						m.Item(b.name()).OnClick(func() { a.moveTab(t, b, nil) })
+					}
+				}
+			})
 		}
 		if t.stopRetry != nil {
 			m.Item("Stop reconnecting").OnClick(t.stopReconnecting)
@@ -902,79 +875,6 @@ func (a *nativeApp) layoutItems(m *ui.Menu, t *tab) {
 	m.Item("Split side by side").OnClick(func() { a.active.Set(t.id); a.splitActive("horizontal") })
 	m.Item("Split top and bottom").OnClick(func() { a.active.Set(t.id); a.splitActive("vertical") })
 	m.Item("Show one pane").OnClick(func() { a.show(t.id) })
-}
-
-// undock moves a session to a window of its own. Closing that window docks it again.
-//
-// A terminal shows in one view at a time, and a view going away clears the
-// rows it showed: each window lets go of the terminal before the other
-// shows it.
-func (a *nativeApp) undock(t *tab) {
-	if t.undocked.Peek() {
-		return
-	}
-	t.undocked.Set(true)
-	if a.win == nil {
-		return
-	}
-	// Opened once the main window's pane has dropped its terminal view.
-	a.post(func() {
-		if !t.undocked.Peek() || t.window != nil {
-			return
-		}
-		t.frame = newWindowFrame(func() *mygo.Window { return t.window })
-		window := mygo.NewWindow(framed(mygo.WindowOptions{
-			Title: t.title.Peek(), Width: 900, Height: 600, MinWidth: 420, MinHeight: 280,
-			Content: ui.View(func() { a.undockedView(t) }),
-		}))
-		t.window = window
-		t.frame.track(window)
-		window.OnClosed(func() {
-			a.update(func() {
-				if t.window == window {
-					t.window = nil
-					a.finishDock(t)
-				}
-			})
-		})
-	})
-}
-
-// dock brings an undocked session back to the main window, once its own
-// window has closed.
-func (a *nativeApp) dock(t *tab) {
-	if window := t.window; window != nil {
-		window.Destroy()
-		return
-	}
-	a.finishDock(t)
-}
-
-func (a *nativeApp) finishDock(t *tab) {
-	wasHidden := t.undocked.Peek() && t.openedInNewWindow
-	t.openedInNewWindow = false
-	t.undocked.Set(false)
-	if wasHidden && a.active.Peek() == "" && a.tab(t.id) == t {
-		a.show(t.id)
-	}
-}
-
-// undockedView is the window of an undocked session.
-func (a *nativeApp) undockedView(t *tab) {
-	c := ui.Current()
-	a.applyChrome(c)
-	ui.Column().Style(fillStyle, s.Background(s.Palette.Background)).Children(func() {
-		t.frame.titleBar(func() {
-			statusDot(t)
-			ui.Text(t.title).Style(paneTitle, s.Grow(1), s.MinWidth(0))
-			ui.Button("Session settings").OnClick(func() { a.openSettingsFor(t) })
-			ui.Button("Dock").Label(func() string { return "Dock " + t.title.Get() }).OnClick(func() { a.dock(t) })
-		})
-		ui.Column().Style(paneStyle, s.Margin(0, 8, 8, 8)).Label(t.title).Children(func() {
-			// Made again with the main window's panes, as a remade terminal replaces t.term.
-			ui.DynamicOn(a.version.Get, func(int) { a.sessionBody(t, true) })
-		})
-	})
 }
 
 func (a *nativeApp) layout(key layoutKey) {
@@ -1004,7 +904,7 @@ func (a *nativeApp) pane(t *tab, focus bool) {
 	// The tab names the session, so the pane has no header; the pane being
 	// typed in shows the accent.
 	ui.Column().Style(paneStyle, s.FocusWithin(paneFocused)).Label(t.title).OnPressInside(func() { a.focused = t.id }).Children(func() {
-		a.paneBody(t, focus)
+		a.sessionBody(t, focus)
 	})
 }
 
@@ -1029,17 +929,6 @@ func (a *nativeApp) endedBar(t *tab) {
 			ui.Button("Close now").OnClick(func() { a.closeTab(t) })
 		})
 	})
-}
-
-// paneBody shows a docked session's terminal and command line, or where
-// an undocked one went.
-func (a *nativeApp) paneBody(t *tab, focus bool) {
-	ui.Show(t.undocked, func() {
-		ui.Column().Style(emptyStyle).Children(func() {
-			ui.Text("This session is in its own window.").Style(mutedText)
-			ui.Button("Dock").Label(func() string { return "Dock " + t.title.Get() }).OnClick(func() { a.dock(t) })
-		})
-	}, func() { a.sessionBody(t, focus) })
 }
 
 func (a *nativeApp) sessionBody(t *tab, focus bool) {
@@ -1134,9 +1023,6 @@ func (a *nativeApp) renameDialog() {
 				title = t.info.Title
 			}
 			t.title.Set(title)
-			if t.window != nil {
-				t.window.SetTitle(title)
-			}
 			a.renaming.Set(nil)
 		}
 		ui.TextInput(name).Placeholder(t.info.Title).OnSubmit(save).

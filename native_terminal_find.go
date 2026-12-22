@@ -10,9 +10,7 @@ import (
 )
 
 func (a *nativeApp) findInTerminal(t *tab) {
-	if t.window != nil {
-		t.window.Focus()
-	} else if t.id != a.active.Peek() && t.id != a.split.Peek() {
+	if t.id != a.active.Peek() && t.id != a.split.Peek() {
 		a.show(t.id)
 	}
 	t.findOpen.Set(true)

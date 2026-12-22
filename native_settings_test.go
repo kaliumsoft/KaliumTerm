@@ -34,7 +34,7 @@ func TestSettingsWindow(t *testing.T) {
 	settle := func() {
 		t.Helper()
 		deadline := time.Now().Add(10 * time.Second)
-		for ch := a.settingsSaved; ch != nil; {
+		for ch := a.group.settingsSaved; ch != nil; {
 			select {
 			case <-ch:
 				ch = nil
