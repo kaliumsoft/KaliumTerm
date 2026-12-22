@@ -548,7 +548,7 @@ func (a *nativeApp) recordActions(key string, r record, name, id string) []recor
 			// The session's input can stall; write it off the main thread.
 			go func() {
 				err := a.writeText(t, script+enter)
-				a.post(func() {
+				a.update(func() {
 					if err != nil {
 						a.library.message.Set(err.Error())
 						return
@@ -600,7 +600,7 @@ func (a *nativeApp) recordActions(key string, r record, name, id string) []recor
 						onOK: func() {
 							go func() {
 								err := a.w.saveCredential(id, "")
-								a.post(func() {
+								a.update(func() {
 									if err != nil {
 										request.problem.Set(err.Error())
 										return
@@ -631,7 +631,7 @@ func (a *nativeApp) recordActions(key string, r record, name, id string) []recor
 			}
 			go func() { // the keyring can take long, as while it is locked
 				_, err := a.w.deleteRecord(key, id)
-				a.post(func() {
+				a.update(func() {
 					a.data.Set(a.w.snapshot())
 					if err != nil {
 						a.library.message.Set(err.Error())
@@ -651,7 +651,7 @@ func (a *nativeApp) verifyHostKeys(id, address string) {
 	a.library.message.Set("Scanning " + address + "…")
 	go func() {
 		keys, err := a.w.scanSavedHost(a.w.ctx, id)
-		a.post(func() {
+		a.update(func() {
 			if err != nil {
 				a.library.message.Set(err.Error())
 				return
@@ -733,7 +733,7 @@ func (a *nativeApp) editorDialog() {
 				// keychain); the window keeps drawing meanwhile.
 				go func() {
 					done, err := r.submit(value)
-					a.post(func() {
+					a.update(func() {
 						busy.Set(false)
 						if err != nil && !errors.Is(err, errKeepEditing) {
 							r.problem.Set(err.Error())
@@ -956,12 +956,12 @@ func (a *nativeApp) loadEditorFile(r *editorRequest, fields []editorField) {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: a.win, Title: r.title})
 		if err != nil || len(paths) == 0 {
 			if err != nil {
-				a.post(func() { r.problem.Set(err.Error()) })
+				a.update(func() { r.problem.Set(err.Error()) })
 			}
 			return
 		}
 		contents, err := readSmallFile(paths[0], 1<<20)
-		a.post(func() {
+		a.update(func() {
 			if err != nil {
 				r.problem.Set(err.Error())
 				return

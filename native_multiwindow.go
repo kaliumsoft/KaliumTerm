@@ -172,7 +172,7 @@ func (a *nativeApp) moveTab(t *tab, to *nativeApp, at *tab) {
 		place = len(to.tabs.Peek())
 	}
 	to.tabs.Set(slices.Insert(slices.Clone(to.tabs.Peek()), place, t))
-	a.post(func() {
+	a.update(func() {
 		if to.tab(t.id) == t {
 			to.show(t.id)
 			if to.win != nil {
