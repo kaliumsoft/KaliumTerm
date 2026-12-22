@@ -271,3 +271,29 @@ func TestImportSSHConfigKeepsOtherSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestImportSSHConfigKeepsSharedSettings(t *testing.T) {
+	const config = "Host web1\n HostName 10.0.0.1\nHost db1\n HostName 10.0.0.2\nHost web* !web2\n User deploy\n Port 2222\n ProxyJump bastion\nHost web2\n HostName 10.0.0.3\n"
+	for own, want := range map[bool]Host{true: {Address: "web1"}, false: {Address: "10.0.0.1", Port: 22}} {
+		store, err := OpenStore(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, partial, err := store.ImportSSHConfig(config, own)
+		hosts := store.Snapshot().Hosts
+		if err != nil || hosts[0].Address != want.Address || hosts[0].Port != want.Port {
+			t.Errorf("own %v: %+v, %v", own, hosts[0], err)
+		}
+		if hosts[1].Address != "10.0.0.2" || hosts[2].Address != "10.0.0.3" || hosts[1].Port != 22 {
+			t.Errorf("own %v: changed hosts the block is not for: %+v", own, hosts[1:])
+		}
+		if !own && (len(partial) != 1 || partial[0] != "web1") {
+			t.Errorf("partial %v", partial)
+		}
+	}
+	for _, config := range []string{"Port 2222\nHost a\n HostName b\n", "Host a\n HostName b\nMatch user x\n Port 2222\n"} {
+		if _, incomplete := ParseSSHConfig(config); !incomplete["a"] {
+			t.Errorf("complete despite the shared port: %q", config)
+		}
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -543,7 +544,8 @@ func (s *Store) ImportSSHConfig(config string, own bool) (added int, partial []s
 			if !labels[host.Label] {
 				if incomplete[host.Label] {
 					if own {
-						host.Address = host.Label
+						// ssh finds the port by the alias too; a port here would override it.
+						host.Address, host.Port = host.Label, 0
 					} else {
 						partial = append(partial, host.Label)
 					}
@@ -562,10 +564,13 @@ func (s *Store) ImportSSHConfig(config string, own bool) (added int, partial []s
 }
 
 // ParseSSHConfig reads the hosts of an SSH config. incomplete holds the
-// labels of those with other settings than an address, user and port.
+// labels of those with other settings than an address, user and port, their own
+// or from a block for several hosts.
 func ParseSSHConfig(config string) (hosts []Host, incomplete map[string]bool) {
 	incomplete = map[string]bool{}
 	var current *Host
+	block := []string{"*"} // the patterns of the block being read; global settings are for every host
+	var shared [][]string  // the patterns of the blocks for several hosts that have settings
 	for _, line := range strings.Split(config, "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "#") {
@@ -591,7 +596,11 @@ func ParseSSHConfig(config string) (hosts []Host, incomplete map[string]bool) {
 		switch key {
 		case "host", "match":
 			current = nil
-			aliases := strings.Fields(value)
+			aliases := strings.Fields(strings.ReplaceAll(value, "\"", ""))
+			block = aliases
+			if key == "match" { // its conditions are not evaluated: it may be for any host
+				block = []string{"*"}
+			}
 			if key == "host" && !strings.ContainsAny(value, "*?!") && len(aliases) > 0 {
 				name := aliases[0]
 				hosts = append(hosts, Host{ID: NewRecordID(), Protocol: ProtocolSSH, Port: DefaultSSHPort, Label: name, Address: name})
@@ -599,6 +608,7 @@ func ParseSSHConfig(config string) (hosts []Host, incomplete map[string]bool) {
 			}
 		case "hostname", "user", "port":
 			if current == nil {
+				shared = append(shared, block)
 				continue
 			}
 			switch key {
@@ -616,10 +626,33 @@ func ParseSSHConfig(config string) (hosts []Host, incomplete map[string]bool) {
 		default:
 			if current != nil {
 				incomplete[current.Label] = true
+			} else {
+				shared = append(shared, block)
 			}
 		}
 	}
+	for _, host := range hosts {
+		if slices.ContainsFunc(shared, func(patterns []string) bool { return sshPatternsMatch(patterns, host.Label) }) {
+			incomplete[host.Label] = true
+		}
+	}
 	return hosts, incomplete
+}
+
+// sshPatternsMatch reports whether the patterns of a Host line are for alias:
+// one of them matches it, and none after a ! does.
+func sshPatternsMatch(patterns []string, alias string) bool {
+	found := false
+	for _, pattern := range patterns {
+		pattern, not := strings.CutPrefix(pattern, "!")
+		if ok, _ := path.Match(pattern, alias); ok {
+			if not {
+				return false
+			}
+			found = true
+		}
+	}
+	return found
 }
 
 func parseConnectionPort(value string) (uint16, error) {
