@@ -39,6 +39,7 @@ type filesWindow struct {
 	prompt  *ui.Signal[*filePrompt]
 	prompts []*filePrompt
 	answer  *ui.Signal[string]
+	hostKey *ui.Signal[*hostKeyRequest]
 
 	jobs     []*transferJob // waiting to run
 	busy     *ui.Signal[bool]
@@ -118,7 +119,7 @@ func (a *nativeApp) newFilesWindow(target fileTarget, title string) *filesWindow
 	ctx, cancel := context.WithCancel(a.w.ctx)
 	v := &filesWindow{a: a, target: target, title: title, ctx: ctx, cancel: cancel, alive: true,
 		session: a.w.newFileSession(a.w.ctx, target), ratio: ui.NewSignal[float32](50),
-		prompt: ui.NewSignal[*filePrompt](nil), answer: ui.NewSignal(""),
+		prompt: ui.NewSignal[*filePrompt](nil), answer: ui.NewSignal(""), hostKey: ui.NewSignal[*hostKeyRequest](nil),
 		busy: ui.NewSignal(false), queued: ui.NewSignal(0), progress: ui.NewSignal(transferProgress{}),
 		kind: ui.NewSignal(transferCopy), result: ui.NewSignal("")}
 	pane := func(label string, files fileSystem) *filePane {
@@ -211,6 +212,12 @@ func (p *filePane) browse(dir, on string) {
 			}
 			if err != nil {
 				p.status.Set(err.Error())
+				var key *hostKeyError
+				if errors.As(err, &key) {
+					p.v.a.raiseHostKey(p.v.hostKey, &hostKeyRequest{problem: key.problem, options: key.options,
+						retry: func() { p.v.post(func() { p.browse(dir, on) }) }},
+						key.options.probe(), func() bool { return p.v.alive && generation == p.generation })
+				}
 				return
 			}
 			p.status.Set("")
@@ -721,7 +728,7 @@ func (v *filesWindow) view() {
 	v.a.applyChrome(v.c)
 	actions := v.actions()
 	ui.Column().Style(fillStyle, s.Background(s.Palette.Background)).OnKey(func(k ui.KeyEvent) bool {
-		if v.prompt.Peek() != nil {
+		if v.prompt.Peek() != nil || v.hostKey.Peek() != nil {
 			return false
 		}
 		if k.Mods == ui.Cmd && k.Key == ui.KeyR {
@@ -753,6 +760,7 @@ func (v *filesWindow) view() {
 		})
 	})
 	v.promptDialog()
+	v.a.hostKeyDialog(v.hostKey)
 	v.c.Post(func() {
 		v.left.browse("", "")
 		v.right.browse("", "")

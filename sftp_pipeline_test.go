@@ -26,13 +26,20 @@ type fakeSFTPServer struct {
 	dirs    map[string]bool // folders, besides "/"
 	links   map[string]bool // names listed as symbolic links
 	read    map[string]bool // folder handles already read
+	posix   bool            // offers posix-rename@openssh.com
 	maxRead int             // the most a read returns; a real server may return less than asked
 }
 
 func startFakeSFTP(t *testing.T, maxRead int) (*sftpClient, *fakeSFTPServer) {
 	t.Helper()
+	return startFakeSFTPWith(t, &fakeSFTPServer{maxRead: maxRead})
+}
+
+func startFakeSFTPWith(t *testing.T, f *fakeSFTPServer) (*sftpClient, *fakeSFTPServer) {
+	t.Helper()
 	client, server := net.Pipe()
-	f := &fakeSFTPServer{files: map[string][]byte{}, modes: map[string]uint32{}, handles: map[string]string{}, dirs: map[string]bool{}, links: map[string]bool{}, read: map[string]bool{}, maxRead: maxRead}
+	f.files, f.modes, f.handles = map[string][]byte{}, map[string]uint32{}, map[string]string{}
+	f.dirs, f.links, f.read = map[string]bool{}, map[string]bool{}, map[string]bool{}
 	go f.serve(server)
 	t.Cleanup(func() { client.Close() })
 	c, err := newSFTPClient(client)
@@ -47,7 +54,11 @@ func (f *fakeSFTPServer) serve(conn net.Conn) {
 	if _, _, err := readSFTPPacket(conn); err != nil {
 		return
 	}
-	if writeSFTPPacket(conn, sftpVersion, []byte{0, 0, 0, 3}) != nil {
+	version := []byte{0, 0, 0, 3}
+	if f.posix {
+		version = sftpString(sftpString(sftpString(sftpString(version, "other@test"), "2"), posixRename), "1")
+	}
+	if writeSFTPPacket(conn, sftpVersion, version) != nil {
 		return
 	}
 	for {
@@ -173,6 +184,14 @@ func (f *fakeSFTPServer) handle(kind byte, d *sftpDecoder) (byte, []byte) {
 		f.files[to], f.modes[to] = f.files[from], f.modes[from]
 		delete(f.files, from)
 		return status(0)
+	case sftpExtended:
+		if string(d.blob()) != posixRename || !f.posix {
+			return status(8)
+		}
+		from, to := string(d.blob()), string(d.blob())
+		f.files[to], f.modes[to] = f.files[from], f.modes[from]
+		delete(f.files, from)
+		return status(0)
 	case sftpRemove:
 		name := string(d.blob())
 		delete(f.files, name)
@@ -240,5 +259,26 @@ func TestFileSessionShowsWhySSHFailed(t *testing.T) {
 	_, _, err := f.list("")
 	if err == nil || !strings.Contains(err.Error(), "Permission denied (publickey,password)") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// A lost connection can leave the old file set aside; later uploads work,
+// and a file that exists only there is kept.
+func TestUploadOverLeftoverBackup(t *testing.T) {
+	const name, backup = "/app.conf", "/app.conf.kyroterm.part.old"
+	for _, posix := range []bool{false, true} {
+		c, server := startFakeSFTPWith(t, &fakeSFTPServer{posix: posix, maxRead: sftpChunkSize})
+		if c.posixRename != posix {
+			t.Fatalf("posix rename %v, want %v", c.posixRename, posix)
+		}
+		server.files[name], server.files[backup] = []byte("v1"), []byte("older")
+		if err := c.Upload(name, strings.NewReader("v2"), 0); err != nil || string(server.files[name]) != "v2" {
+			t.Fatalf("posix %v: %v, %q", posix, err, server.files)
+		}
+		server.files[backup] = []byte("only copy")
+		delete(server.files, name)
+		if err := c.Upload(name, strings.NewReader("v3"), 0); err != nil || string(server.files[backup]) != "only copy" {
+			t.Fatalf("posix %v, new file: %v, %q", posix, err, server.files)
+		}
 	}
 }

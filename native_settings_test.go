@@ -232,7 +232,7 @@ func TestSplitAsksForSession(t *testing.T) {
 				t.Error("session shutdown did not finish")
 			}
 		})
-		a.update(func() { a.register(info) })
+		a.update(func() { a.registerWithSettings(info, nil) })
 		ids = append(ids, info.ID)
 	}
 	a.update(func() { a.show(ids[0]) })

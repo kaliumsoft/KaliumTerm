@@ -35,7 +35,7 @@ go test ./...
 go build -ldflags=-H=windowsgui -o kyroterm.exe .   # Windows release build, no console window
 ```
 
-On Windows, the release build uses the GUI subsystem, so it starts without a console window. OpenSSH's password prompts still work, because they read the program's redirected standard output. `TestAskpassFromGUIExecutable` checks this; set `KYROTERM_TEST_CREDENTIALS=1` to run it with a temporary keychain entry.
+On Windows, the release build uses the GUI subsystem, so it starts without a console window. OpenSSH's password prompts still work, because they read the program's redirected standard output. `TestAskpassFromGUIExecutable` checks this.
 
 ### libghostty-vt
 

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -89,17 +89,15 @@ func (f *fileSession) connect() (*fileConn, error) {
 		stop()
 		return nil, err
 	}
-	login := &fileLogin{f: f, conn: conn, options: options, tried: map[string][]string{}}
-	env, err := serveAskpass(ctx, func(prompt string) (string, bool) { return login.answer(ctx, prompt) })
+	login := &fileLogin{f: f, conn: conn, options: options, tried: secretTries{}}
+	options.askpass, err = serveAskpass(ctx, func(ask askpassRequest) (string, bool) { return login.answer(ctx, ask) })
 	if err != nil {
 		return fail(err)
 	}
-	options.credentials = [3]string{} // login answers with them
 	cmd, cleanup, err := processCommand(ctx, "ssh", args, options)
 	if err != nil {
 		return fail(err)
 	}
-	cmd.Env = append(cmd.Environ(), env...)
 	input, err := cmd.StdinPipe()
 	if err != nil {
 		cleanup()
@@ -135,12 +133,25 @@ func (f *fileSession) connect() (*fileConn, error) {
 		if reason := problem.String(); reason != "" {
 			err = errors.New(reason)
 		}
-		return fail(fmt.Errorf("Could not open the SSH file subsystem: %w", err))
+		err = fmt.Errorf("Could not open the SSH file subsystem: %w", err)
+		if key, found := detectHostKeyProblem(problem); found {
+			login.remember() // what logged in to the jump hosts
+			options.typed = maps.Clone(f.secrets)
+			err = &hostKeyError{err, key, options}
+		}
+		return fail(err)
 	}
 	login.remember()
 	client.onProgress = func() { conn.idle.Reset(sftpIdleTimeout) }
 	conn.client, f.conn = client, conn
 	return conn, nil
+}
+
+// hostKeyError is a connection with options that ended on a host key.
+type hostKeyError struct {
+	error
+	problem hostKeyProblem
+	options sessionOptions
 }
 
 var errLoginCanceled = errors.New("Login canceled. Refresh to try again")
@@ -151,38 +162,28 @@ type fileLogin struct {
 	conn     *fileConn
 	options  sessionOptions
 	mu       sync.Mutex
-	tried    map[string][]string // answers given, by prompt
+	tried    secretTries
 	canceled bool
 }
 
 // answer tries what logged in before, then the saved credentials, each once,
 // and then asks the user.
-func (l *fileLogin) answer(ctx context.Context, prompt string) (string, bool) {
+func (l *fileLogin) answer(ctx context.Context, ask askpassRequest) (string, bool) {
+	key := ask.key()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if ctx.Err() != nil {
 		return "", false
 	}
-	known := []string{l.f.secrets[prompt]}
-	c := l.options.credentials
-	for _, id := range askpassIDs(prompt, l.options.Destination, l.options.keyPath, c[0], c[1], c[2]) {
-		if id != "" {
-			secret, _ := getCredential(id)
-			known = append(known, secret)
-		}
-	}
-	for _, secret := range known {
-		if secret != "" && !slices.Contains(l.tried[prompt], secret) {
-			l.tried[prompt] = append(l.tried[prompt], secret)
-			return secret, true
-		}
+	if secret, ok := l.tried.next(key, append([]string{l.f.secrets[key]}, l.options.savedSecrets(ask)...)); ok {
+		return secret, true
 	}
 	if l.f.ask != nil {
 		l.conn.idle.Stop() // the user may take a while
-		secret, ok := l.f.ask(ctx, prompt, len(l.tried[prompt]) > 0)
+		secret, ok := l.f.ask(ctx, ask.Prompt, len(l.tried[key]) > 0)
 		if ok {
 			l.conn.idle.Reset(sftpIdleTimeout)
-			l.tried[prompt] = append(l.tried[prompt], secret)
+			l.tried[key] = append(l.tried[key], secret)
 			return secret, true
 		}
 	}

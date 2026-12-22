@@ -36,7 +36,7 @@ func TestSerialConfigRejectsInvalidSettings(t *testing.T) {
 func TestSerialOpenCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if port, wait, err := openSerial(ctx, "COM3", 9600, io.Discard); port != nil || wait != nil || !errors.Is(err, context.Canceled) {
+	if port, wait, err := openSerialWithConfig(ctx, serialConfig{Device: "COM3", Baud: 9600}, io.Discard); port != nil || wait != nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("open did not return context cancellation: %v", err)
 	}
 }

@@ -45,7 +45,7 @@ func TestSSHConnectingScreen(t *testing.T) {
 	defer close(sess.done)
 	w.sessions[sess.info.ID] = sess
 	a.update(func() {
-		a.register(sess.info)
+		a.registerWithSettings(sess.info, nil)
 		a.show(sess.info.ID)
 	})
 	tt.Frame()
@@ -76,7 +76,7 @@ func TestRenameTab(t *testing.T) {
 		for _, id := range []string{"first", "second"} {
 			info := sessionInfo{ID: id, Title: id, Interactive: true}
 			w.sessions[id] = &session{info: info}
-			a.register(info)
+			a.registerWithSettings(info, nil)
 		}
 		a.show("second")
 	})
@@ -236,7 +236,7 @@ func TestNativeViewSmoke(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.update(func() {
-		a.register(info)
+		a.registerWithSettings(info, nil)
 		a.show(info.ID)
 	})
 	tt.Frame()
@@ -395,7 +395,7 @@ func TestNativeViewSmoke(t *testing.T) {
 	w.sessions[broken.info.ID] = broken
 	w.mu.Unlock()
 	a.update(func() {
-		a.register(broken.info)
+		a.registerWithSettings(broken.info, nil)
 		a.show(broken.info.ID)
 	})
 	waitFor(t, tt, "the exited pane", func() bool { return tt.HasText("Session ended") })
@@ -419,7 +419,7 @@ func TestNativeViewSmoke(t *testing.T) {
 	// scan is a stub, and the reconnect fails validation, so nothing
 	// connects anywhere.
 	key := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
-	a.scanKeys = func(_ context.Context, problem hostKeyProblem) ([]scannedHostKey, error) {
+	a.scanKeys = func(_ context.Context, problem hostKeyProblem, _ sessionOptions) ([]scannedHostKey, error) {
 		return []scannedHostKey{{KnownHost{Host: problem.Host, Port: problem.Port, Key: key}, "SHA256:stub-fingerprint"}}, nil
 	}
 	resolved := make(chan []string, 8)
@@ -436,7 +436,7 @@ func TestNativeViewSmoke(t *testing.T) {
 		w.sessions[id] = s
 		w.mu.Unlock()
 		a.update(func() {
-			a.register(s.info)
+			a.registerWithSettings(s.info, nil)
 			a.show(id)
 		})
 		tt.Frame()

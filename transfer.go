@@ -436,6 +436,9 @@ func downloadTo(f *fileSession, remote, name string, count func(int) error) erro
 	}
 	temp := file.Name()
 	mode, err := f.download(remote, countingWriter{file, count})
+	if err == nil {
+		err = file.Sync() // a move deletes the remote file next
+	}
 	if closeErr := file.Close(); err == nil {
 		err = closeErr
 	}

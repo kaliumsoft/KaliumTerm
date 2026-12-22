@@ -21,7 +21,7 @@ func TestDetectHostKeyProblem(t *testing.T) {
 		{"changed", "@@@@@\r\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\r\n" +
 			"The fingerprint for the ED25519 key sent by the remote host is\r\nSHA256:AbCdEf0123456789+/abcdefABCDEF0123456789xyz.\r\n" +
 			"Host key for 10.0.0.5 has changed and you have requested strict checking.\r\nHost key verification failed.\r\n",
-			true, hostKeyProblem{Host: "10.0.0.5", Port: 22, Changed: true, Fingerprint: "SHA256:AbCdEf0123456789+/abcdefABCDEF0123456789xyz"}},
+			true, hostKeyProblem{Host: "10.0.0.5", Port: 22, Changed: true, KeyType: "ED25519", Fingerprint: "SHA256:AbCdEf0123456789+/abcdefABCDEF0123456789xyz"}},
 		{"other failure", "ssh: connect to host 10.0.0.5 port 22: Connection refused\r\n", false, hostKeyProblem{}},
 		{"no verification failure", "No ED25519 host key is known for 10.0.0.5 and you have requested strict checking.\r\n", false, hostKeyProblem{}},
 		{"bad host", "No ED25519 host key is known for -oProxy=x and you have requested strict checking.\r\nHost key verification failed.\r\n", false, hostKeyProblem{}},

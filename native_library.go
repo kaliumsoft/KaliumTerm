@@ -353,11 +353,17 @@ func (a *nativeApp) libraryRecords(key, search string, data Data) {
 		ui.Row().Style(toolbarStyle, s.Padding(8, 0)).Children(func() {
 			ui.Button("Import SSH config").OnClick(a.libraryAction(func() error {
 				request := a.openEditor("Import SSH config", []fieldSpec{fieldOf("config", "SSH config contents", "textarea", nil)}, nil, func(value record) (func(), error) {
-					count, err := a.w.importSSHConfig(text(value["config"]))
+					count, partial, err := a.w.importSSHConfig(text(value["config"]))
 					if err != nil {
 						return nil, err
 					}
-					return func() { a.showImported(count, "hosts") }, nil
+					return func() {
+						a.showImported(count, "hosts")
+						if len(partial) > 0 {
+							a.library.message.Set(fmt.Sprintf("Imported %d hosts. These have settings KyroTerm does not import, such as a key or a jump host; set them in the host: %s",
+								count, strings.Join(partial, ", ")))
+						}
+					}, nil
 				})
 				request.openFile = "config"
 				return nil
@@ -511,7 +517,7 @@ func (a *nativeApp) recordActions(key string, r record, name, id string) []recor
 				return nil
 			})
 			button("Verify keys", func() error {
-				a.verifyHostKeys(text(r["address"]), r["port"])
+				a.verifyHostKeys(id, text(r["address"]))
 				return nil
 			})
 		}
@@ -621,16 +627,12 @@ func (a *nativeApp) recordActions(key string, r record, name, id string) []recor
 	return actions
 }
 
-// verifyHostKeys scans a host's keys, shows their fingerprints and saves
+// verifyHostKeys scans a saved host's keys, shows their fingerprints and saves
 // them as the host's known keys once the user confirms.
-func (a *nativeApp) verifyHostKeys(address string, portValue any) {
-	port := uint16(22)
-	if number, ok := portValue.(float64); ok && number > 0 && number <= 65535 {
-		port = uint16(number)
-	}
+func (a *nativeApp) verifyHostKeys(id, address string) {
 	a.library.message.Set("Scanning " + address + "…")
 	go func() {
-		keys, err := a.w.scanHostKeys(a.w.ctx, address, port)
+		keys, err := a.w.scanSavedHost(a.w.ctx, id)
 		a.post(func() {
 			if err != nil {
 				a.library.message.Set(err.Error())
@@ -646,7 +648,7 @@ func (a *nativeApp) verifyHostKeys(address string, portValue any) {
 				message: "Verify these fingerprints with the SSH server administrator before trusting them.\n\n" + strings.Join(lines, "\n"),
 				ok:      "Trust keys",
 				onOK: a.libraryAction(func() error {
-					data, err := a.w.trustHostKeys(keys[0].Host, port, keys, true)
+					data, err := a.w.trustHostKeys(keys[0].Host, keys[0].Port, keys, true)
 					if err != nil {
 						return err
 					}

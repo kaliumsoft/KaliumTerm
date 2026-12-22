@@ -259,8 +259,9 @@ type Store struct {
 	data Data
 	// raw is data.json as this process last read or wrote it, and seen its
 	// size and time, to notice another process's save.
-	raw  []byte
-	seen os.FileInfo
+	raw       []byte
+	seen      os.FileInfo
+	failedTry string // the ID of the newest log entry, if it is of a failed try; mu guards it
 }
 
 func NewRecordID() string {
@@ -504,27 +505,49 @@ func replacePrivateFile(path string, contents []byte) error {
 	return os.Rename(temp.Name(), path)
 }
 
-func (s *Store) AddLog(entry LogEntry) error {
+// AddLog saves a session's log entry. failedTry is a connection that was not
+// made: repeated ones are one entry, or a long outage would push every other
+// session out of the list.
+func (s *Store) AddLog(entry LogEntry, failedTry bool) error {
 	if entry.ID == "" {
 		entry.ID = NewRecordID()
 	}
 	return s.Update(func(data *Data) error {
+		if failedTry && len(data.Logs) > 0 {
+			if last := &data.Logs[0]; last.ID == s.failedTry && last.Title == entry.Title && last.Target == entry.Target && last.Result == entry.Result {
+				last.Ended = entry.Ended
+				return nil
+			}
+		}
 		data.Logs = append([]LogEntry{entry}, data.Logs...)
 		data.Logs = data.Logs[:min(len(data.Logs), MaxSessionLogs)]
+		s.failedTry = ""
+		if failedTry {
+			s.failedTry = entry.ID
+		}
 		return nil
 	})
 }
 
-func (s *Store) ImportSSHConfig(config string) (int, error) {
-	hosts := ParseSSHConfig(config)
-	added := 0
-	err := s.Update(func(data *Data) error {
+// ImportSSHConfig adds the hosts of config that are not saved yet. Those with
+// settings that hosts do not have keep their alias as the address when config
+// is the user's own, so that ssh applies them; else partial names them.
+func (s *Store) ImportSSHConfig(config string, own bool) (added int, partial []string, err error) {
+	hosts, incomplete := ParseSSHConfig(config)
+	err = s.Update(func(data *Data) error {
 		labels := make(map[string]bool, len(data.Hosts))
 		for _, host := range data.Hosts {
 			labels[host.Label] = true
 		}
 		for _, host := range hosts {
 			if !labels[host.Label] {
+				if incomplete[host.Label] {
+					if own {
+						host.Address = host.Label
+					} else {
+						partial = append(partial, host.Label)
+					}
+				}
 				data.Hosts = append(data.Hosts, host)
 				labels[host.Label] = true
 				added++
@@ -533,13 +556,15 @@ func (s *Store) ImportSSHConfig(config string) (int, error) {
 		return nil
 	})
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	return added, nil
+	return added, partial, nil
 }
 
-func ParseSSHConfig(config string) []Host {
-	var hosts []Host
+// ParseSSHConfig reads the hosts of an SSH config. incomplete holds the
+// labels of those with other settings than an address, user and port.
+func ParseSSHConfig(config string) (hosts []Host, incomplete map[string]bool) {
+	incomplete = map[string]bool{}
 	var current *Host
 	for _, line := range strings.Split(config, "\n") {
 		line = strings.TrimSpace(line)
@@ -588,9 +613,13 @@ func ParseSSHConfig(config string) []Host {
 					current.Port = DefaultSSHPort
 				}
 			}
+		default:
+			if current != nil {
+				incomplete[current.Label] = true
+			}
 		}
 	}
-	return hosts
+	return hosts, incomplete
 }
 
 func parseConnectionPort(value string) (uint16, error) {

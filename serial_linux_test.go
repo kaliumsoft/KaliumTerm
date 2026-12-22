@@ -45,7 +45,7 @@ func TestSerialLinuxRawTransfer(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	port, wait, err := openSerial(ctx, fmt.Sprintf("/dev/pts/%d", number), 115200, writer)
+	port, wait, err := openSerialWithConfig(ctx, serialConfig{Device: fmt.Sprintf("/dev/pts/%d", number), Baud: 115200}, writer)
 	if err != nil {
 		t.Fatal(err)
 	}

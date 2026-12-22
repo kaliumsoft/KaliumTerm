@@ -18,7 +18,7 @@ import (
 
 // ssh starts the test binary to ask for passwords, as it does KyroTerm.
 func TestMain(m *testing.M) {
-	if runAskpass() {
+	if runAskpass() || runJump() {
 		return
 	}
 	os.Exit(m.Run())
@@ -76,7 +76,7 @@ func TestSessionRemembersTypedPassword(t *testing.T) {
 }
 
 func TestAskpassNeedsToken(t *testing.T) {
-	env, err := serveAskpass(t.Context(), func(string) (string, bool) { return "s3cret", true })
+	env, err := serveAskpass(t.Context(), func(askpassRequest) (string, bool) { return "s3cret", true })
 	if err != nil {
 		t.Fatal(err)
 	}

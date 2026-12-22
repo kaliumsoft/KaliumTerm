@@ -54,16 +54,12 @@ func (a *nativeApp) markUsed(hostID string) {
 	})
 }
 
-func hostName(h Host) string {
-	if h.Label != "" {
-		return h.Label
-	}
-	return h.Address
-}
-
 func hostTarget(h Host) string {
 	target := sshDestination(h.Username, h.Address)
 	if h.Port != 0 && h.Port != DefaultSSHPort {
+		if address := strings.Trim(h.Address, "[]"); strings.Contains(address, ":") {
+			target = strings.TrimSuffix(target, address) + "[" + address + "]"
+		}
 		target += ":" + strconv.Itoa(int(h.Port))
 	}
 	return target
@@ -86,12 +82,12 @@ func lastUsed(data Data, used map[string]time.Time) map[string]time.Time {
 	}
 	last := make(map[string]time.Time, len(data.Hosts))
 	for _, h := range data.Hosts {
-		title := h.Label
-		if title == "" {
+		title := h.Title()
+		if h.Label == "" && h.Protocol != ProtocolLocal {
 			title = sshDestination(h.Username, h.Address)
 		}
 		for _, u := range byTitle[title] {
-			if u.target != "" && !strings.EqualFold(targetAddress(u.target), h.Address) {
+			if u.target != "" && !strings.EqualFold(targetAddress(u.target), strings.Trim(h.Address, "[]")) {
 				continue
 			}
 			if u.at.After(last[h.ID]) {
@@ -128,7 +124,7 @@ func targetAddress(target string) string {
 func sortHosts(hosts []Host, by string, last map[string]time.Time) []Host {
 	sorted := slices.Clone(hosts)
 	byName := func(x, y Host) int {
-		return cmp.Or(cmp.Compare(strings.ToLower(hostName(x)), strings.ToLower(hostName(y))), cmp.Compare(x.ID, y.ID))
+		return cmp.Or(cmp.Compare(strings.ToLower(x.Title()), strings.ToLower(y.Title())), cmp.Compare(x.ID, y.ID))
 	}
 	slices.SortStableFunc(sorted, func(x, y Host) int {
 		switch by {
@@ -282,7 +278,7 @@ func (a *nativeApp) hostCards(hosts []Host, last map[string]time.Time) {
 // hostCard shows a saved host as a card that connects on click, with its
 // menu on the ⋯ button and the secondary click, and footer under its badges.
 func (a *nativeApp) hostCard(host Host, footer string, connect func(), menu func(*ui.Menu)) {
-	name := hostName(host)
+	name := host.Title()
 	ui.Column().Style(cardStyle).Role(ui.RoleButton).Label("Connect to " + name).
 		Tooltip("Connect to " + hostTarget(host)).OnClick(connect).
 		ContextMenu(menu).Children(func() {
@@ -337,7 +333,7 @@ func (a *nativeApp) newGroup() {
 	hosts := sortHosts(a.data.Peek().Hosts, sortName, nil)
 	fields := []fieldSpec{field("name", "Group name")}
 	for _, h := range hosts {
-		label := hostName(h)
+		label := h.Title()
 		if group := strings.TrimSpace(h.Group); group != "" {
 			label += " (now in " + group + ")"
 		}

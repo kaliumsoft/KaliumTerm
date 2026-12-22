@@ -1,23 +1,24 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 )
 
+// sshDestination is the destination ssh takes: an IPv6 address has no
+// brackets, which ssh would look up as a host name.
 func sshDestination(username, address string) string {
-	if strings.Contains(address, ":") && !strings.HasPrefix(address, "[") {
-		address = "[" + address + "]"
-	}
+	address = strings.Trim(address, "[]")
 	if username == "" {
 		return address
 	}
@@ -67,8 +68,8 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 		if options.Protocol == "" {
 			options.Protocol = "ssh"
 		}
-		if (rule != nil || options.SFTP) && options.Protocol != "ssh" {
-			return fmt.Errorf("file transfers and forwarding require an SSH host")
+		if rule != nil && options.Protocol != "ssh" {
+			return fmt.Errorf("forwarding requires an SSH host")
 		}
 		switch options.Protocol {
 		case "serial":
@@ -82,41 +83,18 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 			options.title = host.Title()
 		}
 		if options.Protocol == "ssh" {
-			username, keyID := host.Username, host.KeyID
-			if host.IdentityID != nil {
-				for _, identity := range data.Identities {
-					if identity.ID == *host.IdentityID {
-						if username == "" {
-							username = identity.Username
-						}
-						if keyID == nil {
-							keyID = identity.KeyID
-						}
-						options.credentials[1] = identity.ID
-						break
-					}
-				}
+			login, err := w.sshLoginOptions(data, host)
+			if err != nil {
+				return err
 			}
-			options.Destination = sshDestination(username, host.Address)
-			if keyID != nil {
-				path, err := w.store.KeyPath(*keyID)
-				if err != nil {
-					return err
-				}
-				// Repairs key files saved with an inherited ACL, which Windows OpenSSH rejects.
-				_ = restrictToOwner(path)
-				options.sshArgs = append(options.sshArgs, "-i", path)
-				options.keyPath = path
-				options.credentials[2] = *keyID
-			}
+			options.Destination, options.keyPath, options.credentials = login.Destination, login.keyPath, login.credentials
+			options.sshArgs = append(options.sshArgs, login.sshArgs...)
 			if host.JumpID != nil {
-				jumps, err := w.jumpChain(host.ID, *host.JumpID)
-				if err != nil {
+				if options.jumps, err = w.jumpChain(data, host.ID, *host.JumpID); err != nil {
 					return err
 				}
-				options.sshArgs = append(options.sshArgs, "-J", jumps)
 			}
-			if host.StartupSnippet != nil && !options.SFTP && rule == nil {
+			if host.StartupSnippet != nil && rule == nil {
 				for _, snippet := range data.Snippets {
 					if snippet.ID == *host.StartupSnippet {
 						options.startup = snippet.Script
@@ -126,9 +104,6 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 			}
 			if options.title == "" {
 				options.title = options.Destination
-			}
-			if options.SFTP {
-				options.title = "SFTP · " + options.title
 			}
 			if rule != nil {
 				args, err := forwardingArgs(*rule)
@@ -151,21 +126,24 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 				return fmt.Errorf("enter an SSH host")
 			}
 		}
+		if user, address, found := strings.Cut(options.Destination, "@"); found {
+			options.Destination = sshDestination(user, address)
+		} else {
+			options.Destination = sshDestination("", options.Destination)
+		}
 		if options.Port != 0 && options.Destination != "" {
 			options.sshArgs = append(options.sshArgs, "-o", fmt.Sprintf("Port=%d", options.Port))
 		}
-		if options.SFTP && options.Destination == "" {
-			return fmt.Errorf("enter an SSH host for SFTP")
-		}
 		if options.Destination != "" && settings.KeepaliveSecs > 0 {
-			options.sshArgs = append(options.sshArgs, "-o", fmt.Sprintf("ServerAliveInterval=%d", settings.KeepaliveSecs))
-		}
-		for index, id := range options.credentials {
-			if id != "" {
-				if value, err := getCredential(id); err != nil || value == "" {
-					options.credentials[index] = ""
-				}
+			keepalive := []string{"-o", fmt.Sprintf("ServerAliveInterval=%d", settings.KeepaliveSecs)}
+			options.sshArgs = append(options.sshArgs, keepalive...)
+			for i := range options.jumps {
+				options.jumps[i].sshArgs = append(options.jumps[i].sshArgs, keepalive...)
 			}
+		}
+		dropUnsaved(&options.credentials)
+		for i := range options.jumps {
+			dropUnsaved(&options.jumps[i].credentials)
 		}
 		_, _, err := options.command()
 		return err
@@ -192,6 +170,17 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 		return fmt.Errorf("unknown connection protocol")
 	}
 	return nil
+}
+
+// dropUnsaved clears the records that have no secret saved.
+func dropUnsaved(credentials *[3]string) {
+	for i, id := range credentials {
+		if id != "" {
+			if value, err := getCredential(id); err != nil || value == "" {
+				credentials[i] = ""
+			}
+		}
+	}
 }
 
 // removeStaleKnownHostsFiles removes the host files of sessions that never
@@ -261,38 +250,64 @@ func (options sessionOptions) hasPinnedHost() bool {
 }
 
 func runAskpass() bool {
-	if address := os.Getenv("KYROTERM_ASKPASS_ADDRESS"); address != "" && len(os.Args) == 2 {
-		if os.Getenv("SSH_ASKPASS_PROMPT") == "none" { // a notice, such as to touch a security key
-			return true
-		}
-		secret, ok := askApp(address, os.Args[1])
-		if !ok {
-			os.Exit(1)
-		}
-		fmt.Println(secret)
-		return true
-	}
-	host := os.Getenv("KYROTERM_ASKPASS_HOST")
-	identity := os.Getenv("KYROTERM_ASKPASS_IDENTITY")
-	key := os.Getenv("KYROTERM_ASKPASS_KEY")
-	if host == "" && identity == "" && key == "" {
+	address := os.Getenv("KYROTERM_ASKPASS_ADDRESS")
+	if address == "" || len(os.Args) != 2 {
 		return false
 	}
-	if len(os.Args) != 2 {
+	if os.Getenv("SSH_ASKPASS_PROMPT") == "none" { // a notice, such as to touch a security key
+		return true
+	}
+	secret, ok := askApp(address, os.Args[1])
+	if !ok {
 		os.Exit(1)
 	}
-	ids := askpassIDs(os.Args[1], os.Getenv("KYROTERM_ASKPASS_DESTINATION"), os.Getenv("KYROTERM_ASKPASS_KEY_PATH"), host, identity, key)
+	fmt.Println(secret)
+	return true
+}
+
+// savedSecrets are the saved passwords and passphrases that may answer an
+// ssh prompt of the destination, or of the jump host hop names.
+func (options sessionOptions) savedSecrets(ask askpassRequest) []string {
+	login := options
+	if ask.Hop != "" {
+		i, err := strconv.Atoi(ask.Hop)
+		if err != nil || i < 0 || i >= len(options.jumps) {
+			return nil
+		}
+		login = options.jumps[i]
+	}
+	c := login.credentials
+	if c == [3]string{} {
+		return nil
+	}
+	ids := askpassIDs(ask.Prompt, login.Destination, login.keyPath, c[0], c[1], c[2])
+	if ids == nil {
+		// The destination can be an alias; the prompt has its host name.
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if target, _, ok := runSSHConfigDump(ctx, login.probe()); ok {
+			user, _, found := strings.Cut(login.Destination, "@")
+			if !found {
+				user = ""
+			}
+			ids = askpassIDs(ask.Prompt, sshDestination(user, target.Host), login.keyPath, c[0], c[1], c[2])
+		}
+	}
+	var secrets []string
 	for _, id := range ids {
 		if id != "" {
-			if secret, err := getCredential(id); err == nil && secret != "" {
-				fmt.Println(secret)
-				return true
+			if secret, err := getCredential(id); err == nil {
+				secrets = append(secrets, secret)
 			}
 		}
 	}
-	os.Exit(1)
-	return true
+	return secrets
 }
+
+// passwordPrompt is ssh's prompt for a user's password: its own, or the
+// server's, which ssh heads with the user and host it logs in to. Prompts
+// for other secrets, such as one-time codes, do not match.
+var passwordPrompt = regexp.MustCompile(`^(?:([^@\s]+)@(\S+)'s password:|\(([^@\s]+)@(\S+)\) password(?: for \S+)?:)$`)
 
 // askpassIDs are the saved credentials that may answer an ssh prompt for
 // destination: the key's passphrase for its own key file, or the host's or
@@ -304,43 +319,83 @@ func askpassIDs(prompt, destination, keyPath, host, identity, key string) []stri
 	if !explicitUser {
 		address = user
 	}
-	askedFor, passwordPrompt := strings.CutSuffix(lowered, "'s password:")
-	askedUser, askedHost, hasUser := strings.Cut(askedFor, "@")
 	if keyPath != "" && strings.HasPrefix(originalPrompt, "Enter passphrase for key '") &&
 		strings.HasSuffix(originalPrompt, "'"+keyPath+"':") {
 		return []string{key}
 	}
-	if passwordPrompt && hasUser && askedHost == strings.Trim(address, "[]") && (!explicitUser || askedUser == user) {
-		return []string{host, identity}
+	if asked := passwordPrompt.FindStringSubmatch(lowered); asked != nil {
+		askedUser, askedHost := asked[1]+asked[3], asked[2]+asked[4]
+		if askedHost == strings.Trim(address, "[]") && (!explicitUser || askedUser == user) {
+			return []string{host, identity}
+		}
 	}
 	return nil
 }
-func (w *workspace) jumpChain(origin, id string) (string, error) {
+
+// jumpChain are the jump hosts from id on, the first one to connect to first.
+func (w *workspace) jumpChain(data Data, origin, id string) ([]sessionOptions, error) {
 	visited := map[string]bool{origin: true}
-	var chain []string
+	var chain []sessionOptions
 	for id != "" {
 		if visited[id] || len(chain) >= 16 {
-			return "", fmt.Errorf("invalid jump host chain")
+			return nil, fmt.Errorf("invalid jump host chain")
 		}
 		visited[id] = true
 		host, ok := w.store.Host(id)
 		if !ok || host.Protocol != ProtocolSSH {
-			return "", fmt.Errorf("SSH jump host not found")
+			return nil, fmt.Errorf("SSH jump host not found")
 		}
-		target := sshDestination(host.Username, host.Address)
-		if !destinationPattern.MatchString(target) {
-			return "", fmt.Errorf("invalid jump host address")
+		jump, err := w.sshLoginOptions(data, host)
+		if err != nil {
+			return nil, err
 		}
-		if host.Port != 0 {
-			target += ":" + strconv.Itoa(int(host.Port))
+		if !destinationPattern.MatchString(jump.Destination) {
+			return nil, fmt.Errorf("invalid jump host address")
 		}
-		chain = append([]string{target}, chain...)
+		if jump.Port != 0 {
+			jump.sshArgs = append(jump.sshArgs, "-o", fmt.Sprintf("Port=%d", jump.Port))
+		}
+		chain = append([]sessionOptions{jump}, chain...)
 		id = ""
 		if host.JumpID != nil {
 			id = *host.JumpID
 		}
 	}
-	return strings.Join(chain, ","), nil
+	return chain, nil
+}
+
+// sshLoginOptions are the destination, key and saved credentials of an SSH
+// host, with what it leaves to its identity.
+func (w *workspace) sshLoginOptions(data Data, host Host) (sessionOptions, error) {
+	options := sessionOptions{Port: host.Port, workspaceKeys: data.KnownHosts, credentials: [3]string{host.ID}}
+	username, keyID := host.Username, host.KeyID
+	if host.IdentityID != nil {
+		for _, identity := range data.Identities {
+			if identity.ID == *host.IdentityID {
+				if username == "" {
+					username = identity.Username
+				}
+				if keyID == nil {
+					keyID = identity.KeyID
+				}
+				options.credentials[1] = identity.ID
+				break
+			}
+		}
+	}
+	options.Destination = sshDestination(username, host.Address)
+	if keyID != nil {
+		path, err := w.store.KeyPath(*keyID)
+		if err != nil {
+			return options, err
+		}
+		// Repairs key files saved with an inherited ACL, which Windows OpenSSH rejects.
+		_ = restrictToOwner(path)
+		options.sshArgs = append(options.sshArgs, "-i", path)
+		options.keyPath = path
+		options.credentials[2] = *keyID
+	}
+	return options, nil
 }
 
 func forwardingArgs(rule Rule) ([]string, error) {
@@ -374,9 +429,9 @@ func validForwardHost(host string) bool {
 	return net.ParseIP(host) != nil || (!strings.ContainsAny(host, "@[]") && destinationPattern.MatchString(host))
 }
 
-func saveRecord[T any](method, id string, decode func(any) error, records *[]T, idOf func(*T) *string) error {
+func saveRecord[T any](remove bool, id string, decode func(any) error, records *[]T, idOf func(*T) *string) error {
 	var value T
-	if method == http.MethodPost {
+	if !remove {
 		if err := decode(&value); err != nil {
 			return err
 		}
@@ -392,7 +447,7 @@ func saveRecord[T any](method, id string, decode func(any) error, records *[]T, 
 	}
 	for index := range *records {
 		if *idOf(&(*records)[index]) == id {
-			if method == http.MethodDelete {
+			if remove {
 				*records = append((*records)[:index], (*records)[index+1:]...)
 			} else {
 				(*records)[index] = value
@@ -400,7 +455,7 @@ func saveRecord[T any](method, id string, decode func(any) error, records *[]T, 
 			return nil
 		}
 	}
-	if method == http.MethodDelete {
+	if remove {
 		return fmt.Errorf("record not found")
 	}
 	*records = append(*records, value)

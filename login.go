@@ -12,7 +12,9 @@ import (
 	"net"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -23,6 +25,101 @@ type sshLogin struct {
 	done    bool // the user typed something else than an answer: login is over
 	typed   []byte
 	secrets map[string]string // passwords typed, by ssh's prompt; only in memory
+	asking  string            // the key of the prompt KyroTerm itself shows for ssh; "" without one
+	answer  chan<- *string    // takes what is typed at it, or nil for Ctrl+C
+}
+
+// secretTries are the secrets given to ssh, by prompt.
+type secretTries map[string][]string
+
+// next is the first of the known secrets not given to this prompt yet.
+func (t secretTries) next(prompt string, known []string) (string, bool) {
+	for _, secret := range known {
+		if secret != "" && !slices.Contains(t[prompt], secret) {
+			t[prompt] = append(t[prompt], secret)
+			return secret, true
+		}
+	}
+	return "", false
+}
+
+// answerLogin answers what the ssh of a session asks: with the saved
+// secrets, each once, and then with what the user types in the terminal.
+func (s *session) answerLogin(ctx context.Context, options sessionOptions) func(askpassRequest) (string, bool) {
+	tries := secretTries{}
+	var mu sync.Mutex
+	return func(ask askpassRequest) (string, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		if secret, ok := tries.next(ask.key(), options.savedSecrets(ask)); ok {
+			s.sentSaved.Store(true)
+			return secret, true
+		}
+		if s.login == nil {
+			return "", false
+		}
+		return s.askInTerminal(ctx, ask)
+	}
+}
+
+// askInTerminal shows ssh's prompt in the session's terminal, as ssh does
+// when it asks itself, and returns the line typed there, which is not shown.
+func (s *session) askInTerminal(ctx context.Context, ask askpassRequest) (string, bool) {
+	answer := make(chan *string, 1)
+	s.mu.Lock()
+	l := s.login
+	l.asking, l.answer, l.typed, l.done = ask.key(), answer, nil, false
+	text := strings.ReplaceAll(ask.Prompt, "\n", "\r\n") + " "
+	if n := len(s.output); n > 0 && s.output[n-1] != '\n' {
+		text = "\r\n" + text
+	}
+	s.mu.Unlock()
+	_, _ = io.WriteString(s, text)
+	select {
+	case secret := <-answer:
+		_, _ = io.WriteString(s, "\r\n")
+		if secret == nil {
+			return "", false
+		}
+		return *secret, true
+	case <-ctx.Done():
+		return "", false
+	}
+}
+
+// waitLogin waits until an SSH session is connected, and reports whether it
+// is. What is typed earlier is lost when ssh asks for a password itself.
+//
+// shortcut: a server's banner looks like a shell, so without askpass the
+// output must also rest for a second; a password prompt that comes later than
+// that still loses it. Use ssh's LocalCommand if that matters.
+func (s *session) waitLogin(askpass bool) bool {
+	const rest, limit = time.Second, 5 * time.Second
+	var size int64
+	var changed, connected time.Time
+	for {
+		select {
+		case <-s.done:
+			return false
+		case <-time.After(50 * time.Millisecond):
+		}
+		if _, ok := s.loggedIn(); !ok {
+			connected = time.Time{}
+			continue
+		}
+		s.mu.Lock()
+		now, total := time.Now(), s.offset+int64(len(s.output))
+		s.mu.Unlock()
+		if connected.IsZero() {
+			connected, changed = now, now
+		}
+		if total != size {
+			size, changed = total, now
+		}
+		if askpass || now.Sub(changed) >= rest || now.Sub(connected) >= limit {
+			return true
+		}
+	}
 }
 
 // loginLimit is how much of a session's first output its login can be in.
@@ -31,7 +128,7 @@ const loginLimit = 16 << 10
 var (
 	cursorMoves = regexp.MustCompile(`\x1b\[[0-9;]*[Hf]`)
 	escapes     = regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[()][0-9A-Z]|[=>78])`)
-	loginPrompt = regexp.MustCompile(`(?i)^(?:\S+@\S+'s password:|Enter passphrase for key '.*':|\(\S+@\S+\) .+)$`)
+	loginPrompt = regexp.MustCompile(`(?i)^(?:\S+@\S+'s password:|Enter passphrase for key '.*':|Enter PIN for .+:|\(\S+@\S+\) .+)$`)
 	// sshNotice is what ssh itself writes before a login is complete.
 	sshNotice = regexp.MustCompile(`^(?:\*\* |Permission denied|Authenticated with|Warning: |ssh: |Connection |Received disconnect|Disconnected)`)
 )
@@ -63,24 +160,39 @@ func reusable(prompt string) bool {
 }
 
 // noteInput remembers a password typed at ssh's own prompt, for SFTP to log
-// in with. It looks no further once the login is over.
-func (s *session) noteInput(data []byte) {
+// in with. It looks no further once the login is over. It reports whether
+// data answers a prompt of KyroTerm's own, and so is not for ssh.
+func (s *session) noteInput(data []byte) (answered bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	l := s.login
-	if l == nil || l.done {
-		return
+	if l == nil {
+		return false
 	}
-	if s.offset > 0 || len(s.output) > loginLimit {
-		l.done, l.typed = true, nil
-		return
-	}
-	prompt, connected := loginState(s.output)
+	prompt := l.asking
 	if prompt == "" {
-		l.done, l.typed = connected, nil
-		return
+		if l.done {
+			return false
+		}
+		if s.offset > 0 || len(s.output) > loginLimit {
+			l.done, l.typed = true, nil
+			return false
+		}
+		var connected bool
+		if prompt, connected = loginState(s.output); prompt == "" {
+			l.done, l.typed = connected, nil
+			return false
+		}
 	}
-	for _, b := range data {
+	reply := func(secret *string) {
+		if l.answer != nil {
+			l.answer <- secret
+			l.asking, l.answer = "", nil
+		}
+	}
+	answered = l.asking != ""
+	// Arrow keys and the marks of a bracketed paste are not part of a password.
+	for _, b := range escapes.ReplaceAll(data, nil) {
 		switch {
 		case b == '\r' || b == '\n':
 			if len(l.typed) > 0 && reusable(prompt) {
@@ -89,8 +201,14 @@ func (s *session) noteInput(data []byte) {
 				}
 				l.secrets[prompt] = string(l.typed)
 			}
+			line := string(l.typed)
 			l.typed = nil
-			return
+			reply(&line)
+			return answered
+		case b == 0x03 && answered: // the terminal ends ssh on Ctrl+C
+			l.typed = nil
+			reply(nil)
+			return false
 		case b == 0x7f || b == '\b':
 			_, size := utf8.DecodeLastRune(l.typed)
 			l.typed = l.typed[:len(l.typed)-size]
@@ -100,6 +218,7 @@ func (s *session) noteInput(data []byte) {
 			l.typed = append(l.typed, b)
 		}
 	}
+	return answered
 }
 
 // loggedIn reports whether an SSH session is connected, and the passwords
@@ -120,7 +239,16 @@ func (s *session) loggedIn() (map[string]string, bool) {
 	return maps.Clone(s.login.secrets), true
 }
 
-type askpassRequest struct{ Token, Prompt string }
+type askpassRequest struct{ Token, Prompt, Hop string }
+
+// key names the prompt among those of all servers of a connection. For the
+// destination it is the prompt itself.
+func (r askpassRequest) key() string {
+	if r.Hop == "" {
+		return r.Prompt
+	}
+	return "jump " + r.Hop + ": " + r.Prompt
+}
 
 type askpassReply struct {
 	Secret string
@@ -129,7 +257,7 @@ type askpassReply struct {
 
 // serveAskpass answers the prompts of one ssh, until ctx ends. ssh starts
 // this program to ask, which connects back with the token in its environment.
-func serveAskpass(ctx context.Context, answer func(prompt string) (string, bool)) (env []string, err error) {
+func serveAskpass(ctx context.Context, answer func(askpassRequest) (string, bool)) (env []string, err error) {
 	executable, err := os.Executable()
 	if err != nil {
 		return nil, err
@@ -158,7 +286,8 @@ func serveAskpass(ctx context.Context, answer func(prompt string) (string, bool)
 					subtle.ConstantTimeCompare([]byte(request.Token), []byte(token)) != 1 {
 					return
 				}
-				secret, ok := answer(strings.TrimSpace(request.Prompt))
+				request.Prompt = strings.TrimSpace(request.Prompt)
+				secret, ok := answer(request)
 				_ = json.NewEncoder(conn).Encode(askpassReply{secret, ok})
 			}()
 		}
@@ -175,7 +304,7 @@ func askApp(address, prompt string) (string, bool) {
 	}
 	defer conn.Close()
 	var reply askpassReply
-	if json.NewEncoder(conn).Encode(askpassRequest{os.Getenv("KYROTERM_ASKPASS_TOKEN"), prompt}) != nil ||
+	if json.NewEncoder(conn).Encode(askpassRequest{os.Getenv("KYROTERM_ASKPASS_TOKEN"), prompt, os.Getenv(hopEnv)}) != nil ||
 		json.NewDecoder(conn).Decode(&reply) != nil {
 		return "", false
 	}
