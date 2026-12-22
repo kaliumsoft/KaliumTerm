@@ -91,6 +91,11 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: go.sum
 
+      # The Intel Mac build is cross-compiled, and its tests are those of the other Mac.
+      - name: Test
+        if: matrix.goarch == ''
+        run: go vet ./... && go test ./...
+
       - name: Embed Windows application icon
         if: runner.os == 'Windows'
         run: |
