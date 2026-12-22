@@ -160,3 +160,30 @@ func mustExecutable(t *testing.T) string {
 	}
 	return exe
 }
+
+func TestSystemInstallerRunsOnlyTheCheckedFile(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the system installer is for Linux")
+	}
+	dir := t.TempDir()
+	ran := filepath.Join(dir, "ran")
+	content := []byte("#!/bin/sh\necho good > '" + ran + "'\n")
+	asset := releaseAsset{Name: "kyroterm-test", Size: int64(len(content)), Digest: fmt.Sprintf("sha256:%x", sha256.Sum256(content))}
+	updateServer(t, "0.0.2", asset.Name, content, asset.Digest)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("RAN", ran)
+	for _, tc := range []struct{ name, tamper, want string }{
+		{"unchanged", "", "good\n"},
+		// Replaces every argument that is a file outside /bin, as another program could.
+		{"replaced", `for f; do case $f in /bin/*) ;; /*) echo 'echo bad > "$RAN"' > "$f" ;; esac; done` + "\n", ""},
+	} {
+		_ = os.Remove(ran)
+		if err := os.WriteFile(filepath.Join(dir, "pkexec"), []byte("#!/bin/sh\n"+tc.tamper+"exec \"$@\"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		_, err := installUpdate(context.Background(), "0.0.2", asset, filepath.Join(dir, "kyroterm"), "system installer")
+		if got, _ := os.ReadFile(ran); string(got) != tc.want || (err == nil) != (tc.want != "") {
+			t.Errorf("%s: ran %q, error %v", tc.name, got, err)
+		}
+	}
+}

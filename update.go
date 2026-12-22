@@ -251,6 +251,16 @@ func stageUpdate(dir string, src io.Reader, asset releaseAsset) (string, error) 
 	return file.Name(), nil
 }
 
+// rootInstall runs the installer $1 from a copy that only root can change,
+// once the copy has the SHA-256 $2: the user's programs could replace the
+// download while the password is asked for.
+const rootInstall = `set -eu
+copy=$(mktemp)
+trap 'rm -f -- "$copy"' EXIT
+cat -- "$1" > "$copy"
+printf '%s  %s\n' "$2" "$copy" | sha256sum -c - >/dev/null
+/bin/sh "$copy"`
+
 func installUpdate(ctx context.Context, tag string, asset releaseAsset, exe, kind string) (string, error) {
 	dir := filepath.Dir(exe)
 	if kind != "standalone binary" {
@@ -282,7 +292,7 @@ func installUpdate(ctx context.Context, tag string, asset releaseAsset, exe, kin
 	case "user installer":
 		cmd = exec.Command("/bin/sh", path, "--user")
 	case "system installer":
-		cmd = exec.Command("pkexec", "/bin/sh", path)
+		cmd = exec.Command("pkexec", "/bin/sh", "-c", rootInstall, "sh", path, strings.TrimPrefix(asset.Digest, "sha256:"))
 	default:
 		if runtime.GOOS == "windows" {
 			// Windows locks running executables against replacement but allows renaming.
