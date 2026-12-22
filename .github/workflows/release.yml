@@ -2,6 +2,10 @@ name: Release
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, such as 0.1.0. Leave empty for the next patch version.
+        type: string
 
 permissions:
   contents: write
@@ -27,6 +31,8 @@ jobs:
       - name: Determine release tag
         id: version
         shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
         run: |
           latest_version=$(git tag --list |
             sed -En 's/^v?((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$/\1/p' |
@@ -36,6 +42,14 @@ jobs:
           if [[ -n "$latest_version" ]]; then
             patch=${latest_version##*.}
             next_tag="${latest_version%.*}.$((patch + 1))"
+          fi
+          if [[ -n "$VERSION" ]]; then
+            if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
+              [[ "$(printf '%s\n' "$next_tag" "$VERSION" | sort -V | tail -n 1)" != "$VERSION" ]]; then
+              echo "::error::Version must look like 1.2.3 and be $next_tag or newer."
+              exit 1
+            fi
+            next_tag=$VERSION
           fi
 
           echo "tag=$next_tag" >> "$GITHUB_OUTPUT"
@@ -176,7 +190,7 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Publish next patch release
+      - name: Publish release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
