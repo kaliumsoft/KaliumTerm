@@ -10,7 +10,7 @@ import (
 )
 
 func TestValidatePrivateKeyRejectsHeaderOnly(t *testing.T) {
-	if err := validatePrivateKey([]byte("-----BEGIN OPENSSH PRIVATE KEY-----\nxx\n")); err == nil {
+	if _, err := validatePrivateKey([]byte("-----BEGIN OPENSSH PRIVATE KEY-----\nxx\n")); err == nil {
 		t.Fatal("accepted a header-only key")
 	}
 }
@@ -73,10 +73,10 @@ func TestValidatePrivateKeyAcceptsEncryptedKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := validatePrivateKey(pem); err != nil {
+	if _, err := validatePrivateKey(pem); err != nil {
 		t.Fatalf("rejected an encrypted key: %v", err)
 	}
-	if err := validatePrivateKey(pem[:len(pem)/2]); err == nil {
+	if _, err := validatePrivateKey(pem[:len(pem)/2]); err == nil {
 		t.Fatal("accepted a truncated encrypted key")
 	}
 }

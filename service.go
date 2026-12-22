@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -322,49 +324,72 @@ func (w *workspace) findKey(id string) error {
 	return fmt.Errorf("key not found")
 }
 
-// importPrivateKey saves the private key file of a key record.
-func (w *workspace) importPrivateKey(id string, pem []byte) error {
+// importPrivateKey saves the private key file of a key record, and its public
+// key in the record.
+func (w *workspace) importPrivateKey(id string, raw []byte) error {
 	if err := w.findKey(id); err != nil {
 		return err
 	}
-	var err error
-	if len(pem) > 1<<20 {
-		err = fmt.Errorf("the private key exceeds 1 MiB")
-	} else {
-		err = validatePrivateKey(pem)
+	if len(raw) > 1<<20 {
+		return fmt.Errorf("the private key exceeds 1 MiB")
 	}
-	if err == nil {
-		err = w.store.WriteKey(id, pem)
-	}
+	public, err := validatePrivateKey(raw)
 	if err != nil {
 		return err
 	}
-	return nil
+	path, err := w.store.KeyPath(id)
+	if err != nil {
+		return err
+	}
+	_, statErr := os.Stat(path)
+	if err := w.store.WriteKey(id, raw); err != nil {
+		return err
+	}
+	if public == "" && statErr != nil {
+		return nil // a first private key: the public key typed in the record may be its own
+	}
+	return w.store.Update(func(data *Data) error {
+		for i := range data.Keys {
+			if key := &data.Keys[i]; key.ID == id {
+				key.Kind, _, _ = strings.Cut(public, " ")
+				key.Kind, key.Public = cmp.Or(key.Kind, "Locked key"), public
+			}
+		}
+		return nil
+	})
 }
 
 // validatePrivateKey has the system OpenSSH read the whole key and derive its
-// public half. An encrypted key is accepted, because OpenSSH can read it but not decrypt it: its passphrase is not known here.
-func validatePrivateKey(pem []byte) error {
+// public half, which it returns. An encrypted key is accepted, because OpenSSH can read it but not decrypt it: its passphrase is not known here.
+// The public key is then blank unless the file has it in the clear.
+func validatePrivateKey(raw []byte) (public string, err error) {
 	keygen, err := exec.LookPath("ssh-keygen")
 	if err != nil {
-		return errors.New("OpenSSH ssh-keygen is required to check the private key")
+		return "", errors.New("OpenSSH ssh-keygen is required to check the private key")
 	}
 	dir, err := os.MkdirTemp("", "kyroterm-key-*")
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer os.RemoveAll(dir)
 	path := filepath.Join(dir, "key")
-	if err := os.WriteFile(path, pem, 0o600); err != nil {
-		return err
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		return "", err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, keygen, "-y", "-P", "", "-f", path).CombinedOutput()
-	if err != nil && !strings.Contains(string(out), "incorrect passphrase supplied") {
-		return errors.New("not a valid PEM or OpenSSH private key")
+	if err == nil {
+		return strings.TrimSpace(string(out)), nil
 	}
-	return nil
+	if !strings.Contains(string(out), "incorrect passphrase supplied") {
+		return "", errors.New("not a valid PEM or OpenSSH private key")
+	}
+	if block, _ := pem.Decode(raw); block != nil {
+		key, _ := decodeExistingOpenSSHKey(raw, block.Bytes)
+		public = key.public
+	}
+	return public, nil
 }
 
 // generateKey makes a key pair, saves its private file and its record.
