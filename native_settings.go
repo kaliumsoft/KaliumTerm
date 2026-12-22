@@ -131,7 +131,7 @@ func (a *nativeApp) saveSettings(edit func(*Settings), failed func()) {
 		if err == nil {
 			data, err = a.w.saveCollection("settings", raw)
 		}
-		a.post(func() {
+		a.update(func() {
 			if err != nil {
 				a.settings.problem.Set("The settings could not be saved: " + err.Error())
 				if failed != nil {

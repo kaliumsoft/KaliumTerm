@@ -78,7 +78,7 @@ func (a *nativeApp) raiseHostKey(shown func() *ui.Signal[*hostKeyRequest], r *ho
 		if !problemMatchesTargets(r.problem, targets) {
 			return
 		}
-		a.post(func() {
+		a.update(func() {
 			if wanted() {
 				r.saved = a.w.savedHostKeys(r.problem.Host, r.problem.Port)
 				shown().Set(r)
@@ -140,7 +140,7 @@ func (a *nativeApp) hostKeyDialog(shown *ui.Signal[*hostKeyRequest]) {
 			status.Set("Saving…")
 			go func() {
 				data, err := a.w.trustHostKeys(r.problem.Host, r.problem.Port, scanned, replace)
-				a.post(func() {
+				a.update(func() {
 					busy.Set(false)
 					if err != nil {
 						status.Set(err.Error())

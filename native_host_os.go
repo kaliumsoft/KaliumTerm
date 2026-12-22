@@ -42,7 +42,7 @@ func (a *nativeApp) detectSystem(sess *session) {
 				return false
 			}
 			if systems, err := a.w.setHostOS(hostID, system, false); err == nil {
-				a.post(func() { a.home.systems.Set(systems) })
+				a.update(func() { a.home.systems.Set(systems) })
 			}
 			return true
 		}
@@ -61,7 +61,7 @@ func (a *nativeApp) detectSystem(sess *session) {
 func (a *nativeApp) chooseSystem(hostID, system string) {
 	go func() {
 		systems, err := a.w.setHostOS(hostID, system, true)
-		a.post(func() {
+		a.update(func() {
 			if err != nil {
 				a.report(err)
 				return

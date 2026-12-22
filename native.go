@@ -174,7 +174,9 @@ func reportStartupError(title string, err error) {
 	_ = mygo.App.Run()
 }
 
-// update runs fn on the main thread with the window's signals.
+// update runs fn on the main thread with the window's signals. It runs fn even
+// once the window has closed, which Context.Post does not: fn may be about a
+// tab that moved to another.
 func (a *nativeApp) update(fn func()) {
 	if a.win != nil {
 		a.win.Update(fn)
@@ -182,10 +184,6 @@ func (a *nativeApp) update(fn func()) {
 		c.Post(fn)
 	}
 }
-
-// post is update, for goroutines. It runs fn even once the window has closed,
-// which Context.Post does not: fn may be about a tab that moved to another.
-func (a *nativeApp) post(fn func()) { a.update(fn) }
 
 func (a *nativeApp) menu() *mygo.Menu {
 	run := func(fn func(a *nativeApp)) func(*mygo.MenuItem, *mygo.Window) {
@@ -265,7 +263,7 @@ func (a *nativeApp) startWithSettings(options sessionOptions, override *Settings
 	a.markUsed(options.HostID)
 	go func() {
 		info, err := a.w.createSession(options)
-		a.post(func() {
+		a.update(func() {
 			if err == nil && a.live() != a { // closed meanwhile
 				_ = a.w.closeSession(info.ID)
 				return
@@ -343,7 +341,7 @@ func (a *nativeApp) watchSession(t *tab) {
 		if waiting {
 			select {
 			case <-sess.firstOutput:
-				a.post(func() {
+				a.update(func() {
 					if t.s == sess {
 						t.connecting.Set(false)
 					}
@@ -352,7 +350,7 @@ func (a *nativeApp) watchSession(t *tab) {
 			}
 		}
 		<-sess.done
-		a.post(func() {
+		a.update(func() {
 			a := t.app
 			// The session's log entry is saved now; show it.
 			a.data.Set(a.w.snapshot())
@@ -421,7 +419,7 @@ func (a *nativeApp) remake(t *tab, prefs terminalPrefs) {
 		case <-old.Done():
 		case <-time.After(2 * time.Second):
 		}
-		a.post(func() {
+		a.update(func() {
 			a := t.app
 			if t.conn != next || !slices.Contains(a.tabs.Peek(), t) {
 				_ = term.Close()
@@ -538,7 +536,7 @@ func (a *nativeApp) updateAutoClose(t *tab, deadline time.Time) {
 	seconds := int((remaining + time.Second - 1) / time.Second)
 	t.autoCloseSeconds.Set(seconds)
 	t.autoCloseTimer = time.AfterFunc(remaining-time.Duration(seconds-1)*time.Second, func() {
-		a.post(func() {
+		a.update(func() {
 			if t.autoCloseTimer != nil {
 				t.app.updateAutoClose(t, deadline)
 			}
@@ -563,7 +561,7 @@ func (a *nativeApp) reconnect(t *tab, failed func()) {
 	id := t.info.ID
 	go func() {
 		info, err := a.w.reconnectSession(a.w.ctx, id)
-		a.post(func() {
+		a.update(func() {
 			a := t.app
 			if a.tab(t.id) != t || t.info.ID != id { // closed, or reconnected already
 				if err == nil {
@@ -627,7 +625,7 @@ func (a *nativeApp) retryConnection(t *tab) {
 			if err != nil {
 				continue
 			}
-			a.post(func() {
+			a.update(func() {
 				if ctx.Err() != nil {
 					_ = a.w.closeSession(info.ID)
 					return
@@ -698,7 +696,7 @@ func (a *nativeApp) sendCommand(t *tab) {
 	data := encodeInput(t.info.Latin1, []byte(command+"\n"))
 	go func() {
 		err := t.s.writeInput(data)
-		a.post(func() {
+		a.update(func() {
 			t.sending.Set(false)
 			if err != nil {
 				t.app.report(err)
