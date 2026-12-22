@@ -13,7 +13,7 @@ concurrency:
 jobs:
   version:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     permissions:
       contents: read
     outputs:
@@ -50,13 +50,13 @@ jobs:
     strategy:
       matrix:
         include:
-          - runner: ubuntu-latest
+          - runner: blacksmith-4vcpu-ubuntu-2604
             binary: kyroterm-linux-amd64
-          - runner: windows-latest
+          - runner: blacksmith-4vcpu-windows-2025
             binary: kyroterm-windows-amd64.exe
-          - runner: macos-latest
+          - runner: blacksmith-6vcpu-macos-26
             binary: kyroterm-macos-arm64
-          - runner: macos-15-intel
+          - runner: blacksmith-6vcpu-macos-15
             binary: kyroterm-macos-amd64
     runs-on: ${{ matrix.runner }}
     permissions:
@@ -160,7 +160,7 @@ jobs:
   release:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     needs: [version, build]
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
