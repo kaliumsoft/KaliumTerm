@@ -1,8 +1,8 @@
 // The color schemes of KyroTerm's settings, as in native_style.go:
 // name, background, foreground, then the 16 program colors.
 const palettes = [
-  ["Default Dark", "141729", "21b568", "343851 f24e50 008463 eca855 08639f c13282 2091f6 e2e3e8 8d91a5 ff7375 3ed7be fdc47d 6ba0c3 ff7dc5 44a7ff ffffff"],
-  ["Default Light", "d5dde0", "32364a", "141729 f24e50 198c51 ab6918 004878 8f3c91 2091f6 eeeeee 3e4257 ff7375 21b568 fdc47d 1d6da2 ff7dc5 44a7ff ffffff"],
+  ["Default Dark", "17122b", "efe4fc", "343851 f24e50 008463 eca855 08639f c13282 2091f6 e2e3e8 8d91a5 ff7375 3ed7be fdc47d 6ba0c3 ff7dc5 44a7ff ffffff"],
+  ["Default Light", "efe4fc", "17122b", "141729 f24e50 198c51 ab6918 004878 8f3c91 2091f6 eeeeee 3e4257 ff7375 21b568 fdc47d 1d6da2 ff7dc5 44a7ff ffffff"],
   ["Flexoki Dark", "100f0f", "cecdc3", "100f0f af3029 66800b ad8301 205ea6 a02f6f 24837b 878580 6f6e69 d14d41 879a39 d0a215 4385be ce5d97 3aa99f cecdc3"],
   ["Kanagawa Wave", "1f1f28", "dcd7ba", "16161d c34043 5d864d c0a36e 7e9cd8 6f549b 6a9589 c8c093 727169 e9585b 98bb6c e6c384 7fb4ca a18bc4 8bc5b9 dcd7ba"],
   ["Hacker Blue", "010515", "11b7ff", "1e2644 0d7eaf 529cbd 00608a 034765 648593 7ad6ff d1f1ff 2f385a 0fbdff 6fb7d3 43c3f4 5cc0e6 7ab2c7 4dceff fefefe"],
@@ -86,14 +86,15 @@ apply(palettes[document.documentElement.dataset.theme === "light" ? 1 : 0]);
 
 // Page theme: the saved choice, else the system's (set in <head> before paint).
 const toggle = document.getElementById("theme-toggle");
+toggle.hidden = false;
 const meta = document.querySelector('meta[name="theme-color"]');
 const systemLight = matchMedia("(prefers-color-scheme: light)");
 
 function setTheme(theme) {
   root.dataset.theme = theme;
   const light = theme === "light";
-  toggle.setAttribute("aria-label", light ? "Use dark theme" : "Use light theme");
-  meta.content = light ? "#f6f7fb" : "#141729";
+  toggle.textContent = light ? "Dark mode" : "Light mode";
+  meta.content = getComputedStyle(root).getPropertyValue("--hero-bg").trim();
 }
 
 toggle.addEventListener("click", () => {
