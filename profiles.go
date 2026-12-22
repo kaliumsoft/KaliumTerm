@@ -25,6 +25,14 @@ func sshDestination(username, address string) string {
 	return username + "@" + address
 }
 
+// cutUser splits [user@]host as OpenSSH does, at the last @.
+func cutUser(destination string) (user, address string, found bool) {
+	if i := strings.LastIndex(destination, "@"); i >= 0 {
+		return destination[:i], destination[i+1:], true
+	}
+	return "", destination, false
+}
+
 func (w *workspace) prepareSession(options *sessionOptions) error {
 	settings := DefaultSettings()
 	if w.store != nil {
@@ -126,11 +134,8 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 				return fmt.Errorf("enter an SSH host")
 			}
 		}
-		if user, address, found := strings.Cut(options.Destination, "@"); found {
-			options.Destination = sshDestination(user, address)
-		} else {
-			options.Destination = sshDestination("", options.Destination)
-		}
+		user, address, _ := cutUser(options.Destination)
+		options.Destination = sshDestination(user, address)
 		if options.Port != 0 && options.Destination != "" {
 			options.sshArgs = append(options.sshArgs, "-o", fmt.Sprintf("Port=%d", options.Port))
 		}
@@ -228,10 +233,7 @@ func knownHostsFile(keys []KnownHost) (string, func(), error) {
 }
 
 func (options sessionOptions) hasPinnedHost() bool {
-	host := options.Destination
-	if _, address, found := strings.Cut(host, "@"); found {
-		host = address
-	}
+	_, host, _ := cutUser(options.Destination)
 	host = strings.Trim(host, "[]")
 	port := options.Port
 	if port == 0 {
@@ -286,10 +288,7 @@ func (options sessionOptions) savedSecrets(ask askpassRequest) []string {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if target, _, _, ok := runSSHConfigDump(ctx, login.probe()); ok {
-			user, _, found := strings.Cut(login.Destination, "@")
-			if !found {
-				user = ""
-			}
+			user, _, _ := cutUser(login.Destination)
 			ids = askpassIDs(ask.Prompt, sshDestination(user, target.Host), login.keyPath, c[0], c[1], c[2])
 		}
 	}
@@ -307,7 +306,7 @@ func (options sessionOptions) savedSecrets(ask askpassRequest) []string {
 // passwordPrompt is ssh's prompt for a user's password: its own, or the
 // server's, which ssh heads with the user and host it logs in to. Prompts
 // for other secrets, such as one-time codes, do not match.
-var passwordPrompt = regexp.MustCompile(`^(?:([^@\s]+)@(\S+)'s password:|\(([^@\s]+)@(\S+)\) password(?: for \S+)?:)$`)
+var passwordPrompt = regexp.MustCompile(`^(?:(\S+)@([^@\s]+)'s password:|\((\S+)@([^@\s]+)\) password(?: for \S+)?:)$`)
 
 // askpassIDs are the saved credentials that may answer an ssh prompt for
 // destination: the key's passphrase for its own key file, or the host's or
@@ -315,10 +314,7 @@ var passwordPrompt = regexp.MustCompile(`^(?:([^@\s]+)@(\S+)'s password:|\(([^@\
 func askpassIDs(prompt, destination, keyPath, host, identity, key string) []string {
 	originalPrompt := strings.TrimSpace(prompt)
 	lowered := strings.ToLower(originalPrompt)
-	user, address, explicitUser := strings.Cut(strings.ToLower(destination), "@")
-	if !explicitUser {
-		address = user
-	}
+	user, address, explicitUser := cutUser(strings.ToLower(destination))
 	if keyPath != "" && strings.HasPrefix(originalPrompt, "Enter passphrase for key '") &&
 		strings.HasSuffix(originalPrompt, "'"+keyPath+"':") {
 		return []string{key}
