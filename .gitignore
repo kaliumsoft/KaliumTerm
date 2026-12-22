@@ -5,3 +5,5 @@ website/index.html
 /ghostty-vt.dll
 /kyroterm.exe
 kyroterm.exe~
+dist/
+.impeccable/
