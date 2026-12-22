@@ -42,3 +42,9 @@ jobs:
         if: runner.os == 'Linux'
         run: go test -race ./...
       - run: go build ./...
+      # The release cross-compiles this one on Apple Silicon.
+      - name: Build for Intel Macs
+        if: runner.os == 'macOS'
+        run: |
+          CGO_ENABLED=1 GOARCH=amd64 go build -o kyroterm-amd64 .
+          lipo kyroterm-amd64 -verify_arch x86_64

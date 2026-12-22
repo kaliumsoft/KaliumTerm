@@ -13,7 +13,7 @@ concurrency:
 jobs:
   version:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-    runs-on: blacksmith-4vcpu-ubuntu-2604
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     outputs:
@@ -50,15 +50,18 @@ jobs:
     strategy:
       matrix:
         include:
-          - runner: blacksmith-4vcpu-ubuntu-2604
+          - runner: ubuntu-latest
             binary: kyroterm-linux-amd64
-          - runner: blacksmith-4vcpu-windows-2025
+          - runner: windows-latest
             binary: kyroterm-windows-amd64.exe
           - runner: blacksmith-6vcpu-macos-26
             binary: kyroterm-macos-arm64
           - runner: blacksmith-6vcpu-macos-15
             binary: kyroterm-macos-amd64
+            goarch: amd64 # the runner is Apple Silicon
     runs-on: ${{ matrix.runner }}
+    env:
+      GOARCH: ${{ matrix.goarch }}
     permissions:
       contents: read
     defaults:
@@ -137,6 +140,7 @@ jobs:
         env:
           BINARY: ${{ matrix.binary }}
         run: |
+          lipo "dist/$BINARY" -verify_arch "$([[ "$BINARY" == *-amd64 ]] && echo x86_64 || echo arm64)"
           staging=$(mktemp -d)
           app="$staging/KyroTerm.app"
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
@@ -160,7 +164,7 @@ jobs:
   release:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     needs: [version, build]
-    runs-on: blacksmith-4vcpu-ubuntu-2604
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
