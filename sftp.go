@@ -467,16 +467,17 @@ func (c *sftpClient) Download(name string, dst io.Writer) (err error) {
 	defer func() { err = errors.Join(err, c.closeHandle(handle)) }()
 	var queue []<-chan sftpReply
 	var next, offset uint64 // next to request, next to write
+	chunk := sftpChunkSize  // bytes asked for at a time
 	for {
 		for len(queue) < c.window {
 			payload := binary.BigEndian.AppendUint64(sftpString(nil, handle), next)
-			payload = binary.BigEndian.AppendUint32(payload, sftpChunkSize)
+			payload = binary.BigEndian.AppendUint32(payload, uint32(chunk))
 			ch, err := c.send(sftpRead, payload)
 			if err != nil {
 				return err
 			}
 			queue = append(queue, ch)
-			next += sftpChunkSize
+			next += uint64(chunk)
 		}
 		head := queue[0]
 		queue = queue[1:]
@@ -491,7 +492,7 @@ func (c *sftpClient) Download(name string, dst io.Writer) (err error) {
 		if err := d.finish(); err != nil {
 			return err
 		}
-		if len(data) == 0 || len(data) > sftpChunkSize {
+		if len(data) == 0 || len(data) > chunk {
 			return errors.New("invalid SFTP read size")
 		}
 		n, err := dst.Write(data)
@@ -502,9 +503,10 @@ func (c *sftpClient) Download(name string, dst io.Writer) (err error) {
 			return io.ErrShortWrite
 		}
 		offset += uint64(n)
-		if len(data) < sftpChunkSize {
-			// A short read: the queued reads skip bytes. Ask again from here.
-			queue, next = nil, offset
+		if len(data) < chunk {
+			// A short read: the queued reads skip bytes. Ask again from here,
+			// for no more than the server gives, or every read would be short.
+			queue, next, chunk = nil, offset, min(chunk, max(len(data), 4096))
 		}
 	}
 }
