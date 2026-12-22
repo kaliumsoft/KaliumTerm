@@ -49,7 +49,7 @@ func TestTelnetPasswordPromptSplitAcrossReads(t *testing.T) {
 		n, _ := server.Read(buf)
 		got <- string(buf[:n])
 	}()
-	c := &telnetConnection{output: io.Discard, secret: "pw", conn: client}
+	c := &telnetConnection{output: io.Discard, secret: "pw", passwordPrompts: telnetPrompts("password"), conn: client}
 	for _, part := range []string{"Pass", "word:"} {
 		if err := c.receive([]byte(part)); err != nil {
 			t.Fatal(err)
@@ -91,7 +91,7 @@ func TestTelnetPasswordWaitsForItsPrompt(t *testing.T) {
 		n, _ := server.Read(buf)
 		got <- string(buf[:n])
 	}()
-	c := &telnetConnection{output: io.Discard, secret: "pw", conn: client}
+	c := &telnetConnection{output: io.Discard, secret: "pw", passwordPrompts: telnetPrompts("password"), conn: client}
 	if err := c.receive([]byte("Forgot your password: call IT.\r\nlogin: ")); err != nil {
 		t.Fatal(err)
 	}

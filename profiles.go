@@ -41,6 +41,7 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 	}
 	options.termType = settings.TermType
 	options.localShell = settings.LocalShell
+	options.userPrompts, options.passwordPrompts = settings.TelnetUserPrompts, settings.TelnetPasswordPrompts
 	options.skipCloseConfirm = settings.SkipCloseConfirm
 	if options.RuleID != "" || options.HostID != "" {
 		if w.store == nil {
@@ -79,6 +80,8 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 			return fmt.Errorf("forwarding requires an SSH host")
 		}
 		switch options.Protocol {
+		case "telnet":
+			options.telnetUser = host.Username
 		case "serial":
 			options.Port, options.Baud = 0, int(host.Baud)
 		case "local":

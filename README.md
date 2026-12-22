@@ -116,7 +116,7 @@ Open **Settings…** from the ≡ menu, or press Ctrl+, (Command+, on macOS). Se
 
 - **Appearance:** interface theme (dark, light or match system), 17 terminal color schemes with a live preview (choose **CRT Green**, **CRT Amber** or **CRT DOS** for scanlines, a soft phosphor tint and darker edges), font family, font size (10 to 32), line height and ligatures. With GPU acceleration, CRT themes add phosphor bloom, curved scanlines and a rolling refresh band. Reduced motion disables the band.
 - **Terminal:** cursor shape and blinking, scrollback, copy on select, right-click paste, and terminal type.
-- **Connections:** keepalive and the local shell.
+- **Connections:** keepalive, extra prompts for the Telnet login, and the local shell. A Telnet host's username and saved password are sent once each, when the server asks. Write `Benutzer` for the prompt `Benutzer:`, and `User>` for `User>`.
 - **Serial:** default serial port options.
 
 The native terminal has no option to brighten bold text, so it ignores the saved **Brighten bold colors** setting. Native scrollback is a byte budget of about 160 bytes per configured line.

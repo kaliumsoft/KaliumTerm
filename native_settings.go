@@ -337,6 +337,16 @@ func (a *nativeApp) connectionSettings() {
 		ui.NumberInput(keepalive, 0, 3600, 5).Label("Keepalive interval").Style(s.Width(140))
 	})
 
+	settingsHeading("Telnet login")
+	userPrompts := setting(a, func(s Settings) string { return s.TelnetUserPrompts }, func(s *Settings, p string) { s.TelnetUserPrompts = p })
+	settingRow("Extra username prompts", "Answered with the host's username, besides login, username and user. Separate them with commas.", func() {
+		ui.TextInput(userPrompts).Placeholder("Benutzer, User ID").Label("Extra username prompts").Style(s.Width(260))
+	})
+	passwordPrompts := setting(a, func(s Settings) string { return s.TelnetPasswordPrompts }, func(s *Settings, p string) { s.TelnetPasswordPrompts = p })
+	settingRow("Extra password prompts", "Answered with the host's saved password, besides password. Telnet sends both unencrypted.", func() {
+		ui.TextInput(passwordPrompts).Placeholder("Kennwort, Passcode").Label("Extra password prompts").Style(s.Width(260))
+	})
+
 	settingsHeading("Local terminal")
 	shells := localShellChoices()
 	shell := setting(a, func(s Settings) string { return s.LocalShell }, func(s *Settings, p string) { s.LocalShell = p })
