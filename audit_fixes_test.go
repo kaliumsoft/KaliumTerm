@@ -80,3 +80,28 @@ func TestValidatePrivateKeyAcceptsEncryptedKey(t *testing.T) {
 		t.Fatal("accepted a truncated encrypted key")
 	}
 }
+
+func TestTelnetPasswordWaitsForItsPrompt(t *testing.T) {
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+	got := make(chan string, 1)
+	go func() {
+		buf := make([]byte, 64)
+		n, _ := server.Read(buf)
+		got <- string(buf[:n])
+	}()
+	c := &telnetConnection{output: io.Discard, secret: "pw", conn: client}
+	if err := c.receive([]byte("Forgot your password: call IT.\r\nlogin: ")); err != nil {
+		t.Fatal(err)
+	}
+	if c.secret == "" {
+		t.Fatal("answered the user name prompt with the password")
+	}
+	if err := c.receive([]byte("me\r\nPassword: ")); err != nil {
+		t.Fatal(err)
+	}
+	if reply := <-got; reply != "pw\r\n" && reply != "pw\n" {
+		t.Fatalf("reply %q", reply)
+	}
+}

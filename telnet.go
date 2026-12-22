@@ -287,7 +287,8 @@ func (t *telnetConnection) receive(input []byte) error {
 		// The existing client only checks the first display message.
 		if t.secret != "" {
 			t.login = append(t.login, output...)
-			prompt := bytes.Contains(bytes.ToLower(t.login), []byte("password:"))
+			// At the end only: a banner that mentions a password comes before the user name.
+			prompt := bytes.HasSuffix(bytes.ToLower(bytes.TrimRight(t.login, " \t")), []byte("password:"))
 			if prompt {
 				reply = appendTelnetEscaped(reply, telnetLines([]byte(t.secret+"\n"), new(bool)))
 			}
