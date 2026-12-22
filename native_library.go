@@ -242,10 +242,16 @@ func (a *nativeApp) saveData(key string, value any) (done func(), err error) {
 		return nil, err
 	}
 	data, err := a.w.saveCollection(key, raw)
-	if err != nil {
+	if err != nil && !errors.Is(err, errPasswordKept) {
 		return nil, err
 	}
-	return func() { a.data.Set(data) }, nil
+	return func() {
+		a.data.Set(data)
+		if err != nil {
+			a.library.message.Set(err.Error())
+			a.report(err) // the editor also opens from the home screen
+		}
+	}, nil
 }
 
 // saveLibrary saves as saveData does and shows the saved data.
