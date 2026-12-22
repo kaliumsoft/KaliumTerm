@@ -608,7 +608,7 @@ func (a *nativeApp) reconnect(t *tab, failed func()) {
 	go func() {
 		info, err := a.w.reconnectSession(a.w.ctx, id)
 		a.post(func() {
-			if a.tab(t.id) != t {
+			if a.tab(t.id) != t || t.info.ID != id { // closed, or reconnected already
 				if err == nil {
 					_ = a.w.closeSession(info.ID)
 				}
@@ -619,14 +619,29 @@ func (a *nativeApp) reconnect(t *tab, failed func()) {
 				failed()
 				return
 			}
-			next := a.registerWithSettings(info, t.override.Peek())
-			if title := t.title.Peek(); title != t.info.Title {
-				next.title.Set(title)
+			a.replaceSession(t, info)
+			if t.id != a.active.Peek() && t.id != a.split.Peek() {
+				a.show(t.id)
 			}
-			a.show(info.ID)
-			a.closeTab(t)
 		})
 	}()
+}
+
+// replaceSession shows the new session info in t, in place of its ended one,
+// so that t keeps its tab, pane and window.
+func (a *nativeApp) replaceSession(t *tab, info sessionInfo) {
+	sess := a.w.lookup(info.ID)
+	_ = a.w.closeSession(t.info.ID)
+	t.detachTerminal()
+	if t.title.Peek() == t.info.Title {
+		t.title.Set(info.Title)
+	}
+	t.info, t.s, t.skipConfirm = info, sess, info.SkipCloseConfirm
+	t.closed.Set(false)
+	a.attachTerminal(t, a.tabPrefs(t))
+	a.version.Update(func(v int) int { return v + 1 })
+	a.detectSystem(sess)
+	a.watchSession(t)
 }
 
 const reconnectPause = 2 * time.Second
@@ -661,18 +676,7 @@ func (a *nativeApp) retryConnection(t *tab) {
 					return
 				}
 				t.stopReconnecting()
-				sess := a.w.lookup(info.ID)
-				_ = a.w.closeSession(id)
-				t.detachTerminal()
-				if t.title.Peek() == t.info.Title {
-					t.title.Set(info.Title)
-				}
-				t.info, t.s, t.skipConfirm = info, sess, info.SkipCloseConfirm
-				t.closed.Set(false)
-				a.attachTerminal(t, a.tabPrefs(t))
-				a.version.Update(func(v int) int { return v + 1 })
-				a.detectSystem(sess)
-				a.watchSession(t)
+				a.replaceSession(t, info)
 			})
 			return
 		}

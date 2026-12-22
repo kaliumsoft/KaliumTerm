@@ -140,3 +140,37 @@ func TestSSHConnectionInterrupted(t *testing.T) {
 		}
 	}
 }
+
+func TestReconnectKeepsSplit(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	w := &workspace{ctx: ctx, sessions: make(map[string]*session)}
+	a := newNativeApp(w, errNoTerminal)
+	tt := ui.NewTester(a.view, 1100, 700)
+	defer tt.Close()
+	var tabs []*tab
+	for range 2 {
+		info, err := w.createSession(sessionOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.update(func() { tabs = append(tabs, a.registerWithSettings(info, nil)) })
+	}
+	tt.Frame()
+	first, second := tabs[0], tabs[1]
+	a.update(func() { a.active.Set(first.id); a.split.Set(second.id) })
+	tt.Frame()
+	ended := first.info.ID
+	if err := first.s.writeInput([]byte("exit\r")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, tt, "the end of the session", func() bool { return first.closed.Peek() })
+	a.update(func() { a.reconnect(first, func() {}) })
+	waitFor(t, tt, "the new session", func() bool { return first.info.ID != ended && !first.closed.Peek() })
+	if a.active.Peek() != first.id || a.split.Peek() != second.id || len(a.tabs.Peek()) != 2 || a.tabs.Peek()[0] != first {
+		t.Fatalf("active %q, split %q, tabs %v", a.active.Peek(), a.split.Peek(), a.tabs.Peek())
+	}
+	for _, tab := range tabs {
+		_ = w.closeSession(tab.info.ID)
+	}
+}
