@@ -201,3 +201,29 @@ func TestRemoveStaleKnownHostsFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestDirectoryUserNames(t *testing.T) {
+	for _, user := range []string{`CORP\jane`, "jane@corp.test", "jane+x"} {
+		destination := user + "@srv"
+		if _, args, err := (sessionOptions{Destination: destination}).command(); err != nil || args[len(args)-1] != destination {
+			t.Errorf("%s: %v, %v", destination, args, err)
+		}
+		for _, prompt := range []string{destination + "'s password:", "(" + destination + ") Password:"} {
+			if ids := askpassIDs(prompt, destination, "", "host", "identity", "key"); !slices.Equal(ids, []string{"host", "identity"}) {
+				t.Errorf("%q: %v", prompt, ids)
+			}
+		}
+		if ids := askpassIDs(user+"@other's password:", destination, "", "host", "identity", "key"); ids != nil {
+			t.Errorf("%s: answered another host's prompt", user)
+		}
+		pinned := sessionOptions{Destination: destination, workspaceKeys: []KnownHost{{Host: "srv"}}}
+		if !pinned.hasPinnedHost() {
+			t.Errorf("%s: known host not found", destination)
+		}
+	}
+	for _, bad := range []string{"-oX@srv", "a b@srv", "a;b@srv", "@srv", "jane@"} {
+		if _, _, err := (sessionOptions{Destination: bad}).command(); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}

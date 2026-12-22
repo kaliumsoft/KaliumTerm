@@ -114,7 +114,9 @@ func (options sessionOptions) probe() []string {
 	return append(append([]string{"-G"}, options.sshArgs...), "--", options.Destination)
 }
 
-var destinationPattern = regexp.MustCompile(`^([[:alnum:]_][[:alnum:]_.-]*@)?([[:alnum:]_][[:alnum:]_.-]*|[[:xdigit:]]*:[[:xdigit:]]*:[[:xdigit:]:.]*)$`)
+// destinationPattern takes the user names of directories too: CORP\jane and
+// jane@corp.example. The host starts after the last @.
+var destinationPattern = regexp.MustCompile(`^([[:alnum:]_][[:alnum:]_.\\+@-]*@)?([[:alnum:]_][[:alnum:]_.-]*|[[:xdigit:]]*:[[:xdigit:]]*:[[:xdigit:]:.]*)$`)
 
 func (options sessionOptions) command() (string, []string, error) {
 	if options.Destination != "" {
