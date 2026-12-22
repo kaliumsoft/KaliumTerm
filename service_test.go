@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -225,4 +227,43 @@ func TestReadEditor(t *testing.T) {
 func fileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// failingKeyring puts a secret-tool that always fails in the PATH.
+func failingKeyring(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("secret-tool is for Linux")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "secret-tool"), []byte("#!/bin/sh\necho locked >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+}
+
+func TestMovedHostReportsKeptPassword(t *testing.T) {
+	failingKeyring(t)
+	store, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &workspace{store: store, ctx: context.Background()}
+	data, err := w.saveCollection("hosts", []byte(`{"label":"Box","address":"old.test"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := data.Hosts[0]
+	host.Address = "new.test"
+	raw, _ := json.Marshal(host)
+	data, err = w.saveCollection("hosts", raw)
+	if !errors.Is(err, errPasswordKept) || data.Hosts[0].Address != "new.test" {
+		t.Fatalf("%+v, %v", data.Hosts, err)
+	}
+	t.Setenv("PATH", t.TempDir()) // no secret-tool: nothing was saved
+	host.Address = "newer.test"
+	raw, _ = json.Marshal(host)
+	if _, err := w.saveCollection("hosts", raw); err != nil {
+		t.Fatal(err)
+	}
 }

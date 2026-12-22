@@ -140,10 +140,17 @@ func (w *workspace) requireStore() error {
 
 // saveCollection adds or replaces a record of collection from its JSON, or
 // replaces the settings or the known hosts list, and returns the saved data.
+// When a host is saved but the password of its old address remains, it
+// returns the new data with errPasswordKept.
 func (w *workspace) saveCollection(collection string, raw []byte) (Data, error) {
-	data, _, err := w.editCollection(false, collection, "", raw)
+	data, cleanupFailed, err := w.editCollection(false, collection, "", raw)
+	if err == nil && cleanupFailed {
+		err = errPasswordKept
+	}
 	return data, err
 }
+
+var errPasswordKept = errors.New("host saved, but the password saved for its old address could not be removed and may be sent to the new one: remove it with Password")
 
 // deleteRecord deletes a record and the secrets saved for it.
 // When the record is gone but a secret remains, it returns the new data
@@ -159,7 +166,8 @@ func (w *workspace) deleteRecord(collection, id string) (Data, error) {
 var errSecretKept = errors.New("record deleted, but a saved key file or credential could not be removed")
 
 // editCollection saves (body) or removes (id) a record. cleanupFailed
-// reports a deleted record whose saved credential could not be removed.
+// reports a saved credential of a deleted record, or of a host's old address,
+// that could not be removed.
 // The body is read by the caller, never while the store is locked.
 func (w *workspace) editCollection(remove bool, collection, id string, body []byte) (data Data, cleanupFailed bool, err error) {
 	if err := w.requireStore(); err != nil {

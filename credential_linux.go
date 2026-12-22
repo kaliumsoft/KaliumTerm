@@ -47,7 +47,8 @@ func writeNativeCredential(service, id, value string) error {
 	attributes := linuxCredentialAttributes(service, id)
 	if value == "" {
 		_, err := secretTool(append([]string{"clear", "--"}, attributes...), "")
-		if errors.Is(err, errCredentialNotFound) {
+		// Without secret-tool nothing could be saved, so nothing is left to remove.
+		if errors.Is(err, errCredentialNotFound) || errors.Is(err, exec.ErrNotFound) {
 			return nil
 		}
 		return err
