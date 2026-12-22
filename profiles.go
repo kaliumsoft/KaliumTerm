@@ -285,7 +285,7 @@ func (options sessionOptions) savedSecrets(ask askpassRequest) []string {
 		// The destination can be an alias; the prompt has its host name.
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if target, _, ok := runSSHConfigDump(ctx, login.probe()); ok {
+		if target, _, _, ok := runSSHConfigDump(ctx, login.probe()); ok {
 			user, _, found := strings.Cut(login.Destination, "@")
 			if !found {
 				user = ""
