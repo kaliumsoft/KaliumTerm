@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -137,7 +138,7 @@ func (options sessionOptions) command() (string, []string, error) {
 	if runtime.GOOS == "windows" {
 		return "cmd.exe", []string{"/D", "/Q"}, nil
 	}
-	return "/bin/sh", []string{"-i"}, nil
+	return cmp.Or(os.Getenv("SHELL"), "/bin/sh"), []string{"-i"}, nil
 }
 
 func (s *session) Write(p []byte) (int, error) {
