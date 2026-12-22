@@ -26,7 +26,7 @@ func TestServiceSessions(t *testing.T) {
 	if sessions := w.listSessions(); len(sessions) != 1 || sessions[0].ID != info.ID {
 		t.Fatalf("sessions %+v", sessions)
 	}
-	if _, err := w.reconnectSession(info.ID); err == nil {
+	if _, err := w.reconnectSession(ctx, info.ID); err == nil {
 		t.Fatalf("reconnect of a running session: %v", err)
 	}
 	if info.Interactive {
@@ -67,7 +67,7 @@ func TestServiceSessions(t *testing.T) {
 	if !strings.Contains(streamed.String(), "kyroterm-service") {
 		t.Fatalf("streamed %q", streamed.String())
 	}
-	next, err := w.reconnectSession(info.ID)
+	next, err := w.reconnectSession(ctx, info.ID)
 	if err != nil || next.ID == info.ID {
 		t.Fatalf("reconnect: %+v, %v", next, err)
 	}

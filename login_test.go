@@ -157,7 +157,7 @@ func TestLoginWithOpenSSH(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	info, err := w.create(options, options, false)
+	info, err := w.create(w.ctx, options, options, false)
 	if err != nil {
 		t.Fatal(err)
 	}

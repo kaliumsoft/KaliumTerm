@@ -33,6 +33,39 @@ func TestTitleBarPreservesInputFocus(t *testing.T) {
 	}
 }
 
+func TestSSHConnectingScreen(t *testing.T) {
+	w := &workspace{ctx: t.Context(), sessions: make(map[string]*session)}
+	a := newNativeApp(w, errNoTerminal)
+	tt := ui.NewTester(a.view, 640, 420)
+	defer tt.Close()
+	sess := &session{
+		info: sessionInfo{ID: "connecting", Title: "dev.example.test", Interactive: true},
+		done: make(chan struct{}), firstOutput: make(chan struct{}),
+	}
+	defer close(sess.done)
+	w.sessions[sess.info.ID] = sess
+	a.update(func() {
+		a.register(sess.info)
+		a.show(sess.info.ID)
+	})
+	tt.Frame()
+	tt.SetDark(true)
+	if _, ok := tt.AccessByRole(ui.RoleProgress, "Connection progress"); !ok || !tt.HasText("Connecting…") ||
+		!tt.HasText("dev.example.test") || !tt.HasText("Cancel connection") || !tt.HasText("Show terminal") {
+		t.Fatalf("connecting screen: %q", tt.Texts())
+	}
+	_, _ = sess.Write([]byte("\x1b[?25h\r\n"))
+	tt.Frame()
+	if !tt.HasText("Connecting…") {
+		t.Fatal("terminal setup bytes dismissed the connecting screen")
+	}
+	_, _ = sess.Write([]byte("me@dev.example.test's password: "))
+	waitFor(t, tt, "the terminal", func() bool { return tt.HasText("The terminal is unavailable.") })
+	if tt.HasText("Connecting…") {
+		t.Fatal("connecting screen hid the authentication prompt")
+	}
+}
+
 func TestRenameTab(t *testing.T) {
 	w := &workspace{ctx: context.Background(), sessions: make(map[string]*session)}
 	a := newNativeApp(w, errNoTerminal)

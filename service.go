@@ -60,21 +60,20 @@ func (w *workspace) listSessions() []sessionInfo {
 
 // createSession validates and resolves request, then starts its session.
 func (w *workspace) createSession(request sessionOptions) (sessionInfo, error) {
-	return w.openSession(request, false)
+	return w.openSession(w.ctx, request, false)
 }
 
 // openSession starts a session. replacing is a reconnect, whose ended
 // session leaves the limit once the new one is shown.
-func (w *workspace) openSession(request sessionOptions, replacing bool) (sessionInfo, error) {
+func (w *workspace) openSession(ctx context.Context, request sessionOptions, replacing bool) (sessionInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return sessionInfo{}, err
+	}
 	prepared := request
 	if err := w.prepareSession(&prepared); err != nil {
 		return sessionInfo{}, err
 	}
-	info, err := w.create(prepared, request, replacing)
-	if err != nil {
-		return sessionInfo{}, err
-	}
-	return info, nil
+	return w.create(ctx, prepared, request, replacing)
 }
 
 // writeInput sends data to the session's program. Windows shells without a
@@ -120,7 +119,7 @@ func (w *workspace) closeSession(id string) error {
 }
 
 // reconnectSession starts a new session with the request of an exited one.
-func (w *workspace) reconnectSession(id string) (sessionInfo, error) {
+func (w *workspace) reconnectSession(ctx context.Context, id string) (sessionInfo, error) {
 	previous := w.lookup(id)
 	if previous == nil {
 		return sessionInfo{}, errSessionNotFound
@@ -131,7 +130,7 @@ func (w *workspace) reconnectSession(id string) (sessionInfo, error) {
 	if !closed {
 		return sessionInfo{}, fmt.Errorf("Session is still running")
 	}
-	return w.openSession(previous.reconnect, true)
+	return w.openSession(ctx, previous.reconnect, true)
 }
 
 // Saved data.
