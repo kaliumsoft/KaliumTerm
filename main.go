@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -261,11 +259,7 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 		w.pending--
 		w.mu.Unlock()
 	}()
-	var key [16]byte
-	if _, err := rand.Read(key[:]); err != nil {
-		return sessionInfo{}, err
-	}
-	id := hex.EncodeToString(key[:])
+	id := NewRecordID()
 	ctx, cancel := context.WithCancel(w.ctx)
 	stopOpening := context.AfterFunc(openCtx, cancel)
 	title := options.title
@@ -482,7 +476,7 @@ func main() {
 	defer stop()
 	go removeStaleKnownHostsFiles()
 	go removeStaleUpdates()
-	store, err := openWorkspaceStore()
+	store, err := OpenStore(os.Getenv("KYROTERM_DATA"))
 	if err != nil {
 		reportStartupError("KyroTerm could not open its saved data", err)
 		log.Fatal(err)
