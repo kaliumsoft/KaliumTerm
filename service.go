@@ -456,7 +456,8 @@ func (w *workspace) importPuTTY() (int, error) {
 }
 
 // importTermius imports a Termius export, or the installed app's data when
-// path is blank.
+// path is blank. With an error, count is what was imported without the keys
+// the error names.
 func (w *workspace) importTermius(path string, includeSecrets bool) (int, error) {
 	if err := w.requireStore(); err != nil {
 		return 0, err
@@ -468,11 +469,7 @@ func (w *workspace) importTermius(path string, includeSecrets bool) (int, error)
 		}
 		path = filepath.Join(dir, "Termius", "IndexedDB", "file__0.indexeddb.leveldb")
 	}
-	count, err := importTermius(w.store, path, includeSecrets)
-	if err != nil {
-		return 0, err
-	}
-	return count, nil
+	return importTermius(w.store, path, includeSecrets)
 }
 
 // Remote files.

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -156,11 +157,15 @@ func TestTermiusImportEncryptedRecords(t *testing.T) {
 }
 
 func TestTermiusImportKeyRollback(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("needs the Linux keyring's limit on passphrases")
+	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "keys.json")
 	private := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("synthetic block")}))
 	data := `{"keys":[{"local_id":1,"private_key":` + termTestJSON(private) +
-		`},{"local_id":2,"private_key":"invalid"}]}`
+		`},{"local_id":2,"passphrase":"` + strings.Repeat("x", 9000) + `","private_key":` +
+		termTestJSON(strings.Replace(private, "\n", "\n\n", 1)) + `}]}`
 	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +178,7 @@ func TestTermiusImportKeyRollback(t *testing.T) {
 		t.Fatalf("metadata-only import returned %d, %v", added, err)
 	}
 	if added, err := importTermius(store, path, true); added != 0 || err == nil {
-		t.Fatalf("malformed key import returned %d, %v", added, err)
+		t.Fatalf("import with an unsaved passphrase returned %d, %v", added, err)
 	}
 	if files, err := os.ReadDir(filepath.Join(storeDir, "keys")); err != nil || len(files) != 0 {
 		t.Fatal("rolled back import left a key file")
@@ -279,5 +284,24 @@ func TestTermiusLevelTableRetainsNewestRecord(t *testing.T) {
 	table[5] ^= 0x80
 	if err := termiusLevelTable(table, entries); err == nil {
 		t.Fatal("checksum-damaged table was accepted")
+	}
+}
+
+func TestTermiusImportSkipsBadKey(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "keys.json")
+	private := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("synthetic block")}))
+	data := `{"keys":[{"local_id":1,"label":"broken","private_key":"invalid"},{"local_id":2,"label":"good","private_key":` + termTestJSON(private) +
+		`}],"hosts":[{"local_id":1,"label":"Box","address":"box.test"}]}`
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	added, err := importTermius(store, path, true)
+	saved := store.Snapshot()
+	if added != 2 || err == nil || !strings.Contains(err.Error(), `"broken"`) || len(saved.Keys) != 1 || saved.Keys[0].Label != "good" || len(saved.Hosts) != 1 {
+		t.Fatalf("added %d, %v: %+v %+v", added, err, saved.Keys, saved.Hosts)
 	}
 }

@@ -196,7 +196,11 @@ type termiusImport struct {
 	writtenSecrets []string
 	includeSecrets bool
 	added          int
+	skippedKeys    []error
 }
+
+// errBadTermiusKey is a key that cannot be read; the import goes on without it.
+var errBadTermiusKey = errors.New("invalid private key")
 
 func importTermiusLibrary(store *Store, library termiusLibrary, includeSecrets bool) (int, error) {
 	work := termiusImport{
@@ -230,6 +234,9 @@ func importTermiusLibrary(store *Store, library termiusLibrary, includeSecrets b
 			}
 		}
 		return 0, err
+	}
+	if len(work.skippedKeys) != 0 {
+		return work.added, fmt.Errorf("imported %d records, some keys could not be imported: %w", work.added, errors.Join(work.skippedKeys...))
 	}
 	return work.added, nil
 }
@@ -271,6 +278,10 @@ func (work *termiusImport) importKeys() error {
 		raw := []byte(private + "\n")
 		id, err := work.importKey(record, raw)
 		clear(raw)
+		if errors.Is(err, errBadTermiusKey) {
+			work.skippedKeys = append(work.skippedKeys, fmt.Errorf("%q: %w", record.text("label"), err))
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -282,14 +293,14 @@ func (work *termiusImport) importKeys() error {
 func (work *termiusImport) importKey(record termiusRecord, raw []byte) (string, error) {
 	block, tail := pem.Decode(raw)
 	if block == nil || len(bytes.TrimSpace(tail)) != 0 || !strings.HasSuffix(block.Type, "PRIVATE KEY") {
-		return "", errors.New("invalid Termius private key format")
+		return "", errBadTermiusKey
 	}
 	defer clear(block.Bytes)
 	public := termiusPublicKey(record.text("public_key"))
 	if block.Type == "OPENSSH PRIVATE KEY" {
 		key, err := decodeExistingOpenSSHKey(raw, block.Bytes)
 		if err != nil {
-			return "", errors.New("invalid Termius OpenSSH private key")
+			return "", errBadTermiusKey
 		}
 		public = key.public
 	}
