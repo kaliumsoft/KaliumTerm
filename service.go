@@ -386,7 +386,7 @@ func validatePrivateKey(raw []byte) (public string, err error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, keygen, "-y", "-P", "", "-f", path).CombinedOutput()
+	out, err := hideConsoleWindow(exec.CommandContext(ctx, keygen, "-y", "-P", "", "-f", path)).CombinedOutput()
 	if err == nil {
 		return strings.TrimSpace(string(out)), nil
 	}
