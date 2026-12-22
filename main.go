@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -24,24 +25,26 @@ import (
 const outputLimit = 1024 * 1024
 
 type session struct {
-	info      sessionInfo
-	mu        sync.Mutex
-	inputMu   sync.Mutex
-	cancel    context.CancelFunc
-	input     io.WriteCloser
-	output    []byte
-	offset    int64
-	closed    bool
-	local     bool
-	reconnect sessionOptions
+	info        sessionInfo
+	mu          sync.Mutex
+	inputMu     sync.Mutex
+	cancel      context.CancelFunc
+	input       io.WriteCloser
+	output      []byte
+	offset      int64
+	closed      bool
+	interrupted bool // the connection ended unexpectedly, set before done closes
+	local       bool
+	reconnect   sessionOptions
 	// subscribers receive output as it arrives (sessionConn).
 	subscribers map[*sessionConn]struct{}
 	done        chan struct{} // closed after session shutdown and its final log write
 	// sshProbe holds `ssh -G` arguments that resolve the host and jump hosts
 	// an interactive SSH session connects to; nil for other sessions. It is
 	// set before the session is published and never changes.
-	sshProbe []string
-	login    *sshLogin // of an interactive SSH session; nil for other sessions
+	sshProbe    []string
+	login       *sshLogin     // of an interactive SSH session; nil for other sessions
+	firstOutput chan struct{} // closed on the first visible output from interactive SSH
 }
 
 type sessionInfo struct {
@@ -112,6 +115,15 @@ func (options sessionOptions) command() (string, []string, error) {
 func (s *session) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.firstOutput != nil {
+		select {
+		case <-s.firstOutput:
+		default:
+			if len(bytes.TrimSpace(escapes.ReplaceAll(p, nil))) > 0 {
+				close(s.firstOutput)
+			}
+		}
+	}
 	s.output = append(s.output, p...)
 	// Trim only at twice the limit, so a full buffer is not shifted on every write.
 	if excess := len(s.output) - outputLimit; len(s.output) > 2*outputLimit {
@@ -210,7 +222,7 @@ func openProcess(ctx context.Context, program string, args []string, options ses
 	return input, func() error { defer cleanup(); return cmd.Wait() }, nil
 }
 
-func (w *workspace) create(options, request sessionOptions, replacing bool) (sessionInfo, error) {
+func (w *workspace) create(openCtx context.Context, options, request sessionOptions, replacing bool) (sessionInfo, error) {
 	w.mu.Lock()
 	limit := 24
 	if replacing {
@@ -233,6 +245,7 @@ func (w *workspace) create(options, request sessionOptions, replacing bool) (ses
 	}
 	id := hex.EncodeToString(key[:])
 	ctx, cancel := context.WithCancel(w.ctx)
+	stopOpening := context.AfterFunc(openCtx, cancel)
 	title := options.title
 	if title == "" {
 		title = options.Destination
@@ -250,6 +263,7 @@ func (w *workspace) create(options, request sessionOptions, replacing bool) (ses
 	}
 	if s.sshProbe != nil && s.info.Interactive {
 		s.login = &sshLogin{}
+		s.firstOutput = make(chan struct{})
 	}
 	var wait func() error
 	var err error
@@ -275,6 +289,14 @@ func (w *workspace) create(options, request sessionOptions, replacing bool) (ses
 			}
 		}
 	}
+	stopOpening()
+	if err == nil {
+		err = openCtx.Err()
+		if err != nil {
+			cancel()
+			_ = wait()
+		}
+	}
 	if err != nil {
 		cancel()
 		return sessionInfo{}, err
@@ -293,6 +315,7 @@ func (w *workspace) create(options, request sessionOptions, replacing bool) (ses
 		}
 		s.mu.Lock()
 		s.closed = true
+		s.interrupted = ctx.Err() == nil && connectionInterrupted(options, err, s.output)
 		for conn := range s.subscribers {
 			conn.finish()
 		}
@@ -319,6 +342,31 @@ func (w *workspace) create(options, request sessionOptions, replacing bool) (ses
 		}()
 	}
 	return s.info, nil
+}
+
+// OpenSSH uses status 255 for several failures, including authentication
+// and host key rejection. Check its transport diagnostics before retrying.
+var sshTransportFailure = regexp.MustCompile(`(?im)^(?:(?:ssh: |kex_exchange_identification: |banner exchange: |client_loop: |read from remote host ).*(?:connection reset(?: by peer)?|connection refused|connection timed out|broken pipe|no route to host|network is unreachable|operation timed out|temporary failure in name resolution)|connection (?:to .* )?closed by remote host|connection (?:closed|reset) by \S+ port [0-9]+|timeout, server .* not responding)\.?\r?$`)
+var sshRejected = regexp.MustCompile(`(?im)^(?:host key verification failed|(?:\S+: )?permission denied \([^\r\n]+\))\.?\r?$`)
+
+func connectionInterrupted(options sessionOptions, err error, output []byte) bool {
+	switch options.Protocol {
+	case "telnet":
+		return err != nil
+	case "serial":
+		// A serial device ending its stream without cancellation is a hangup.
+		return true
+	}
+	if options.Destination == "" || options.SFTP || err == nil {
+		return false
+	}
+	var status interface{ ExitCode() int }
+	if !errors.As(err, &status) || status.ExitCode() != 255 {
+		return false
+	}
+	output = output[max(0, len(output)-loginLimit):]
+	output = escapes.ReplaceAll(cursorMoves.ReplaceAll(output, []byte("\n")), nil)
+	return !sshRejected.Match(output) && sshTransportFailure.Match(output)
 }
 
 // waitSessions waits, up to limit, for the stopped sessions to end and write

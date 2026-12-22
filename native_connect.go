@@ -50,6 +50,33 @@ func (a *nativeApp) openConnectAs(protocol string) {
 	a.openConnect()
 }
 
+func (a *nativeApp) connectionScreen(t *tab) {
+	ui.Column().Style(fillStyle, s.Background(s.Palette.Background)).Children(func() {
+		ui.Spacer()
+		ui.ScrollView().Style(s.Width(s.Fill), s.MinHeight(0), s.Shrink(1), s.Align(s.Center), s.Padding(12)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(380), s.Align(s.Center), s.Gap(8),
+				s.Padding(16), s.Radius(12), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+					ui.Spinner().Label("Connection progress").Style(s.TextColor(s.Palette.Accent))
+					ui.Text(func() string { return t.sessionState() + "…" }).Style(titleStyle).Role(ui.RoleStatus)
+				})
+				ui.Text(t.title).Style(s.Width(s.Fill), s.TextAlign(s.Center), s.MaxLines(2)).TooltipTruncated()
+				ui.Show(t.retrying, func() {
+					ui.Text(fmt.Sprintf("Connection lost. Waiting %s between attempts.", reconnectPause)).
+						Style(mutedText, s.TextAlign(s.Center))
+					ui.Button("Stop reconnecting").OnClick(t.stopReconnecting)
+				}, func() {
+					ui.Row().Style(s.Gap(8), s.Wrap(true), s.GapY(8), s.Justify(s.Center)).Children(func() {
+						ui.Button("Cancel connection").OnClick(func() { a.closeTab(t) })
+						ui.Button("Show terminal").OnClick(func() { t.connecting.Set(false) })
+					})
+				})
+			})
+		})
+		ui.Spacer()
+	})
+}
+
 // connectRequest turns the form into session options, as the web form
 // did, or into a file transfer target for SFTP.
 func connectRequest(protocol, destination, port string) (options sessionOptions, files *fileTarget, err error) {

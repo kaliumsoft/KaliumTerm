@@ -93,7 +93,7 @@ func (a *nativeApp) splitDialog() {
 						a.placeSplit(t.id)
 					}).Children(func() {
 						ui.Text(t.title).Style(s.Grow(1), s.MinWidth(0), s.MaxLines(1))
-						ui.Text(func() string { return sessionState(t.closed.Get()) }).Style(smallMuted)
+						ui.Text(t.sessionState).Style(smallMuted)
 					})
 				})
 			})

@@ -32,6 +32,14 @@ type windowsPTY struct {
 	console syscall.Handle
 }
 
+type terminalExitStatus uint32
+
+func (status terminalExitStatus) ExitCode() int { return int(status) }
+
+func (status terminalExitStatus) Error() string {
+	return fmt.Sprintf("terminal process exit status %d", status)
+}
+
 func (pty *windowsPTY) Write(data []byte) (int, error) {
 	return pty.input.Write(data)
 }
@@ -151,7 +159,7 @@ func openPTYWithEnv(ctx context.Context, program string, args, env []string, dir
 		if err := syscall.GetExitCodeProcess(process, &code); err != nil {
 			done <- err
 		} else if code != 0 {
-			done <- fmt.Errorf("terminal process exit status %d", code)
+			done <- terminalExitStatus(code)
 		} else {
 			done <- nil
 		}
