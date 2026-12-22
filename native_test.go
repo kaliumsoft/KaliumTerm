@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -581,5 +584,40 @@ func TestLibraryKnownHostsByValue(t *testing.T) {
 	got := store.Snapshot().KnownHosts
 	if len(got) != 2 || got[0].Host != "b.test" || got[0].Port != 2222 || got[1].Host != "c.test" {
 		t.Fatalf("known hosts %+v", got)
+	}
+}
+
+// A PuTTY key that cannot be read does not hide the hosts that were imported.
+func TestPuttyImportShowsHostsWithBadKey(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("PuTTY sessions are in the registry")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, ".putty", "sessions")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	saved := "HostName=web.example\nProtocol=ssh\nPortNumber=22\nPublicKeyFile=/missing.ppk\n"
+	if err := os.WriteFile(filepath.Join(dir, "web"), []byte(saved), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newNativeApp(&workspace{ctx: t.Context(), sessions: make(map[string]*session), store: store}, errNoTerminal)
+	a.library.collection.Set(collectionByKey("imports").title)
+	a.library.open.Set(true)
+	tt := ui.NewTester(a.view, 1000, 700)
+	defer tt.Close()
+	if err := tt.Click("Import PuTTY sessions"); err != nil {
+		t.Fatal(err)
+	}
+	if hosts := a.data.Peek().Hosts; len(hosts) != 1 {
+		t.Fatalf("shown hosts: %v", hosts)
+	}
+	if message := a.library.message.Peek(); !strings.Contains(message, "key was skipped") {
+		t.Fatalf("message: %q", message)
 	}
 }

@@ -377,6 +377,8 @@ func (a *nativeApp) libraryRecords(key, search string, data Data) {
 			ui.Button("Import PuTTY sessions").OnClick(a.libraryAction(func() error {
 				count, err := a.w.importPuTTY()
 				if err != nil {
+					// The hosts are saved even when a key was skipped.
+					a.data.Set(a.w.snapshot())
 					return err
 				}
 				a.showImported(count, "hosts")
