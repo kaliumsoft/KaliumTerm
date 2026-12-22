@@ -279,7 +279,7 @@ func installUpdate(ctx context.Context, tag string, asset releaseAsset, exe, kin
 		}
 		defer os.RemoveAll(dir)
 	}
-	download, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	download, cancel := context.WithTimeout(ctx, 30*time.Minute) // for slow connections
 	defer cancel()
 	body, err := getUpdate(download, downloadBase+tag+"/"+asset.Name)
 	if err != nil {
