@@ -331,8 +331,11 @@ func (work *termiusImport) importIdentities() error {
 		// Reuse only a same-named identity that holds no key or password; one
 		// that does could be another server's, so the import adds its own.
 		found := slices.IndexFunc(work.data.Identities, func(existing Identity) bool {
-			secret, _ := getCredential(existing.ID)
-			return label == existing.Label && username == existing.Username && existing.KeyID == nil && secret == ""
+			if label != existing.Label || username != existing.Username || existing.KeyID != nil {
+				return false
+			}
+			secret, _ := getCredential(existing.ID) // last: it starts a program on Linux
+			return secret == ""
 		})
 		if found >= 0 {
 			termiusRemember(work.identityIDs, record, work.data.Identities[found].ID)
