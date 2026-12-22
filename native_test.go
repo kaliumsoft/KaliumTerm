@@ -249,6 +249,7 @@ func TestNativeViewSmoke(t *testing.T) {
 	}
 	tt.SetSystemMenus(false)
 	click("Delete")
+	waitFor(t, tt, "the host to be deleted", func() bool { return len(a.data.Peek().Hosts) == 0 })
 	if hosts := store.Snapshot().Hosts; len(hosts) != 0 {
 		t.Fatalf("host not deleted: %+v", hosts)
 	}
