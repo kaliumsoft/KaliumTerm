@@ -327,7 +327,7 @@ func (a *nativeApp) libraryDialog() {
 			})
 		})
 		ui.Show(func() bool { return l.message.Get() != "" }, func() {
-			ui.Text(l.message).Role(ui.RoleAlert).Style(s.TextColor(s.Hex("#ffe1ba")))
+			ui.Text(l.message).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Accent))
 		})
 		ui.ScrollView().Style(listBox).Children(func() {
 			ui.Column().Style(s.Gap(0)).Children(func() {

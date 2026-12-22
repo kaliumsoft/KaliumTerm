@@ -779,7 +779,7 @@ func (a *nativeApp) view() {
 		ui.Show(func() bool { return a.notice.Get() != "" }, func() {
 			ui.Row().Style(noticeStyle).Label("Notice").Children(func() {
 				ui.Text(a.notice).Style(s.Grow(1))
-				ui.Button("Dismiss").OnClick(func() { a.notice.Set("") })
+				ui.Button("Dismiss").Style(s.TextColor(s.Palette.Text)).OnClick(func() { a.notice.Set("") })
 			})
 		})
 		ui.Box().Style(workspaceStyle).Children(func() {
