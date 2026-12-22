@@ -2,14 +2,13 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/base64"
-	"encoding/hex"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -239,16 +238,7 @@ func (options sessionOptions) hasPinnedHost() bool {
 	if port == 0 {
 		port = 22
 	}
-	for _, key := range options.workspaceKeys {
-		keyPort := key.Port
-		if keyPort == 0 {
-			keyPort = 22
-		}
-		if keyPort == port && strings.EqualFold(strings.Trim(key.Host, "[]"), host) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(options.workspaceKeys, func(key KnownHost) bool { return sameKnownHost(key, host, port) })
 }
 
 func runAskpass() bool {
@@ -433,11 +423,7 @@ func saveRecord[T any](remove bool, id string, decode func(any) error, records *
 		}
 		id = *idOf(&value)
 		if id == "" {
-			var random [16]byte
-			if _, err := rand.Read(random[:]); err != nil {
-				return err
-			}
-			id = hex.EncodeToString(random[:])
+			id = NewRecordID()
 			*idOf(&value) = id
 		}
 	}
@@ -456,11 +442,4 @@ func saveRecord[T any](remove bool, id string, decode func(any) error, records *
 	}
 	*records = append(*records, value)
 	return nil
-}
-
-func openWorkspaceStore() (*Store, error) {
-	if dir := os.Getenv("KYROTERM_DATA"); dir != "" {
-		return OpenStore(dir)
-	}
-	return OpenStore("")
 }
