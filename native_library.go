@@ -562,7 +562,10 @@ func (a *nativeApp) recordActions(key string, r record, name, id string) []recor
 		button("Import private key", func() error {
 			open := func() {
 				request := a.openEditor("Import private key", []fieldSpec{fieldOf("pem", "Private key", "textarea", nil)}, nil, func(value record) (func(), error) {
-					return nil, a.w.importPrivateKey(id, []byte(text(value["pem"])))
+					if err := a.w.importPrivateKey(id, []byte(text(value["pem"]))); err != nil {
+						return nil, err
+					}
+					return func() { a.data.Set(a.w.snapshot()) }, nil
 				})
 				request.openFile = "pem"
 			}
