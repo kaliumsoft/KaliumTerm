@@ -299,6 +299,8 @@ func chromeTheme(light bool) *ui.Theme {
 		t.AccentPressed = s.Hex("#152170")
 		t.InactiveAccent = s.Hex("#544e6b")
 		t.Success = s.Hex("#128047")
+		t.Danger = s.Hex("#b3261e")
+		t.Scrollbar = s.Hex("#17122b").Alpha(0.32)
 		t.Selection = s.Hex("#2233a6").Alpha(0.25)
 		t.Focus = s.Hex("#2233a6")
 		return &t
@@ -317,6 +319,8 @@ func chromeTheme(light bool) *ui.Theme {
 	t.AccentPressed = s.Hex("#b48ae6")
 	t.AccentText = s.Hex("#17122b")
 	t.InactiveAccent = s.Hex("#8f86ad")
+	t.Danger = s.Hex("#ff7375")
+	t.Scrollbar = s.Hex("#efe4fc").Alpha(0.35)
 	t.Selection = s.Hex("#c9a4f4").Alpha(0.35)
 	t.Focus = s.Hex("#c9a4f4")
 	return &t
@@ -366,7 +370,7 @@ var (
 		s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border))
 	recordText = s.Of(s.Grow(1), s.MinWidth(160), s.Gap(2))
 	smallMuted = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-	errorText  = s.TextColor(s.Hex("#ff9f7a"))
+	errorText  = s.TextColor(s.Palette.Danger)
 	buttonRow  = s.Of(s.Direction(s.Horizontal), s.Gap(8), s.Justify(s.End))
 	fieldStyle = s.Of(s.Gap(4))
 	listBox    = s.Of(s.MaxHeight(440), s.MinHeight(60))

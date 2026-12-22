@@ -23,8 +23,8 @@ func TestServiceSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sessions := w.listSessions(); len(sessions) != 1 || sessions[0].ID != info.ID {
-		t.Fatalf("sessions %+v", sessions)
+	if len(w.sessions) != 1 || w.lookup(info.ID) == nil {
+		t.Fatalf("sessions %+v", w.sessions)
 	}
 	if _, err := w.reconnectSession(ctx, info.ID); err == nil {
 		t.Fatalf("reconnect of a running session: %v", err)
@@ -130,11 +130,11 @@ func TestServiceLibrary(t *testing.T) {
 	if err := w.importPrivateKey("0123456789abcdef0123456789abcdef", []byte("-----BEGIN OPENSSH PRIVATE KEY-----")); err == nil {
 		t.Fatalf("key of no record: %v", err)
 	}
-	count, err := w.importSSHConfig("Host one\n  HostName one.test\nHost box.test\n")
+	count, _, err := w.importSSHConfig("Host one\n  HostName one.test\nHost box.test\n")
 	if err != nil || count != 2 {
 		t.Fatalf("import %d, %v", count, err)
 	}
-	if count, err := w.importSSHConfig("Host one\n"); err != nil || count != 0 {
+	if count, _, err := w.importSSHConfig("Host one\n"); err != nil || count != 0 {
 		t.Fatalf("second import %d, %v", count, err)
 	}
 	if data, err = w.deleteRecord("keys", key); (err != nil && !errors.Is(err, errSecretKept)) || len(data.Keys) != 0 {

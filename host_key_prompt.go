@@ -21,13 +21,15 @@ type hostKeyProblem struct {
 	// Fingerprint is the key the server sent, as OpenSSH reports it for a
 	// changed key ("" when it reports none).
 	Fingerprint string
+	// KeyType is that key's type, such as ED25519 ("" when not reported).
+	KeyType string
 }
 
 var (
 	terminalCSI    = regexp.MustCompile("\x1b\\[[0-?]*[ -/]*[@-~]")
 	unknownHostKey = regexp.MustCompile(`No \S+ host key is known for (\S+) and you have requested strict checking`)
 	changedHostKey = regexp.MustCompile(`Host key for (\S+) has changed and you have requested strict checking`)
-	sentHostKey    = regexp.MustCompile(`The fingerprint for the \S+ key sent by the remote host is\s+(SHA256:[A-Za-z0-9+/=]+)`)
+	sentHostKey    = regexp.MustCompile(`The fingerprint for the (\S+) key sent by the remote host is\s+(SHA256:[A-Za-z0-9+/=]+)`)
 )
 
 // detectHostKeyProblem finds OpenSSH's host key verification failure in a
@@ -43,7 +45,7 @@ func detectHostKeyProblem(output []byte) (hostKeyProblem, bool) {
 	if match != nil {
 		problem.Changed = true
 		if sent := sentHostKey.FindStringSubmatch(text); sent != nil {
-			problem.Fingerprint = sent[1]
+			problem.KeyType, problem.Fingerprint = sent[1], sent[2]
 		}
 	} else if match = unknownHostKey.FindStringSubmatch(text); match == nil {
 		return hostKeyProblem{}, false
@@ -192,12 +194,38 @@ func (w *workspace) savedHostKeys(host string, port uint16) bool {
 // scanForProblem scans the keys of the host a problem names. For a
 // changed key OpenSSH reported, only the scanned keys matching it are
 // kept, so that the scan cannot offer a key the connection did not see.
-func (w *workspace) scanForProblem(ctx context.Context, problem hostKeyProblem) ([]scannedHostKey, error) {
-	keys, err := w.scanHostKeys(ctx, problem.Host, problem.Port)
+func (w *workspace) scanForProblem(ctx context.Context, problem hostKeyProblem, options sessionOptions) ([]scannedHostKey, error) {
+	keys, err := w.scanAsConnected(ctx, problem, options)
 	if err != nil {
 		return nil, err
 	}
 	return keysForProblem(problem, keys)
+}
+
+// scanAsConnected scans the keys of the host a problem names the way a
+// connection with options reaches it: through its jump hosts, or directly.
+func (w *workspace) scanAsConnected(ctx context.Context, problem hostKeyProblem, options sessionOptions) ([]scannedHostKey, error) {
+	for i, hop := range append(slices.Clone(options.jumps), options) {
+		target, jumps, ok := runSSHConfigDump(ctx, hop.probe())
+		if ok && problemMatchesTargets(problem, []hostPort{target}) && (i > 0 || len(jumps) > 0) {
+			hop.jumps, hop.typed = options.jumps[:i], options.typed
+			return w.hostKeyThrough(ctx, problem, hop)
+		}
+	}
+	return w.scanHostKeys(ctx, problem.Host, problem.Port)
+}
+
+// scanSavedHost scans the keys of a saved SSH host.
+func (w *workspace) scanSavedHost(ctx context.Context, id string) ([]scannedHostKey, error) {
+	options, err := w.prepareFileTarget(fileTarget{Host: id})
+	if err != nil {
+		return nil, err
+	}
+	target, _, ok := runSSHConfigDump(ctx, options.probe())
+	if !ok {
+		return w.scanHostKeys(ctx, options.Address, options.Port)
+	}
+	return w.scanAsConnected(ctx, hostKeyProblem{Host: target.Host, Port: target.Port}, options)
 }
 
 // keysForProblem keeps the scanned keys that match the key OpenSSH

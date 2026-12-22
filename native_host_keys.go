@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"maps"
 	"strconv"
 	"strings"
 	"time"
@@ -14,8 +15,9 @@ import (
 // unknown or changed host key: save the key, replace the saved ones, or
 // leave the connection failed.
 type hostKeyRequest struct {
-	tab     *tab
 	problem hostKeyProblem
+	options sessionOptions // what the connection was made with
+	retry   func()         // connects again once the key is saved
 	// saved is set when KyroTerm has keys saved for the host.
 	saved bool
 }
@@ -35,12 +37,33 @@ func (a *nativeApp) checkHostKey(t *tab) {
 	if len(t.s.sshProbe) == 0 {
 		return
 	}
+	options := t.s.prepared
 	t.s.mu.Lock()
 	problem, found := detectHostKeyProblem(t.s.output)
+	if t.s.login != nil {
+		options.typed = maps.Clone(t.s.login.secrets)
+	}
 	t.s.mu.Unlock()
 	if !found {
 		return
 	}
+	a.raiseHostKey(a.hostKey, &hostKeyRequest{problem: problem, options: options, retry: func() {
+		if a.tab(t.id) == t {
+			a.reconnect(t, func() {})
+		}
+	}}, t.s.sshProbe, func() bool {
+		if a.tab(t.id) != t {
+			return false
+		}
+		a.cancelAutoClose(t)
+		return true
+	})
+}
+
+// raiseHostKey shows r in the window of shown, once its problem proves to be
+// about a host the connection was for. probe holds the destination's
+// `ssh -G` arguments. wanted runs last, on the main thread.
+func (a *nativeApp) raiseHostKey(shown *ui.Signal[*hostKeyRequest], r *hostKeyRequest, probe []string, wanted func() bool) {
 	resolve := a.resolveSSHTargets
 	if resolve == nil {
 		resolve = resolveSSHTargets
@@ -48,20 +71,24 @@ func (a *nativeApp) checkHostKey(t *tab) {
 	go func() {
 		ctx, cancel := context.WithTimeout(a.w.ctx, 5*time.Second)
 		defer cancel()
-		if !problemMatchesTargets(problem, resolve(ctx, t.s.sshProbe)) {
+		targets := resolve(ctx, probe)
+		for _, jump := range r.options.jumps {
+			targets = append(targets, resolve(ctx, jump.probe())...)
+		}
+		if !problemMatchesTargets(r.problem, targets) {
 			return
 		}
 		a.post(func() {
-			if a.tab(t.id) == t {
-				a.cancelAutoClose(t)
-				a.hostKey.Set(&hostKeyRequest{tab: t, problem: problem, saved: a.w.savedHostKeys(problem.Host, problem.Port)})
+			if wanted() {
+				r.saved = a.w.savedHostKeys(r.problem.Host, r.problem.Port)
+				shown.Set(r)
 			}
 		})
 	}()
 }
 
-func (a *nativeApp) hostKeyDialog() {
-	ui.DialogFor(a.hostKey, func(r *hostKeyRequest, panel ui.Element) {
+func (a *nativeApp) hostKeyDialog(shown *ui.Signal[*hostKeyRequest]) {
+	ui.DialogFor(shown, func(r *hostKeyRequest, panel ui.Element) {
 		title := "Unknown host key for " + r.name()
 		message := "KyroTerm has no saved key for this host, so the connection was refused. " +
 			"Compare these fingerprints with the ones the server's administrator gives you before trusting them."
@@ -83,7 +110,7 @@ func (a *nativeApp) hostKeyDialog() {
 		ui.OnCleanup(cancel)
 		c := ui.Current()
 		go func() {
-			scanned, err := a.scanKeys(ctx, r.problem)
+			scanned, err := a.scanKeys(ctx, r.problem, r.options)
 			c.Post(func() {
 				if ctx.Err() != nil {
 					return
@@ -120,18 +147,16 @@ func (a *nativeApp) hostKeyDialog() {
 						return
 					}
 					a.data.Set(data)
-					if a.hostKey.Peek() == r {
-						a.hostKey.Set(nil)
+					if shown.Peek() == r {
+						shown.Set(nil)
 					}
-					if a.tab(r.tab.id) == r.tab {
-						a.reconnect(r.tab, func() {})
-					}
+					r.retry()
 				})
 			}()
 		}
 		unavailable := func() bool { return busy.Get() || len(keys.Get()) == 0 }
 		ui.Row().Style(buttonRow).Children(func() {
-			ui.Button("Don't connect").OnClick(func() { a.hostKey.Set(nil) })
+			ui.Button("Don't connect").OnClick(func() { shown.Set(nil) })
 			if r.saved || r.problem.Changed {
 				replace := ui.PrimaryButton("Replace and connect").Disabled(unavailable)
 				if r.problem.Changed {

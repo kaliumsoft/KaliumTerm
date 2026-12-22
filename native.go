@@ -86,7 +86,7 @@ type nativeApp struct {
 	files         []*filesWindow
 	hostKey       *ui.Signal[*hostKeyRequest]
 	// scanKeys scans the keys of a host a connection did not trust.
-	scanKeys func(context.Context, hostKeyProblem) ([]scannedHostKey, error)
+	scanKeys func(context.Context, hostKeyProblem, sessionOptions) ([]scannedHostKey, error)
 	// resolveSSHTargets resolves the hosts a session's `ssh -G` arguments
 	// connect to (nil uses the system ssh).
 	resolveSSHTargets func(context.Context, []string) []hostPort
@@ -313,11 +313,7 @@ func (a *nativeApp) duplicateSession(t *tab, newWindow bool) {
 	})
 }
 
-// register adds a tab for a session that the workspace created.
-func (a *nativeApp) register(info sessionInfo) *tab {
-	return a.registerWithSettings(info, nil)
-}
-
+// registerWithSettings adds a tab for a session that the workspace created.
 func (a *nativeApp) registerWithSettings(info sessionInfo, override *Settings) *tab {
 	if t := a.tab(info.ID); t != nil {
 		return t
@@ -798,7 +794,7 @@ func (a *nativeApp) view() {
 	a.renameDialog()
 	a.closeDialog()
 	a.confirmDialog()
-	a.hostKeyDialog()
+	a.hostKeyDialog(a.hostKey)
 }
 
 func (a *nativeApp) header() {

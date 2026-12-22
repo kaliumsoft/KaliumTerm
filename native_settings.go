@@ -498,7 +498,6 @@ var (
 		s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border))
 	settingText    = s.Of(s.Grow(1), s.MinWidth(0), s.Gap(2))
 	settingControl = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.NoShrink(true))
-	settingValue   = s.Of(s.Width(48), s.TextColor(s.Palette.TextMuted))
 	stepperStyle   = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Radius(8), s.BorderWidth(1),
 		s.BorderColor(s.Palette.Border), s.Background(s.Palette.Surface), s.NoShrink(true))
 	stepperButton = s.Of(s.Width(32), s.Height(30), s.Align(s.Center), s.Justify(s.Center), s.Radius(7),

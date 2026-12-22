@@ -197,7 +197,7 @@ func TestHomeScreen(t *testing.T) {
 	if !tt.HasExactText("Ub") {
 		t.Fatalf("Ubuntu tile not shown: %q", tt.Texts())
 	}
-	if len(a.home.used.Peek()) != usedBefore || len(w.listSessions()) != 0 {
+	if len(a.home.used.Peek()) != usedBefore || len(w.sessions) != 0 {
 		t.Fatal("the card's menu connected")
 	}
 	if saved := w.hostSystemsSaved()[zeta]; saved != (hostOSRecord{OS: "ubuntu", Chosen: true}) {
@@ -208,3 +208,16 @@ func TestHomeScreen(t *testing.T) {
 // errNoTerminal stands for a terminal library that did not load, so that
 // the test makes no terminals.
 var errNoTerminal = errors.New("no terminal in this test")
+
+func TestUnnamedLocalHostIsShownAndUsed(t *testing.T) {
+	h := Host{ID: "x", Protocol: ProtocolLocal, Shell: "zsh"}
+	v6 := Host{ID: "y", Protocol: ProtocolSSH, Address: "::1", Username: "al", Port: 2222}
+	at := time.Now().Format(time.RFC3339)
+	last := lastUsed(Data{Hosts: []Host{h, v6}, Logs: []LogEntry{{Title: "zsh", Started: at}, {Title: "al@::1", Target: "al@::1", Started: at}}}, nil)
+	if last["x"].IsZero() || last["y"].IsZero() {
+		t.Fatalf("last used %v", last)
+	}
+	if got := hostTarget(v6); got != "al@[::1]:2222" {
+		t.Fatalf("target %q", got)
+	}
+}

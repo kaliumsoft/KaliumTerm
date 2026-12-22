@@ -16,9 +16,11 @@ import (
 	"os/signal"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -43,8 +45,10 @@ type session struct {
 	// an interactive SSH session connects to; nil for other sessions. It is
 	// set before the session is published and never changes.
 	sshProbe    []string
-	login       *sshLogin     // of an interactive SSH session; nil for other sessions
-	firstOutput chan struct{} // closed on the first visible output from interactive SSH
+	prepared    sessionOptions // what an SSH session connects with; never changes either
+	login       *sshLogin      // of an interactive SSH session; nil for other sessions
+	sentSaved   atomic.Bool    // a saved secret answered ssh
+	firstOutput chan struct{}  // closed on the first visible output from interactive SSH
 }
 
 type sessionInfo struct {
@@ -63,7 +67,6 @@ type sessionOptions struct {
 	Baud             int    `json:"baud"`
 	HostID           string `json:"host_id"`
 	RuleID           string `json:"rule_id"`
-	SFTP             bool   `json:"sftp"`
 	title            string
 	startup          string
 	sshArgs          []string
@@ -75,33 +78,56 @@ type sessionOptions struct {
 	skipCloseConfirm bool
 	localShell       string
 	keyPath          string
+	jumps            []sessionOptions  // the jump hosts, the first one connected to directly
+	askpass          []string          // environment that has ssh ask this process for passwords
+	typed            map[string]string // passwords typed before, by askpassRequest.key
+	saveKeyTo        string            // a file to save the server's key in instead of checking it
 }
 
-var destinationPattern = regexp.MustCompile(`^([[:alnum:]_][[:alnum:]_.-]*@)?([[:alnum:]_][[:alnum:]_.-]*|\[[[:xdigit:]:.]+\])$`)
+// logins are the connection and its jump hosts, each a server to log in to.
+func (options sessionOptions) logins() []sessionOptions {
+	return append([]sessionOptions{options}, options.jumps...)
+}
+
+func (options sessionOptions) hasCredentials() bool {
+	return slices.ContainsFunc(options.logins(), func(o sessionOptions) bool { return o.credentials != [3]string{} })
+}
+
+// loginArgs are the ssh arguments a connection and its jump hosts share.
+// A forward has no terminal to ask in; a terminal session lets ssh ask for
+// what was not saved.
+func (options sessionOptions) loginArgs() []string {
+	batch := "no"
+	if options.RuleID != "" && !options.hasCredentials() {
+		batch = "yes"
+	}
+	args := []string{"-o", "BatchMode=" + batch, "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=10"}
+	if options.RuleID != "" {
+		// Nobody can correct a refused password, so do not send it again.
+		args = append(args, "-o", "NumberOfPasswordPrompts=1")
+	}
+	return args
+}
+
+// probe holds the arguments of `ssh -G` for the destination.
+func (options sessionOptions) probe() []string {
+	return append(append([]string{"-G"}, options.sshArgs...), "--", options.Destination)
+}
+
+var destinationPattern = regexp.MustCompile(`^([[:alnum:]_][[:alnum:]_.-]*@)?([[:alnum:]_][[:alnum:]_.-]*|[[:xdigit:]]*:[[:xdigit:]]*:[[:xdigit:]:.]*)$`)
 
 func (options sessionOptions) command() (string, []string, error) {
 	if options.Destination != "" {
 		if len(options.Destination) > 320 || !destinationPattern.MatchString(options.Destination) {
 			return "", nil, fmt.Errorf("enter an SSH host, config alias, or user@host")
 		}
-		program := "ssh"
-		// SFTP and forwards have no terminal to ask in; a terminal session
-		// lets ssh ask for what was not saved.
-		batch := "yes"
-		if options.credentials != [3]string{} || (!options.SFTP && options.RuleID == "") {
-			batch = "no"
-		}
-		args := []string{"-o", "BatchMode=" + batch, "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=10"}
-		switch {
-		case options.SFTP:
-			program = "sftp"
-			args = append(args, "-b", "-", "-o", "ClearAllForwardings=yes")
-		case options.RuleID != "":
+		args := options.loginArgs()
+		if options.RuleID != "" {
 			args = append(args, "-N", "-o", "ExitOnForwardFailure=yes")
-		default:
+		} else {
 			args = append(args, "-tt", "-e", "none", "-o", "ClearAllForwardings=yes")
 		}
-		return program, append(append(args, options.sshArgs...), "--", options.Destination), nil
+		return "ssh", append(append(args, options.sshArgs...), "--", options.Destination), nil
 	}
 	if options.localShell != "" {
 		return options.localShell, nil, nil
@@ -146,43 +172,34 @@ type workspace struct {
 }
 
 func processCommand(ctx context.Context, program string, args []string, options sessionOptions) (*exec.Cmd, func(), error) {
-	var removeKeys func()
+	path, cleanup := "", func() {}
 	if len(options.workspaceKeys) != 0 && options.Destination != "" {
-		path, cleanup, err := knownHostsFile(options.workspaceKeys)
-		if err != nil {
+		var err error
+		if path, cleanup, err = knownHostsFile(options.workspaceKeys); err != nil {
 			return nil, nil, err
 		}
-		removeKeys = cleanup
-		value := "UserKnownHostsFile=\"" + sshPathOption(path) + "\""
-		if options.hasPinnedHost() {
-			args = append([]string{"-o", "GlobalKnownHostsFile=none"}, args...)
-		} else {
-			value += " ~/.ssh/known_hosts ~/.ssh/known_hosts2"
-		}
-		args = append([]string{"-o", value}, args...)
 	}
-	cleanup := func() {
-		if removeKeys != nil {
-			removeKeys()
+	args = append(options.knownHostsArgs(path), args...)
+	var jumps string
+	if len(options.jumps) > 0 {
+		proxy, err := jumpCommand()
+		if err == nil {
+			jumps, err = options.jumpArgs(path)
 		}
-	}
-	cmd := hideConsoleWindow(exec.CommandContext(ctx, program, args...))
-	if options.credentials != [3]string{} {
-		executable, err := os.Executable()
 		if err != nil {
 			cleanup()
 			return nil, nil, err
 		}
-		cmd.Env = append(os.Environ(),
-			"SSH_ASKPASS="+executable, "SSH_ASKPASS_REQUIRE=force", "DISPLAY=kyroterm-local",
-			"KYROTERM_ASKPASS_HOST="+options.credentials[0],
-			"KYROTERM_ASKPASS_IDENTITY="+options.credentials[1],
-			"KYROTERM_ASKPASS_KEY="+options.credentials[2],
-			"KYROTERM_ASKPASS_DESTINATION="+options.Destination,
-			"KYROTERM_ASKPASS_KEY_PATH="+options.keyPath,
-		)
+		args = append([]string{"-o", "ProxyCommand=" + proxy}, args...)
+	}
+	cmd := hideConsoleWindow(exec.CommandContext(ctx, program, args...))
+	if options.askpass != nil {
+		cmd.Env = append(os.Environ(), options.askpass...)
 	} else if options.Destination != "" {
 		cmd.Env = append(os.Environ(), "SSH_ASKPASS_REQUIRE=never")
+	}
+	if jumps != "" {
+		cmd.Env = append(cmd.Environ(), jumpsEnv+"="+jumps)
 	}
 	if options.termType != "" {
 		cmd.Env = append(cmd.Environ(), "TERM="+options.termType)
@@ -199,7 +216,7 @@ func openProcess(ctx context.Context, program string, args []string, options ses
 	if err != nil {
 		return nil, nil, err
 	}
-	if options.Destination != "" && !options.SFTP && options.RuleID == "" {
+	if options.Destination != "" && options.RuleID == "" {
 		input, wait, ptyErr := openPTYWithEnv(ctx, cmd.Path, cmd.Args[1:], cmd.Environ(), cmd.Dir, output)
 		if ptyErr == nil {
 			return input, func() error { defer cleanup(); return wait() }, nil
@@ -257,9 +274,9 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 		title = "Local shell"
 	}
 	s := &session{info: sessionInfo{ID: id, Title: title, Latin1: options.latin1, SkipCloseConfirm: options.skipCloseConfirm}, cancel: cancel, local: options.Protocol == "" && options.Destination == "", reconnect: request, done: make(chan struct{})}
-	s.info.Interactive = options.Protocol == "telnet" || options.Protocol == "serial" || (options.Destination != "" && !options.SFTP && options.RuleID == "")
-	if options.Destination != "" && options.Protocol != "telnet" && options.Protocol != "serial" && !options.SFTP {
-		s.sshProbe = append(append([]string{"-G"}, options.sshArgs...), "--", options.Destination)
+	s.info.Interactive = options.Protocol == "telnet" || options.Protocol == "serial" || (options.Destination != "" && options.RuleID == "")
+	if options.Destination != "" && options.Protocol != "telnet" && options.Protocol != "serial" {
+		s.sshProbe, s.prepared = options.probe(), options
 	}
 	if s.sshProbe != nil && s.info.Interactive {
 		s.login = &sshLogin{}
@@ -267,6 +284,14 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 	}
 	var wait func() error
 	var err error
+	// The jump hosts' ssh processes have no terminal to ask in.
+	if s.sshProbe != nil && (options.hasCredentials() || (s.login != nil && len(options.jumps) > 0)) {
+		if options.askpass, err = serveAskpass(ctx, s.answerLogin(ctx, options)); err != nil {
+			stopOpening()
+			cancel()
+			return sessionInfo{}, err
+		}
+	}
 	switch options.Protocol {
 	case "telnet":
 		address := net.JoinHostPort(strings.Trim(options.Address, "[]"), strconv.Itoa(int(options.Port)))
@@ -304,7 +329,8 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 	w.mu.Lock()
 	w.sessions[id] = s
 	w.mu.Unlock()
-	started := time.Now().Format(time.RFC3339)
+	begun := time.Now()
+	started := begun.Format(time.RFC3339)
 	go func() {
 		defer close(s.done)
 		err := wait()
@@ -315,7 +341,9 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 		}
 		s.mu.Lock()
 		s.closed = true
-		s.interrupted = ctx.Err() == nil && connectionInterrupted(options, err, s.output)
+		s.interrupted = ctx.Err() == nil && connectionInterrupted(options, err, s.output, s.sentSaved.Load())
+		// Longer than connecting takes: it was a session, not a failed try.
+		failedTry := s.interrupted && time.Since(begun) < 30*time.Second
 		for conn := range s.subscribers {
 			conn.finish()
 		}
@@ -323,13 +351,16 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 		s.mu.Unlock()
 		cancel()
 		if w.store != nil {
-			if err := w.store.AddLog(LogEntry{ID: id, Title: title, Target: options.Destination, Started: started, Ended: time.Now().Format(time.RFC3339), Result: result}); err != nil {
+			if err := w.store.AddLog(LogEntry{ID: id, Title: title, Target: options.Destination, Started: started, Ended: time.Now().Format(time.RFC3339), Result: result}, failedTry); err != nil {
 				log.Print(err)
 			}
 		}
 	}()
 	if options.startup != "" {
 		go func() {
+			if s.login != nil && !s.waitLogin(options.askpass != nil) {
+				return
+			}
 			s.inputMu.Lock()
 			defer s.inputMu.Unlock()
 			script := strings.ReplaceAll(options.startup, "\r\n", "\n")
@@ -346,10 +377,17 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 
 // OpenSSH uses status 255 for several failures, including authentication
 // and host key rejection. Check its transport diagnostics before retrying.
-var sshTransportFailure = regexp.MustCompile(`(?im)^(?:(?:ssh: |kex_exchange_identification: |banner exchange: |client_loop: |read from remote host ).*(?:connection reset(?: by peer)?|connection refused|connection timed out|broken pipe|no route to host|network is unreachable|operation timed out|temporary failure in name resolution)|connection (?:to .* )?closed by remote host|connection (?:closed|reset) by \S+ port [0-9]+|timeout, server .* not responding)\.?\r?$`)
-var sshRejected = regexp.MustCompile(`(?im)^(?:host key verification failed|(?:\S+: )?permission denied \([^\r\n]+\))\.?\r?$`)
+// They can follow a shell prompt on its line, and end in several \r.
+var sshTransportFailure = regexp.MustCompile(`(?im)(?:(?:ssh: |kex_exchange_identification: |banner exchange: |client_loop: |read from remote host ).*(?:connection reset(?: by peer)?|connection refused|connection timed out|broken pipe|no route to host|network is unreachable|operation timed out|temporary failure in name resolution)|connection (?:to .* )?closed by remote host|(?:open|connect) failed: (?:connection refused|connection timed out|no route to host|network is unreachable)|connection timed out during banner exchange|connection to \S+ port [0-9]+ timed out|timeout, server .* not responding)\.?\r*$`)
 
-func connectionInterrupted(options sessionOptions, err error, output []byte) bool {
+// sshClosedEarly is a connection closed before the login was complete.
+var sshClosedEarly = regexp.MustCompile(`(?im)connection (?:closed|reset) by \S+ port [0-9]+\r*$`)
+var sshRejected = regexp.MustCompile(`(?im)^(?:host key verification failed|(?:\S+: )?permission denied \([^\r\n]+\))\.?\r*$`)
+
+// connectionInterrupted reports whether to connect again. sentSaved is set
+// when a saved secret answered ssh: closed early after that, it was likely
+// refused, and must not be sent again and again.
+func connectionInterrupted(options sessionOptions, err error, output []byte, sentSaved bool) bool {
 	switch options.Protocol {
 	case "telnet":
 		return err != nil
@@ -357,7 +395,7 @@ func connectionInterrupted(options sessionOptions, err error, output []byte) boo
 		// A serial device ending its stream without cancellation is a hangup.
 		return true
 	}
-	if options.Destination == "" || options.SFTP || err == nil {
+	if options.Destination == "" || err == nil {
 		return false
 	}
 	var status interface{ ExitCode() int }
@@ -366,7 +404,24 @@ func connectionInterrupted(options sessionOptions, err error, output []byte) boo
 	}
 	output = output[max(0, len(output)-loginLimit):]
 	output = escapes.ReplaceAll(cursorMoves.ReplaceAll(output, []byte("\n")), nil)
-	return !sshRejected.Match(output) && sshTransportFailure.Match(output)
+	if sshRejected.Match(output) {
+		return false
+	}
+	// A server that closed the connection after a wrong password would get
+	// the same password again.
+	if _, connected := loginState(output); !connected && bytes.Contains(output, []byte("Permission denied, please try again")) {
+		return false
+	}
+	// ssh's own message is at the end: at most two lines from a jump host's
+	// ssh or about the close follow it, and KyroTerm's own last line.
+	lines := bytes.FieldsFunc(output, func(r rune) bool { return r == '\r' || r == '\n' })
+	lines = slices.DeleteFunc(lines, func(line []byte) bool {
+		// Without its jump host, ssh closes a connection to UNKNOWN; the
+		// jump host's own message says why.
+		return len(bytes.TrimSpace(line)) == 0 || bytes.Contains(line, []byte("UNKNOWN port"))
+	})
+	end := bytes.Join(lines[max(0, len(lines)-4):], []byte("\n"))
+	return sshTransportFailure.Match(end) || (!sentSaved && sshClosedEarly.Match(end))
 }
 
 // waitSessions waits, up to limit, for the stopped sessions to end and write
@@ -389,7 +444,7 @@ func (w *workspace) waitSessions(limit time.Duration) {
 }
 
 func main() {
-	if runAskpass() {
+	if runAskpass() || runJump() {
 		return
 	}
 	foreground := flag.Bool("foreground", false, "keep the terminal the app was started from until the app quits")

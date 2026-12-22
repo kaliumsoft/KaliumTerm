@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"kyroterm/internal/xcrypto/nacl/secretbox"
+	"golang.org/x/crypto/nacl/secretbox"
 )
 
 func TestTermiusImportRelationships(t *testing.T) {

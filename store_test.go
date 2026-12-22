@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -93,7 +94,7 @@ func TestStoreSSHConfigAndQuickConnect(t *testing.T) {
 	}
 	config := "Host *\n User ignored\nHost web\n HostName 10.1.1.2\n Port=2200\n User me\nMatch host other\n HostName ignored\n"
 	for _, expected := range []int{1, 0} {
-		added, err := store.ImportSSHConfig(config)
+		added, _, err := store.ImportSSHConfig(config, false)
 		if err != nil || added != expected {
 			t.Fatalf("imported %d, want %d: %v", added, expected, err)
 		}
@@ -133,7 +134,7 @@ func TestStoreKeyPathAndSessionLogLimit(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.AddLog(LogEntry{Title: "Recent"}); err != nil {
+	if err := store.AddLog(LogEntry{Title: "Recent"}, false); err != nil {
 		t.Fatal(err)
 	}
 	logs := store.Snapshot().Logs
@@ -201,7 +202,7 @@ func TestStoreKeepsAnotherProcessSave(t *testing.T) {
 	if got := second.Snapshot().Hosts; len(got) != 1 {
 		t.Fatalf("the other window does not show the saved host: %+v", got)
 	}
-	if err := second.AddLog(LogEntry{Title: "B"}); err != nil {
+	if err := second.AddLog(LogEntry{Title: "B"}, false); err != nil {
 		t.Fatal(err)
 	}
 	reopened, err := OpenStore(dir)
@@ -229,11 +230,44 @@ func TestDropReferences(t *testing.T) {
 }
 
 func TestParseSSHConfigInlineComments(t *testing.T) {
-	hosts := ParseSSHConfig("Host lab # test box\n\tHostName lab.example.com # prod\n\tUser bob\t# me\n\tPort 2222 # ssh\nHost two\n\tUser \"ops #2\" # quoted\n")
+	hosts, _ := ParseSSHConfig("Host lab # test box\n\tHostName lab.example.com # prod\n\tUser bob\t# me\n\tPort 2222 # ssh\nHost two\n\tUser \"ops #2\" # quoted\n")
 	if len(hosts) != 2 || hosts[1].Username != "ops #2" {
 		t.Fatalf("hosts %+v", hosts)
 	}
 	if h := hosts[0]; h.Label != "lab" || h.Address != "lab.example.com" || h.Username != "bob" || h.Port != 2222 {
 		t.Fatalf("host %+v", h)
+	}
+}
+
+func TestFailedRetriesShareOneLogEntry(t *testing.T) {
+	store, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, try := range []struct {
+		title  string
+		failed bool
+	}{{"box", false}, {"box", false}, {"box", true}, {"box", true}, {"other", true}} {
+		if err := store.AddLog(LogEntry{Title: try.title, Result: "exit status 255", Ended: strconv.Itoa(i + 1)}, try.failed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if logs := store.Snapshot().Logs; len(logs) != 4 || logs[1].Ended != "4" {
+		t.Fatalf("logs %+v", logs)
+	}
+}
+
+func TestImportSSHConfigKeepsOtherSettings(t *testing.T) {
+	const config = "Host prod\n HostName 10.0.0.5\n ProxyJump bastion\nHost plain\n HostName 10.0.0.6\n"
+	for own, want := range map[bool]string{true: "prod", false: "10.0.0.5"} {
+		store, err := OpenStore(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, partial, err := store.ImportSSHConfig(config, own)
+		hosts := store.Snapshot().Hosts
+		if err != nil || hosts[0].Address != want || hosts[1].Address != "10.0.0.6" || (len(partial) == 1) == own {
+			t.Errorf("own %v: %+v, %v, %v", own, hosts, partial, err)
+		}
 	}
 }

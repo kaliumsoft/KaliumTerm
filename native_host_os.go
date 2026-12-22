@@ -32,7 +32,7 @@ func (a *nativeApp) osTile(hostID string, size float32) {
 // in and else once it ended, and saves what it finds.
 func (a *nativeApp) detectSystem(sess *session) {
 	hostID := sess.reconnect.HostID
-	if hostID == "" || sess.reconnect.RuleID != "" || sess.reconnect.SFTP {
+	if hostID == "" || sess.reconnect.RuleID != "" {
 		return
 	}
 	go func() {

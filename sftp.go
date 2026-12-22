@@ -7,28 +7,30 @@ import (
 	"io"
 	"io/fs"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 )
 
 // SFTP v3 over the authenticated SSH subsystem (draft-ietf-secsh-filexfer-02).
 const (
-	sftpInit    = 1
-	sftpVersion = 2
-	sftpOpen    = 3
-	sftpClose   = 4
-	sftpRead    = 5
-	sftpWrite   = 6
-	sftpOpenDir = 11
-	sftpReadDir = 12
-	sftpRemove  = 13
-	sftpMakeDir = 14
-	sftpRmDir   = 15
-	sftpResolve = 16
-	sftpLstat   = 7
-	sftpStat    = 17
-	sftpSetStat = 9
-	sftpRename  = 18
+	sftpInit     = 1
+	sftpVersion  = 2
+	sftpOpen     = 3
+	sftpClose    = 4
+	sftpRead     = 5
+	sftpWrite    = 6
+	sftpOpenDir  = 11
+	sftpReadDir  = 12
+	sftpRemove   = 13
+	sftpMakeDir  = 14
+	sftpRmDir    = 15
+	sftpResolve  = 16
+	sftpLstat    = 7
+	sftpStat     = 17
+	sftpSetStat  = 9
+	sftpRename   = 18
+	sftpExtended = 200
 
 	sftpStatus = 101
 	sftpHandle = 102
@@ -69,6 +71,8 @@ type sftpClient struct {
 	wireErr error
 	// window is how many reads or writes of a transfer may be in flight.
 	window int
+	// posixRename is set when the server can rename over an existing file.
+	posixRename bool
 	// onProgress runs after each response arrives.
 	onProgress func()
 }
@@ -91,6 +95,10 @@ func newSFTPClient(wire io.ReadWriter) (*sftpClient, error) {
 		return nil, errors.New("server did not negotiate SFTP version 3")
 	}
 	c := &sftpClient{wire: wire, pending: map[uint32]chan sftpReply{}, window: sftpWindow}
+	for d := (&sftpDecoder{remain: payload[4:]}); len(d.remain) > 0 && d.err == nil; {
+		name, version := string(d.blob()), string(d.blob())
+		c.posixRename = c.posixRename || name == posixRename && version == "1"
+	}
 	go c.readLoop()
 	return c, nil
 }
@@ -525,12 +533,22 @@ func (c *sftpClient) Upload(name string, src io.Reader, mode uint32) error {
 			return err
 		}
 	}
+	if c.posixRename && c.rename(sftpExtended, sftpString(nil, posixRename), tmp, name) == nil {
+		return nil
+	}
 	err := c.Rename(tmp, name)
 	if err == nil {
 		return nil
 	}
+	if !replacing {
+		_ = c.Remove(tmp, false)
+		return err
+	}
 	// Plain SFTP rename refuses an existing target: set the old file aside.
+	// A backup left by a lost connection is in the way, and not needed while
+	// the file itself exists.
 	backup := tmp + ".old"
+	_ = c.Remove(backup, false)
 	if c.Rename(name, backup) != nil {
 		_ = c.Remove(tmp, false)
 		return err
@@ -622,6 +640,13 @@ func (c *sftpClient) Remove(name string, isDir bool) error {
 }
 
 func (c *sftpClient) Rename(oldName, newName string) error {
+	return c.rename(sftpRename, nil, oldName, newName)
+}
+
+// posixRename is OpenSSH's extension of SFTP that renames over a file.
+const posixRename = "posix-rename@openssh.com"
+
+func (c *sftpClient) rename(kind byte, payload []byte, oldName, newName string) error {
 	oldPath, err := sftpPath(oldName)
 	if err != nil {
 		return err
@@ -630,6 +655,6 @@ func (c *sftpClient) Rename(oldName, newName string) error {
 	if err != nil {
 		return err
 	}
-	_, err = c.request(sftpRename, append(oldPath, newPath...), sftpStatus)
+	_, err = c.request(kind, slices.Concat(payload, oldPath, newPath), sftpStatus)
 	return err
 }

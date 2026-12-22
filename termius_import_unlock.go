@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"kyroterm/internal/xcrypto/nacl/secretbox"
+	"golang.org/x/crypto/nacl/secretbox"
 )
 
 var errTermiusLocked = errors.New("could not unlock protected Termius records")

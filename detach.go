@@ -16,6 +16,7 @@ const detachedEnv = "KYROTERM_DETACHED"
 // then this process shows the window itself.
 func detach(args []string) bool {
 	if os.Getenv(detachedEnv) != "" {
+		_ = os.Unsetenv(detachedEnv) // a KyroTerm started in one of its shells detaches too
 		return false
 	}
 	exe, err := os.Executable()

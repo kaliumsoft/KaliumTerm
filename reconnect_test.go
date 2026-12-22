@@ -53,7 +53,7 @@ func TestTelnetAutoReconnect(t *testing.T) {
 	peer := accept()
 	var tab *tab
 	a.update(func() {
-		tab = a.register(info)
+		tab = a.registerWithSettings(info, nil)
 		a.show(info.ID)
 	})
 	tt.Frame()
@@ -120,17 +120,22 @@ func TestSSHConnectionInterrupted(t *testing.T) {
 		output string
 		err    error
 		retry  bool
+		saved  bool
 	}{
-		{"client_loop: send disconnect: Broken pipe\r\n", testExitStatus(255), true},
-		{"ssh: connect to host example.test port 22: Connection refused\r\n", testExitStatus(255), true},
-		{"Connection to example.test closed by remote host.\r\n", testExitStatus(255), true},
-		{"Connection to example.test closed.\r\n", nil, false},
-		{"Connection to example.test closed.\r\n", testExitStatus(255), false},
-		{"Permission denied (publickey).\r\n", testExitStatus(255), false},
-		{"Host key verification failed.\r\n", testExitStatus(255), false},
-		{"Host key verification failed.\r\nConnection closed by UNKNOWN port 65535\r\n", testExitStatus(255), false},
+		{"client_loop: send disconnect: Broken pipe\r\n", testExitStatus(255), true, false},
+		{"ssh: connect to host example.test port 22: Connection refused\r\n", testExitStatus(255), true, false},
+		{"Connection to example.test closed by remote host.\r\n", testExitStatus(255), true, false},
+		{"Connection to example.test closed.\r\n", nil, false, false},
+		{"Connection to example.test closed.\r\n", testExitStatus(255), false, false},
+		{"Permission denied (publickey).\r\n", testExitStatus(255), false, false},
+		{"Host key verification failed.\r\n", testExitStatus(255), false, false},
+		{"Host key verification failed.\r\nConnection closed by UNKNOWN port 65535\r\n", testExitStatus(255), false, false},
+		{"Connection closed by 10.0.0.5 port 22\r\r\n", testExitStatus(255), true, false},
+		{"Connection closed by 10.0.0.5 port 22\r\r\n", testExitStatus(255), false, true},
+		{"ssh: Could not resolve hostname jump: Name or service not known\r\nConnection closed by UNKNOWN port 65535\r\n", testExitStatus(255), false, false},
+		{"channel 0: open failed: connect failed: Connection refused\r\nstdio forwarding failed\r\nConnection closed by UNKNOWN port 65535\r\n", testExitStatus(255), true, true},
 	} {
-		if got := connectionInterrupted(options, tc.err, []byte(tc.output)); got != tc.retry {
+		if got := connectionInterrupted(options, tc.err, []byte(tc.output), tc.saved); got != tc.retry {
 			t.Errorf("%q with %v: retry = %v, want %v", tc.output, tc.err, got, tc.retry)
 		}
 	}

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -65,7 +64,7 @@ func TestLibraryHostRoundTrip(t *testing.T) {
 	if stored, ok := store.Host(data.Hosts[0].ID); !ok || !reflect.DeepEqual(stored, data.Hosts[0]) {
 		t.Fatalf("saved host differs from the returned one: %+v", stored)
 	}
-	if _, _, err := w.editCollection(http.MethodDelete, "hosts", data.Hosts[0].ID, nil); err != nil || len(store.Snapshot().Hosts) != 0 {
+	if _, _, err := w.editCollection(true, "hosts", data.Hosts[0].ID, nil); err != nil || len(store.Snapshot().Hosts) != 0 {
 		t.Fatalf("delete failed: %v", err)
 	}
 }
@@ -166,6 +165,10 @@ func TestAskpassIDs(t *testing.T) {
 		{"bob@jump.test's password:", "bob@box.test", nil},
 		{"Enter passphrase for key '" + key + "':", "bob@box.test", []string{"key"}},
 		{`Enter passphrase for key 'C:\keys\other':`, "bob@box.test", nil},
+		{"(bob@box.test) Password: ", "bob@box.test", []string{"host", "identity"}},
+		{"(bob@box.test) Password for bob@box.test:", "bob@box.test", []string{"host", "identity"}},
+		{"(bob@box.test) One-time password:", "bob@box.test", nil},
+		{"(eve@jump.test) bob@box.test's password:", "bob@box.test", nil},
 		{"Verification code:", "bob@box.test", nil},
 	} {
 		if got := askpassIDs(c.prompt, c.destination, key, "host", "identity", "key"); !slices.Equal(got, c.want) {

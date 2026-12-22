@@ -60,10 +60,6 @@ func (config serialConfig) normalized() (serialConfig, error) {
 	return config, nil
 }
 
-func openSerial(ctx context.Context, device string, baud int, output io.Writer) (io.WriteCloser, func() error, error) {
-	return openSerialWithConfig(ctx, serialConfig{Device: device, Baud: baud}, output)
-}
-
 func openSerialWithConfig(ctx context.Context, config serialConfig, output io.Writer) (io.WriteCloser, func() error, error) {
 	config, err := config.normalized()
 	if err != nil {

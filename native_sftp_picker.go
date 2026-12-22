@@ -113,7 +113,7 @@ func (a *nativeApp) sftpChoices(filter string) []sftpChoice {
 		if h.Protocol != ProtocolSSH && h.Protocol != "" {
 			continue
 		}
-		out = append(out, sftpChoice{key: "host:" + h.ID, title: hostName(h), detail: hostTarget(h),
+		out = append(out, sftpChoice{key: "host:" + h.ID, title: h.Title(), detail: hostTarget(h),
 			hostID: h.ID, connected: connected[h.ID], target: fileTarget{Host: h.ID}})
 	}
 	filter = strings.ToLower(strings.TrimSpace(filter))

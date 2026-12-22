@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"os"
 	"runtime"
 	"strings"
 	"testing"
@@ -27,7 +28,7 @@ func assertPTYOutput(t *testing.T, script, expected string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	capture := &ptyCapture{}
-	_, wait, err := openPTY(ctx, "/bin/sh", []string{"-c", script}, capture)
+	_, wait, err := openPTYWithEnv(ctx, "/bin/sh", []string{"-c", script}, os.Environ(), "", capture)
 	if err != nil {
 		t.Fatal(err)
 	}
