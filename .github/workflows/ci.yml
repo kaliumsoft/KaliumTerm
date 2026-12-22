@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-15] # macos-latest queued for over 10 minutes
+        os: [windows-latest, ubuntu-latest, blacksmith-6vcpu-macos-26]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
