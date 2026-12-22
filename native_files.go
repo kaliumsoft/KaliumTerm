@@ -797,6 +797,7 @@ func (p *filePane) view() {
 			}).
 			RowLabel(func(e sftpEntry) string { return e.Name }).Label("Files on "+p.label).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
 		table.OnKey(p.key)
+		table.Rows.SelectionColor(s.Palette.SurfacePressed) // the muted and accent texts are not readable on the accent
 		p.table = table
 		ui.Watch(p.order.Get, func(_, _ ui.SortOrder) { p.sort() })
 		ui.Watch(p.cursor.Get, p.moved)
