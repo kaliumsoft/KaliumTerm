@@ -99,7 +99,7 @@ func TestSFTPFileOperations(t *testing.T) {
 	firstRead := binary.BigEndian.AppendUint64(append([]byte{}, handle...), 0)
 	firstRead = binary.BigEndian.AppendUint32(firstRead, sftpChunkSize)
 	secondRead := binary.BigEndian.AppendUint64(append([]byte{}, handle...), 5)
-	secondRead = binary.BigEndian.AppendUint32(secondRead, sftpChunkSize)
+	secondRead = binary.BigEndian.AppendUint32(secondRead, 4096) // smaller, after a short read
 	write := binary.BigEndian.AppendUint64(append([]byte{}, handle...), 0)
 	write = sftpString(write, "report")
 	stat := binary.BigEndian.AppendUint32(nil, 13)

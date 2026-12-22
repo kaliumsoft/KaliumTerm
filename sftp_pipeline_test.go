@@ -27,6 +27,7 @@ type fakeSFTPServer struct {
 	links   map[string]bool // names listed as symbolic links
 	read    map[string]bool // folder handles already read
 	posix   bool            // offers posix-rename@openssh.com
+	sent    int             // file bytes returned by reads
 	maxRead int             // the most a read returns; a real server may return less than asked
 }
 
@@ -98,6 +99,7 @@ func (f *fakeSFTPServer) handle(kind byte, d *sftpDecoder) (byte, []byte) {
 			return status(1)
 		}
 		end := min(int(offset)+min(length, f.maxRead), len(data))
+		f.sent += end - int(offset)
 		return sftpData, sftpString(nil, string(data[offset:end]))
 	case sftpWrite:
 		name := f.handles[string(d.blob())]
@@ -218,6 +220,11 @@ func TestSFTPPipelinedDownload(t *testing.T) {
 			var got bytes.Buffer
 			if err := c.Download("/big", &got); err != nil || !bytes.Equal(got.Bytes(), want) {
 				t.Fatalf("downloaded %d of %d bytes, err=%v", got.Len(), len(want), err)
+			}
+			server.mu.Lock()
+			defer server.mu.Unlock()
+			if server.sent > 2*len(want) {
+				t.Fatalf("the server sent %d bytes for a file of %d", server.sent, len(want))
 			}
 		})
 	}
