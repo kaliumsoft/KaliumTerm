@@ -79,6 +79,9 @@ type sessionOptions struct {
 	skipCloseConfirm bool
 	localShell       string
 	keyPath          string
+	telnetUser       string
+	userPrompts      string // extra Telnet prompts, as in the settings
+	passwordPrompts  string
 	jumps            []sessionOptions  // the jump hosts, the first one connected to directly
 	askpass          []string          // environment that has ssh ask this process for passwords
 	typed            map[string]string // passwords typed before, by askpassRequest.key
@@ -295,7 +298,8 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 	case "telnet":
 		address := net.JoinHostPort(strings.Trim(options.Address, "[]"), strconv.Itoa(int(options.Port)))
 		password, _ := getCredential(options.credentials[0])
-		s.input, wait, err = openTelnetWithOptions(ctx, address, s, telnetOptions{TerminalType: options.termType, Rows: 24, Cols: 80, Password: password})
+		s.input, wait, err = openTelnetWithOptions(ctx, address, s, telnetOptions{TerminalType: options.termType, Rows: 24, Cols: 80,
+			Username: options.telnetUser, Password: password, UserPrompts: options.userPrompts, PasswordPrompts: options.passwordPrompts})
 	case "serial":
 		s.input, wait, err = openSerialWithConfig(ctx, options.serial, s)
 	default:

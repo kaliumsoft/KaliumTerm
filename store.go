@@ -180,6 +180,9 @@ type Settings struct {
 	LocalShell       string        `json:"local_shell"`
 	ShowGroups       bool          `json:"show_groups"`
 	Serial           SerialOptions `json:"serial"`
+	// The extra prompts a Telnet login answers, separated by commas.
+	TelnetUserPrompts     string `json:"telnet_user_prompts"`
+	TelnetPasswordPrompts string `json:"telnet_password_prompts"`
 	// SkippedUpdate is the release tag the user chose not to be offered again.
 	SkippedUpdate string `json:"skipped_update"`
 }

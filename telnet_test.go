@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"net"
+	"strings"
 	"testing"
 	"time"
 )
@@ -115,5 +116,73 @@ func TestTelnetLinesAcrossWrites(t *testing.T) {
 	got := string(telnetLines([]byte("ls\r"), &afterCR)) + string(telnetLines([]byte("\npwd\n"), &afterCR))
 	if got != "ls\r\npwd\r\n" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestTelnetLoginAnswers(t *testing.T) {
+	for _, tc := range []struct {
+		name, user, secret, users, passwords string
+		output, want                         []string
+	}{
+		{"login", "me", "pw", "", "", []string{"Welcome\r\nlog", "in: ", "me\r\nPassword: "}, []string{"", "me", "pw"}},
+		{"extra prompts", "me", "pw", "Benutzer, id>", " Kennwort", []string{"Benutzer: ", "\r\nKENNWORT:"}, []string{"me", "pw"}},
+		{"as written", "me", "", "id>", "", []string{"id:", "\r\nid> "}, []string{"", "me"}},
+		{"refused", "me", "pw", "", "", []string{"login: ", "Password: ", "Bad login\r\nlogin: ", "Password: "}, []string{"me", "pw", "", ""}},
+		{"password only", "me", "pw", "", "", []string{"Password: ", "user: "}, []string{"pw", ""}},
+		{"no user saved", "", "pw", "", "", []string{"login: ", "me\r\nPassword: "}, []string{"", "pw"}},
+		{"empty words", "me", "pw", ", ,", ",", []string{"hello", "\r\n: "}, []string{"", ""}},
+		{"long banner", "me", "pw", "", "", []string{strings.Repeat("x", 1024), "login: "}, []string{"", ""}},
+	} {
+		c := &telnetConnection{user: tc.user, secret: tc.secret, userPrompts: telnetPrompts("login, username, user name, user", tc.users),
+			passwordPrompts: telnetPrompts("password", tc.passwords)}
+		for i, output := range tc.output {
+			if got := c.answer([]byte(output)); got != tc.want[i] {
+				t.Errorf("%s: %q answered %q, want %q", tc.name, output, got, tc.want[i])
+			}
+		}
+	}
+}
+
+// The user name and prompts reach the server from the saved host and settings.
+func TestTelnetSavedHostSendsUser(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	store, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Update(func(d *Data) error {
+		d.Settings.TelnetUserPrompts = "Benutzer"
+		d.Hosts = append(d.Hosts, Host{ID: "h1", Protocol: ProtocolTelnet, Address: "127.0.0.1",
+			Port: uint16(listener.Addr().(*net.TCPAddr).Port), Username: "me"})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	w := &workspace{ctx: ctx, store: store, sessions: make(map[string]*session)}
+	defer func() { cancel(); w.waitSessions(5 * time.Second) }()
+	if _, err := w.createSession(sessionOptions{HostID: "h1"}); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := conn.Write([]byte("Benutzer: ")); err != nil {
+		t.Fatal(err)
+	}
+	var got []byte
+	for buf := make([]byte, 64); !strings.Contains(string(got), "me\r"); {
+		n, err := conn.Read(buf)
+		if err != nil {
+			t.Fatalf("got %q, %v", got, err)
+		}
+		got = append(got, buf[:n]...)
 	}
 }

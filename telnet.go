@@ -1,14 +1,16 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -169,9 +171,12 @@ func telnetLines(input []byte, afterCR *bool) []byte {
 }
 
 type telnetOptions struct {
-	TerminalType string
-	Rows, Cols   uint16
-	Password     string
+	// Username and Password are the saved login; the prompts are extra ones to
+	// answer with them, separated by commas.
+	Username, UserPrompts, PasswordPrompts string
+	TerminalType                           string
+	Rows, Cols                             uint16
+	Password                               string
 }
 
 const telnetTimeout = 20 * time.Second
@@ -182,7 +187,10 @@ type telnetConnection struct {
 	stop   func() bool
 	mu     sync.Mutex
 	proto  telnetProtocol
+	user   string
 	secret string
+	// userPrompts and passwordPrompts are what the server asks with, in lower case.
+	userPrompts, passwordPrompts []string
 	// login holds the first output, so a prompt split across reads is found.
 	login []byte
 	// afterCR is whether the last input written ended in CR.
@@ -205,7 +213,9 @@ func openTelnetWithOptions(ctx context.Context, address string, output io.Writer
 		options.Cols = 80
 	}
 	client := &telnetConnection{
-		conn: conn, output: output, secret: options.Password,
+		conn: conn, output: output, user: options.Username, secret: options.Password,
+		userPrompts:     telnetPrompts("login, username, user name, user", options.UserPrompts),
+		passwordPrompts: telnetPrompts("password", options.PasswordPrompts),
 		proto: telnetProtocol{
 			termType: strings.ToUpper(options.TerminalType),
 			rows:     options.Rows, cols: options.Cols,
@@ -279,22 +289,57 @@ func (t *telnetConnection) read() error {
 	}
 }
 
+// telnetPrompts are the prompts in lists, separated by commas, in lower case.
+// A colon follows one that ends in a letter or digit.
+func telnetPrompts(lists ...string) []string {
+	var prompts []string
+	for _, prompt := range strings.Split(strings.ToLower(strings.Join(lists, ",")), ",") {
+		prompt = strings.TrimSpace(prompt)
+		if prompt == "" {
+			continue
+		}
+		if last, _ := utf8.DecodeLastRuneInString(prompt); unicode.IsLetter(last) || unicode.IsDigit(last) {
+			prompt += ":"
+		}
+		prompts = append(prompts, prompt)
+	}
+	return prompts
+}
+
+// answer returns the saved user name or password if output ends in its
+// prompt. Each is sent once, so a refused login is not tried again.
+func (t *telnetConnection) answer(output []byte) string {
+	if t.user == "" && t.secret == "" {
+		return ""
+	}
+	t.login = append(t.login, output...)
+	// At the end only: a banner can mention a password before the user name is asked.
+	shown := strings.ToLower(strings.TrimRight(string(t.login), " \t"))
+	asks := func(prompts []string) bool {
+		return slices.ContainsFunc(prompts, func(prompt string) bool { return strings.HasSuffix(shown, prompt) })
+	}
+	switch {
+	case t.secret != "" && asks(t.passwordPrompts):
+		secret := t.secret
+		t.user, t.secret, t.login = "", "", nil
+		return secret
+	case t.user != "" && asks(t.userPrompts):
+		user := t.user
+		t.user, t.login = "", nil
+		return user
+	case len(t.login) >= 1024:
+		t.user, t.secret, t.login = "", "", nil // give up on a long banner
+	}
+	return ""
+}
+
 func (t *telnetConnection) receive(input []byte) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	output, reply := t.proto.receive(input)
 	if len(output) != 0 {
-		// The existing client only checks the first display message.
-		if t.secret != "" {
-			t.login = append(t.login, output...)
-			// At the end only: a banner that mentions a password comes before the user name.
-			prompt := bytes.HasSuffix(bytes.ToLower(bytes.TrimRight(t.login, " \t")), []byte("password:"))
-			if prompt {
-				reply = appendTelnetEscaped(reply, telnetLines([]byte(t.secret+"\n"), new(bool)))
-			}
-			if len(t.login) >= 1024 || prompt {
-				t.secret, t.login = "", nil // answer once, or give up on a long banner
-			}
+		if answer := t.answer(output); answer != "" {
+			reply = appendTelnetEscaped(reply, telnetLines([]byte(answer+"\n"), new(bool)))
 		}
 		if _, err := t.output.Write(output); err != nil {
 			return err
