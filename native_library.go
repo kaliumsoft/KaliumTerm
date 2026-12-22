@@ -389,10 +389,15 @@ func (a *nativeApp) libraryRecords(key, search string, data Data) {
 				}, nil, func(value record) (func(), error) {
 					secrets, _ := value["include_secrets"].(bool)
 					count, err := a.w.importTermius(text(value["path"]), secrets)
-					if err != nil {
+					if err != nil && count == 0 {
 						return nil, err
 					}
-					return func() { a.showImported(count, "records") }, nil
+					return func() {
+						a.showImported(count, "records")
+						if err != nil {
+							a.library.message.Set(err.Error())
+						}
+					}, nil
 				})
 				return nil
 			}))
