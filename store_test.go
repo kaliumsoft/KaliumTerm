@@ -257,6 +257,33 @@ func TestFailedRetriesShareOneLogEntry(t *testing.T) {
 	}
 }
 
+func TestFailedRetriesOfTwoHostsKeepTheLog(t *testing.T) {
+	store, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(title string, failed bool) {
+		t.Helper()
+		if err := store.AddLog(LogEntry{Title: title, Target: title, Result: "exit status 255"}, failed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("earlier", false)
+	for range 5 {
+		add("a", true)
+		add("b", true)
+	}
+	if logs := store.Snapshot().Logs; len(logs) != 3 {
+		t.Fatalf("%d entries, want 3: %+v", len(logs), logs)
+	}
+	// A session in between ends the outage: the next one is a new entry.
+	add("a", false)
+	add("a", true)
+	if logs := store.Snapshot().Logs; len(logs) != 5 {
+		t.Fatalf("%d entries, want 5: %+v", len(logs), logs)
+	}
+}
+
 func TestImportSSHConfigKeepsOtherSettings(t *testing.T) {
 	const config = "Host prod\n HostName 10.0.0.5\n ProxyJump bastion\nHost plain\n HostName 10.0.0.6\n"
 	for own, want := range map[bool]string{true: "prod", false: "10.0.0.5"} {

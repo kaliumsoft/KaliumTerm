@@ -260,9 +260,11 @@ type Store struct {
 	data Data
 	// raw is data.json as this process last read or wrote it, and seen its
 	// size and time, to notice another process's save.
-	raw       []byte
-	seen      os.FileInfo
-	failedTry string // the ID of the newest log entry, if it is of a failed try; mu guards it
+	raw  []byte
+	seen os.FileInfo
+	// failedTries are the IDs of the log entries of connections that keep
+	// failing, by title and target; mu guards it.
+	failedTries map[[2]string]string
 }
 
 func NewRecordID() string {
@@ -514,18 +516,24 @@ func (s *Store) AddLog(entry LogEntry, failedTry bool) error {
 		entry.ID = NewRecordID()
 	}
 	return s.Update(func(data *Data) error {
-		if failedTry && len(data.Logs) > 0 {
-			if last := &data.Logs[0]; last.ID == s.failedTry && last.Title == entry.Title && last.Target == entry.Target && last.Result == entry.Result {
-				last.Ended = entry.Ended
+		connection := [2]string{entry.Title, entry.Target}
+		if failedTry {
+			id := s.failedTries[connection]
+			if i := slices.IndexFunc(data.Logs, func(l LogEntry) bool { return l.ID == id }); i >= 0 && data.Logs[i].Result == entry.Result {
+				data.Logs[i].Ended = entry.Ended
 				return nil
 			}
 		}
 		data.Logs = append([]LogEntry{entry}, data.Logs...)
 		data.Logs = data.Logs[:min(len(data.Logs), MaxSessionLogs)]
-		s.failedTry = ""
-		if failedTry {
-			s.failedTry = entry.ID
+		if !failedTry {
+			delete(s.failedTries, connection)
+			return nil
 		}
+		if s.failedTries == nil {
+			s.failedTries = make(map[[2]string]string)
+		}
+		s.failedTries[connection] = entry.ID
 		return nil
 	})
 }
