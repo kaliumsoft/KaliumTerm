@@ -57,6 +57,38 @@ func TestBuiltinAuthentication(t *testing.T) {
 	}
 }
 
+func TestBuiltinJumpChain(t *testing.T) {
+	first := startSSHServer(t, "127.0.0.1", "password")
+	second := startSSHServer(t, "127.0.0.1", "password")
+	target := startSSHServer(t, "127.0.0.1", "password")
+	pins := []storage.KnownHost{first.known(), second.known(), target.known()}
+	b := builtin.Backend{
+		Verify: func(_ context.Context, o tr.Options, addr net.Addr, key ssh.PublicKey) error {
+			return verifyBuiltin(o, addr, key, pins, nil)
+		},
+		Secret: func(context.Context, tr.Options, bool) (string, error) { return "right", nil },
+	}
+	o := tr.Options{
+		Host: target.host, Port: target.port, User: "al",
+		Jumps: []tr.Options{
+			{Host: first.host, Port: first.port, User: "al"},
+			{Host: second.host, Port: second.port, User: "al"},
+		},
+	}
+	client, err := b.Dial(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = client.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, server := range []*testSSHServer{first, second, target} {
+		if events, _ := server.log(); !slices.Contains(events, "password al right") {
+			t.Errorf("server on port %d did not authenticate: %v", server.port, events)
+		}
+	}
+}
+
 func TestBuiltinTerminal(t *testing.T) {
 	server := startSSHServer(t, "127.0.0.1", "password")
 	store, err := storage.OpenStore(t.TempDir())

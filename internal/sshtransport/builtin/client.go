@@ -23,6 +23,21 @@ type Backend struct {
 	State     func(string)
 }
 
+type ownedConn struct {
+	net.Conn
+	owner *ssh.Client
+}
+
+func (c ownedConn) Close() error {
+	err := c.Conn.Close()
+	if c.owner != nil {
+		if e := c.owner.Close(); err == nil {
+			err = e
+		}
+	}
+	return err
+}
+
 func (b Backend) state(s string) {
 	if b.State != nil {
 		b.State(s)
@@ -30,8 +45,67 @@ func (b Backend) state(s string) {
 }
 
 func (b Backend) Dial(ctx context.Context, o tr.Options) (*ssh.Client, error) {
-	if o.User == "" || o.Host == "" || b.Verify == nil || len(o.Jumps) > 0 {
+	if o.User == "" || o.Host == "" || b.Verify == nil {
 		return nil, tr.Failure(tr.Unsupported, errors.New("provide a direct host, username and host verifier or select System OpenSSH"))
+	}
+	if o.Port == 0 {
+		o.Port = 22
+	}
+	if o.Timeout <= 0 {
+		o.Timeout = 10 * time.Second
+	}
+	if len(o.Jumps) > 0 {
+		var via *ssh.Client
+		for i, hop := range o.Jumps {
+			if hop.Port == 0 {
+				hop.Port = 22
+			}
+			if hop.Timeout <= 0 {
+				hop.Timeout = 10 * time.Second
+			}
+			var raw net.Conn
+			var err error
+			if via == nil {
+				raw, err = (&net.Dialer{Timeout: hop.Timeout}).DialContext(ctx, "tcp", net.JoinHostPort(hop.Host, strconv.Itoa(int(hop.Port))))
+			} else {
+				hopCtx, cancel := context.WithTimeout(ctx, hop.Timeout)
+				raw, err = via.DialContext(hopCtx, "tcp", net.JoinHostPort(hop.Host, strconv.Itoa(int(hop.Port))))
+				cancel()
+				if err == nil {
+					raw = ownedConn{Conn: raw, owner: via}
+				}
+			}
+			if err != nil {
+				if via != nil {
+					via.Close()
+				}
+				return nil, tr.Failure(tr.Network, err)
+			}
+			client, err := b.dial(ctx, hop, raw)
+			if err != nil {
+				if via != nil {
+					via.Close()
+				}
+				return nil, err
+			}
+			via = client
+			if i == len(o.Jumps)-1 {
+				targetCtx, cancel := context.WithTimeout(ctx, o.Timeout)
+				raw, err = via.DialContext(targetCtx, "tcp", net.JoinHostPort(o.Host, strconv.Itoa(int(o.Port))))
+				cancel()
+				if err != nil {
+					via.Close()
+					return nil, tr.Failure(tr.Network, err)
+				}
+				raw = ownedConn{Conn: raw, owner: via}
+				client, err = b.dial(ctx, o, raw)
+				if err != nil {
+					via.Close()
+					return nil, err
+				}
+				return client, nil
+			}
+		}
 	}
 	if o.Port == 0 {
 		o.Port = 22
@@ -45,11 +119,23 @@ func (b Backend) Dial(ctx context.Context, o tr.Options) (*ssh.Client, error) {
 	if err != nil {
 		return nil, tr.Failure(tr.Network, err)
 	}
+	return b.dial(ctx, o, raw)
+}
+
+func (b Backend) dial(ctx context.Context, o tr.Options, raw net.Conn) (*ssh.Client, error) {
+	if o.Port == 0 {
+		o.Port = 22
+	}
+	if o.Timeout <= 0 {
+		o.Timeout = 10 * time.Second
+	}
+	address := net.JoinHostPort(o.Host, strconv.Itoa(int(o.Port)))
 	stop := context.AfterFunc(ctx, func() { raw.Close() })
 	defer stop()
 	deadline := func() { raw.SetDeadline(time.Now().Add(o.Timeout)) }
 	deadline()
 	var failure error
+	var err error
 	var verified, submitted bool
 	prompt := func(key bool) (string, error) {
 		if !verified || b.Secret == nil {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"kyroterm/credential"
+	tr "kyroterm/internal/sshtransport"
 	"kyroterm/privatefile"
 	"kyroterm/serial"
 	"kyroterm/storage"
@@ -107,7 +108,7 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 			switch host.SSHEngine {
 			case "", "openssh":
 			case "builtin":
-				if host.JumpID != nil || strings.Contains(host.Address, "@") {
+				if strings.Contains(host.Address, "@") {
 					return fmt.Errorf("use a direct SSH address and separate username or select System OpenSSH")
 				}
 				options.nativeSSH, err = builtinOptions(*options)
@@ -122,6 +123,16 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 			if host.JumpID != nil {
 				if options.jumps, err = w.jumpChain(data, host.ID, *host.JumpID); err != nil {
 					return err
+				}
+			}
+			if options.nativeSSH != nil {
+				options.nativeSSH.Jumps = nil
+				for _, j := range options.jumps {
+					u, h, _ := cutUser(j.Destination)
+					if u == "" {
+						return fmt.Errorf("Built-in SSH jump hosts require a username")
+					}
+					options.nativeSSH.Jumps = append(options.nativeSSH.Jumps, tr.Options{Host: h, User: u, Port: j.Port, KeyPath: j.keyPath, Credentials: j.credentials, Agent: false})
 				}
 			}
 			if host.StartupSnippet != nil && rule == nil {
