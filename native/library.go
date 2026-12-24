@@ -72,6 +72,7 @@ var libraryCollections = []collectionSpec{
 	{"hosts", "Hosts", []fieldSpec{
 		field("label", "Label"), choice("protocol", "Protocol", storage.ProtocolSSH, storage.ProtocolTelnet, storage.ProtocolSerial, storage.ProtocolLocal),
 		forProtocols(choice("ssh_engine", "SSH engine", systemEngine, previewEngine), storage.ProtocolSSH),
+		forProtocols(fieldOf("ssh_agent", "Use SSH agent instead of the selected key", "checkbox", false), storage.ProtocolSSH),
 		forProtocols(field("address", "Address"), storage.ProtocolSSH, storage.ProtocolTelnet),
 		forProtocols(suggest(field("address", "Device"), func(storage.Data) []string { return serial.Devices() }), storage.ProtocolSerial),
 		forProtocols(suggest(fieldOf("baud", "Baud rate (blank for the Serial settings’)", "number", nil), func(storage.Data) []string { return baudChoices }), storage.ProtocolSerial),
@@ -718,6 +719,10 @@ func (a *nativeApp) editorDialog() {
 					fields[i] = newEditorField(r, spec)
 					if spec.key == "ssh_engine" {
 						engine = fields[i].text
+					}
+					if spec.key == "ssh_agent" && engine != nil {
+						ui.Show(func() bool { return spec.shown(protocol.Get()) && engine.Get() == previewEngine }, func() { a.editorControl(r, fields[i]) })
+						continue
 					}
 					if spec.key == "jump_id" && engine != nil {
 						ui.Show(func() bool { return spec.shown(protocol.Get()) }, func() {

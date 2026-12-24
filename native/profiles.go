@@ -114,6 +114,7 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 				if err != nil {
 					return err
 				}
+				options.nativeSSH.Agent = host.SSHAgent
 				options.nativeSSH.Keepalive = time.Duration(min(settings.KeepaliveSecs, 3600)) * time.Second
 			default:
 				return fmt.Errorf("unknown SSH engine %q. Select System OpenSSH or Built-in SSH", host.SSHEngine)

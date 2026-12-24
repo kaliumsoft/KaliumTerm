@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"golang.org/x/crypto/ssh/agent"
+	"io"
 	"net"
 	"os"
 	"strconv"
@@ -74,7 +76,34 @@ func (b Backend) Dial(ctx context.Context, o tr.Options) (*ssh.Client, error) {
 			b.state("Authenticating")
 			return nil
 		}}
-	if o.KeyPath != "" {
+	var stopAgent func() bool
+	var timer *time.Timer
+	var socket io.ReadWriteCloser
+	defer func() {
+		if stopAgent != nil {
+			stopAgent()
+			timer.Stop()
+			socket.Close()
+		}
+	}()
+	if o.Agent {
+		cfg.Auth = append(cfg.Auth, ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
+			socket, err = openAgent(ctx, o.Timeout)
+			if err != nil {
+				failure = tr.Failure(tr.Unsupported, err)
+				return nil, failure
+			}
+			conn := socket
+			stopAgent = context.AfterFunc(ctx, func() { conn.Close() })
+			timer = time.AfterFunc(o.Timeout, func() { conn.Close() })
+
+			signers, err := agent.NewClient(conn).Signers()
+			if err != nil {
+				failure = tr.Failure(tr.Authentication, err)
+			}
+			return signers, err
+		}))
+	} else if o.KeyPath != "" {
 		cfg.Auth = append(cfg.Auth, ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
 			rawKey, err := os.ReadFile(o.KeyPath)
 			if err != nil {
