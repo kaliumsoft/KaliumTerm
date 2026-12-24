@@ -424,3 +424,28 @@ func TestJumpHostLogin(t *testing.T) {
 		t.Errorf("Verify keys: %+v, %v", keys, err)
 	}
 }
+
+func TestSSHCompatibility(t *testing.T) {
+	t.Run("openssh", func(t *testing.T) { checkSSHSession(t, func(h *storage.Host) {}) })
+}
+
+func checkSSHSession(t *testing.T, configure func(*storage.Host)) {
+	server := startSSHServer(t, "127.0.0.1", "password")
+	host := server.saved("box")
+	configure(&host)
+	w := sshWorkspace(t, map[string]string{"box": "right"}, storage.Data{Hosts: []storage.Host{host}, KnownHosts: []storage.KnownHost{server.known()}})
+	s, output := openTestSession(t, w, "box")
+	eventually(t, "shell", output, func() bool { return strings.Contains(output(), "shell$ ") })
+	if err := s.resize(40, 100); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.writeInput([]byte("echo café\r")); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "input", output, func() bool { _, typed := server.log(); return strings.Contains(typed, "café") })
+	server.drop()
+	ended(t, s, output)
+	if !s.interrupted {
+		t.Fatal("lost transport did not trigger reconnect")
+	}
+}
