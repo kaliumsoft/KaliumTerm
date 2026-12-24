@@ -17,7 +17,7 @@ Download `kyroterm-linux-amd64-install.sh` from the GitHub release. On x86-64 Li
 sudo sh ./kyroterm-linux-amd64-install.sh
 ```
 
-The script installs the bundled executable at `/usr/local/bin/kyroterm`. To install just for your account, run `sh ./kyroterm-linux-amd64-install.sh --user` without `sudo`. This installs to `~/.local/bin/kyroterm`. Both modes install `libghostty-vt.so` beside the executable. Run `kyroterm` if the install directory is on your `PATH`. SSH and SFTP use system OpenSSH.
+The script installs the bundled executable at `/usr/local/bin/kyroterm`. To install just for your account, run `sh ./kyroterm-linux-amd64-install.sh --user` without `sudo`. This installs to `~/.local/bin/kyroterm`. Both modes install `libghostty-vt.so` beside the executable. Run `kyroterm` if the install directory is on your `PATH`. SSH and SFTP default to system OpenSSH. Saved hosts can opt into [Built-in SSH](#transports-and-credentials).
 
 ### Updates
 
@@ -96,11 +96,15 @@ SSH checks host keys strictly. If a connection fails because the server's host k
 - **Replace and connect**: removes the keys saved for that host and port first. It is offered when keys are already saved or the key changed.
 - **Don't connect**: leaves the connection failed.
 
-For a changed key, KyroTerm offers only scanned keys that match the fingerprint OpenSSH reported for the server. Compare fingerprints with the server's administrator before trusting them. Your `~/.ssh/known_hosts` file is never edited.
+Built-in SSH shows the key from the handshake. For a changed key with system OpenSSH, KyroTerm offers only scanned keys that match the reported fingerprint. Compare fingerprints with the server's administrator before trusting them. Your `~/.ssh/known_hosts` file is never edited.
 
 ### Transports and credentials
 
-SSH, forwarding and SFTP use the system OpenSSH client. The serial and local terminal transports use the operating system directly. Linux credential storage requires `secret-tool`. Build with cgo enabled on macOS to use the native Keychain.
+Select **Built-in SSH (Preview)** in a saved SSH host’s editor to use a terminal, Files, or local, remote and dynamic forwarding without installing OpenSSH. Enter the address and supply a username on the host or its identity. Choose Built-in SSH for every jump host in the route. Dynamic forwarding supports SOCKS5 CONNECT and resolves names on the remote side. An empty bind address defaults to `127.0.0.1`.
+
+Built-in SSH ignores OpenSSH configuration. Use **System OpenSSH** for aliases, ProxyCommand and authentication methods that require the system client. Quick Connect and unsaved Files destinations use System OpenSSH. To switch back, edit the saved host and change its SSH engine. A failed connection never switches engines automatically.
+
+The serial and local terminal transports use the operating system directly. Linux credential storage requires `secret-tool`. Build with cgo enabled on macOS to use the native Keychain.
 
 ## Library
 
@@ -132,10 +136,6 @@ Builds tagged `e2e` include MyGo's automation plugin. Set `MYGO_AUTOMATION` to a
 ```sh
 go build -tags e2e -o kyroterm-e2e.exe .
 ```
-
-## Roadmap
-
-- Embed SSH and SFTP clients in KyroTerm so packaged builds can connect without a system OpenSSH installation.
 
 ## License
 
