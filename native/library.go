@@ -65,9 +65,14 @@ type collectionSpec struct {
 	fields     []fieldSpec
 }
 
+const systemEngine = "System OpenSSH"
+const previewEngine = "Built-in SSH (Preview)"
+
 var libraryCollections = []collectionSpec{
 	{"hosts", "Hosts", []fieldSpec{
 		field("label", "Label"), choice("protocol", "Protocol", storage.ProtocolSSH, storage.ProtocolTelnet, storage.ProtocolSerial, storage.ProtocolLocal),
+		forProtocols(choice("ssh_engine", "SSH engine", systemEngine, previewEngine), storage.ProtocolSSH),
+		forProtocols(fieldOf("ssh_agent", "Use SSH agent instead of the selected key", "checkbox", false), storage.ProtocolSSH),
 		forProtocols(field("address", "Address"), storage.ProtocolSSH, storage.ProtocolTelnet),
 		forProtocols(suggest(field("address", "Device"), func(storage.Data) []string { return serial.Devices() }), storage.ProtocolSerial),
 		forProtocols(suggest(fieldOf("baud", "Baud rate (blank for the Serial settings’)", "number", nil), func(storage.Data) []string { return baudChoices }), storage.ProtocolSerial),
@@ -281,6 +286,14 @@ func (a *nativeApp) libraryAction(action func() error) func() {
 func (a *nativeApp) editRecord(key string, values record) {
 	spec := collectionByKey(key)
 	a.openEditor(spec.title, spec.fields, values, func(value record) (func(), error) {
+		if key == "hosts" && text(value["protocol"]) == storage.ProtocolSSH && text(value["ssh_engine"]) == "builtin" {
+			if text(value["address"]) == "" || strings.Contains(text(value["address"]), "@") {
+				return nil, errors.New("Enter a direct SSH address without the username")
+			}
+			if text(value["username"]) == "" && !slices.ContainsFunc(a.w.snapshot().Identities, func(i storage.Identity) bool { return i.ID == text(value["identity_id"]) && i.Username != "" }) {
+				return nil, errors.New("Built-in SSH requires a username here or in the identity")
+			}
+		}
 		if key == "known_hosts" {
 			// Known hosts have no id: find the entry in the saved list, which may
 			// have changed since the editor opened.
@@ -698,9 +711,16 @@ func (a *nativeApp) editorDialog() {
 		fields := make([]editorField, len(r.fields))
 		ui.ScrollView().Style(s.MaxHeight(480)).Children(func() {
 			ui.Column().Style(s.Gap(10), s.Padding(2, 4)).Children(func() {
-				var protocol *ui.Signal[string]
+				var protocol, engine *ui.Signal[string]
 				for i, spec := range r.fields {
 					fields[i] = newEditorField(r, spec)
+					if spec.key == "ssh_engine" {
+						engine = fields[i].text
+					}
+					if spec.key == "ssh_agent" && engine != nil {
+						ui.Show(func() bool { return spec.shown(protocol.Get()) && engine.Get() == previewEngine }, func() { a.editorControl(r, fields[i]) })
+						continue
+					}
 					if spec.key == "protocol" {
 						protocol = fields[i].text
 					}
@@ -770,6 +790,13 @@ func newEditorField(r *editorRequest, spec fieldSpec) editorField {
 		return f
 	}
 	value := text(current)
+	if spec.key == "ssh_engine" {
+		if value == "builtin" {
+			value = previewEngine
+		} else {
+			value = systemEngine
+		}
+	}
 	if spec.kind == "select" && value == "" && len(spec.options) > 0 {
 		value = spec.options[0]
 	}
@@ -789,6 +816,11 @@ func (a *nativeApp) editorControl(r *editorRequest, f editorField) {
 		switch {
 		case spec.kind == "select":
 			ui.Select(f.text, spec.options).Label(spec.label)
+			if spec.key == "ssh_engine" {
+				ui.Show(func() bool { return f.text.Get() == previewEngine }, func() {
+					ui.Text("Built-in SSH ignores OpenSSH configuration. Enter a direct address and a username here or in the identity.").Style(smallMuted)
+				})
+			}
 		case strings.HasPrefix(spec.kind, "@"):
 			a.referenceSelect(f.text, spec, text(r.values["id"]))
 		case spec.kind == "textarea":
@@ -897,6 +929,11 @@ func readEditor(values record, fields []editorField) (record, error) {
 		}
 		var value any
 		switch {
+		case f.spec.key == "ssh_engine":
+			value = "openssh"
+			if f.text.Peek() == previewEngine {
+				value = "builtin"
+			}
 		case f.spec.kind == "checkbox":
 			value = f.checked.Peek()
 		case f.spec.kind == "number":

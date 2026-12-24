@@ -153,11 +153,15 @@ func TestLoginWithOpenSSH(t *testing.T) {
 		return err == nil
 	})
 
+	checkForwarding(t, me.Username, uint16(port), path("key"), hostKey)
 	w := &workspace{ctx: t.Context(), sessions: map[string]*session{}}
 	target := fileTarget{Destination: me.Username + "@127.0.0.1", Port: uint16(port)}
 	options, err := w.prepareFileTarget(target)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if os.Getenv("KYROTERM_MEASURE_SFTP") == "1" {
+		measureSFTP(t, w, target, path("key"), hostKey, dir)
 	}
 	info, err := w.create(w.ctx, options, options, false)
 	if err != nil {
