@@ -217,7 +217,13 @@ func (w *workspace) scanAsConnected(ctx context.Context, problem hostKeyProblem,
 			return w.hostKeyThrough(ctx, problem, hop)
 		}
 	}
-	return w.scanHostKeys(ctx, problem.Host, problem.Port)
+	keys, err := w.scanHostKeys(ctx, problem.Host, problem.Port)
+	if err != nil && ctx.Err() == nil {
+		if fallback := recoverHostKey(ctx, problem.Host, problem.Port); len(fallback) > 0 {
+			return fallback, nil
+		}
+	}
+	return keys, err
 }
 
 // scanSavedHost scans the keys of a saved SSH host.
@@ -225,6 +231,9 @@ func (w *workspace) scanSavedHost(ctx context.Context, id string) ([]scannedHost
 	options, err := w.prepareFileTarget(fileTarget{Host: id})
 	if err != nil {
 		return nil, err
+	}
+	if options.nativeSSH != nil {
+		return w.discoverKeys(ctx, *options.nativeSSH)
 	}
 	target, _, _, ok := runSSHConfigDump(ctx, options.probe())
 	if !ok {

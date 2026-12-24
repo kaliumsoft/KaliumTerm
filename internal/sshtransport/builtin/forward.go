@@ -30,7 +30,7 @@ func (f *forward) Wait() error  { return <-f.done }
 
 func (b Backend) Forward(parent context.Context, o tr.Options, out io.Writer) (tr.Terminal, error) {
 	rule := o.Rule
-	if rule == nil || (rule.Kind != "local" && rule.Kind != "remote") {
+	if rule == nil || (rule.Kind != "local" && rule.Kind != "remote" && rule.Kind != "dynamic") {
 		return nil, tr.Failure(tr.Unsupported, errors.New("select System OpenSSH for this forwarding type"))
 	}
 	host, _, err := net.SplitHostPort(rule.Bind)
@@ -77,19 +77,40 @@ func (b Backend) Forward(parent context.Context, o tr.Options, out io.Writer) (t
 				f.done <- tr.Failure(tr.Network, err)
 				return
 			}
-			go relay(ctx, conn, rule.Destination, dial, timeout)
+			go relay(ctx, conn, *rule, dial, timeout)
 		}
 	}()
 	return f, nil
 }
 
-func relay(ctx context.Context, in net.Conn, dest string, dial func(context.Context, string, string) (net.Conn, error), timeout time.Duration) {
+func relay(ctx context.Context, in net.Conn, rule tr.Forward, dial func(context.Context, string, string) (net.Conn, error), timeout time.Duration) {
 	defer in.Close()
 	stop := context.AfterFunc(ctx, func() { in.Close() })
 	defer stop()
+	dest := rule.Destination
+	if rule.Kind == "dynamic" {
+		if err := in.SetDeadline(time.Now().Add(timeout)); err != nil {
+			return
+		}
+		var err error
+		dest, err = socksDestination(in)
+		if err != nil {
+			return
+		}
+	}
 	opening, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	out, err := dial(opening, "tcp", dest)
+	if rule.Kind == "dynamic" {
+		if err != nil {
+			socksReply(in, 5)
+			return
+		}
+		if socksReply(in, 0) != nil || in.SetDeadline(time.Time{}) != nil {
+			out.Close()
+			return
+		}
+	}
 	if err != nil {
 		return
 	}

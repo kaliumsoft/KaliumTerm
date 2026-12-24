@@ -123,6 +123,12 @@ func startSSHServer(t *testing.T, host string, methods ...string) *testSSHServer
 }
 
 func (p *testSSHServer) serve(conn net.Conn, config *ssh.ServerConfig) {
+	defer func() {
+		conn.Close()
+		p.mu.Lock()
+		p.conns = slices.DeleteFunc(p.conns, func(c net.Conn) bool { return c == conn })
+		p.mu.Unlock()
+	}()
 	server, channels, requests, err := ssh.NewServerConn(conn, config)
 	if err != nil {
 		return
