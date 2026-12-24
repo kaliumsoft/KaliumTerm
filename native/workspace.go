@@ -36,6 +36,8 @@ import (
 const outputLimit = 1024 * 1024
 
 type session struct {
+	states      chan string
+	failure     error
 	info        sessionInfo
 	mu          sync.Mutex
 	inputMu     sync.Mutex
@@ -69,6 +71,7 @@ type sessionInfo struct {
 }
 
 type sessionOptions struct {
+	nativeSSH        *sshtransport.Options
 	presentedKey     string // public key received in a built-in handshake
 	Destination      string `json:"destination"`
 	Protocol         string `json:"protocol"`
@@ -248,10 +251,13 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 	}
 	s := &session{info: sessionInfo{ID: id, Title: title, Latin1: options.latin1, SkipCloseConfirm: options.skipCloseConfirm}, cancel: cancel, local: options.Protocol == "" && options.Destination == "", reconnect: request, done: make(chan struct{})}
 	s.info.Interactive = options.Protocol == "telnet" || options.Protocol == "serial" || (options.Destination != "" && options.RuleID == "")
-	if options.Destination != "" && options.Protocol != "telnet" && options.Protocol != "serial" {
+	if options.nativeSSH != nil {
+		s.prepared = options
+		s.states = make(chan string, 8)
+	} else if options.Destination != "" && options.Protocol != "telnet" && options.Protocol != "serial" {
 		s.sshProbe, s.prepared = options.probe(), options
 	}
-	if s.sshProbe != nil && s.info.Interactive {
+	if (s.sshProbe != nil || options.nativeSSH != nil) && s.info.Interactive {
 		s.login = &sshLogin{}
 		s.firstOutput = make(chan struct{})
 	}
@@ -265,34 +271,40 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 			return sessionInfo{}, err
 		}
 	}
-	switch options.Protocol {
-	case "telnet":
-		address := net.JoinHostPort(strings.Trim(options.Address, "[]"), strconv.Itoa(int(options.Port)))
-		password, _ := credential.Get(options.credentials[0])
-		s.input, wait, err = openTelnetWithOptions(ctx, address, s, telnetOptions{TerminalType: options.termType, Rows: 24, Cols: 80,
-			Username: options.telnetUser, Password: password, UserPrompts: options.userPrompts, PasswordPrompts: options.passwordPrompts})
-	case "serial":
-		s.input, wait, err = serial.Open(ctx, options.serial, s)
-	default:
-		var program string
-		var args []string
-		program, args, err = options.command()
-		if err == nil {
-			if s.local {
-				dir, _ := os.UserHomeDir()
-				s.input, wait, err = pty.OpenWithEnv(ctx, program, args, append(os.Environ(), "TERM="+options.termType), dir, s)
-				s.info.Interactive = err == nil
-			}
-			if !s.local || errors.Is(err, pty.ErrUnavailable) {
-				backend := options.systemSSH(program, args)
-				open := backend.Terminal
-				if s.local || options.RuleID != "" {
-					open = backend.Forward
+	if options.nativeSSH != nil {
+		p := &pendingTerminal{cancel: cancel}
+		s.input = p
+		wait = func() error { return w.runBuiltin(ctx, s, p, options) }
+	} else {
+		switch options.Protocol {
+		case "telnet":
+			address := net.JoinHostPort(strings.Trim(options.Address, "[]"), strconv.Itoa(int(options.Port)))
+			password, _ := credential.Get(options.credentials[0])
+			s.input, wait, err = openTelnetWithOptions(ctx, address, s, telnetOptions{TerminalType: options.termType, Rows: 24, Cols: 80,
+				Username: options.telnetUser, Password: password, UserPrompts: options.userPrompts, PasswordPrompts: options.passwordPrompts})
+		case "serial":
+			s.input, wait, err = serial.Open(ctx, options.serial, s)
+		default:
+			var program string
+			var args []string
+			program, args, err = options.command()
+			if err == nil {
+				if s.local {
+					dir, _ := os.UserHomeDir()
+					s.input, wait, err = pty.OpenWithEnv(ctx, program, args, append(os.Environ(), "TERM="+options.termType), dir, s)
+					s.info.Interactive = err == nil
 				}
-				var terminal sshtransport.Terminal
-				terminal, err = open(ctx, sshtransport.Options{}, s)
-				if err == nil {
-					s.input, wait = terminal, terminal.Wait
+				if !s.local || errors.Is(err, pty.ErrUnavailable) {
+					backend := options.systemSSH(program, args)
+					open := backend.Terminal
+					if s.local || options.RuleID != "" {
+						open = backend.Forward
+					}
+					var terminal sshtransport.Terminal
+					terminal, err = open(ctx, sshtransport.Options{}, s)
+					if err == nil {
+						s.input, wait = terminal, terminal.Wait
+					}
 				}
 			}
 		}
@@ -323,6 +335,7 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 			fmt.Fprintln(s, "\nConnection ended:", result)
 		}
 		s.mu.Lock()
+		s.failure = err
 		s.closed = true
 		s.interrupted = ctx.Err() == nil && connectionInterrupted(options, err, s.output, s.sentSaved.Load())
 		// Longer than connecting takes: it was a session, not a failed try.
@@ -339,7 +352,7 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 			}
 		}
 	}()
-	if options.startup != "" {
+	if options.nativeSSH == nil && options.startup != "" {
 		go func() {
 			if s.login != nil && !s.waitLogin(options.askpass != nil) {
 				return
@@ -362,6 +375,9 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 // when a saved secret answered ssh: closed early after that, it was likely
 // refused, and must not be sent again and again.
 func connectionInterrupted(options sessionOptions, err error, output []byte, sentSaved bool) bool {
+	if options.nativeSSH != nil {
+		return sshtransport.Retryable(err)
+	}
 	switch options.Protocol {
 	case "telnet":
 		return err != nil

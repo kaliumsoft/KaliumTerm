@@ -6,8 +6,10 @@ import (
 	"golang.org/x/crypto/ssh"
 	tr "kyroterm/internal/sshtransport"
 	"kyroterm/internal/sshtransport/builtin"
+	"kyroterm/storage"
 	"net"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -45,5 +47,46 @@ func TestBuiltinAuthentication(t *testing.T) {
 		if _, err = b.Dial(ctx, o); !errors.Is(err, context.Canceled) {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestBuiltinTerminal(t *testing.T) {
+	server := startSSHServer(t, "127.0.0.1", "password")
+	store, err := storage.OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Update(func(d *storage.Data) error { d.KnownHosts = []storage.KnownHost{server.known()}; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	w := &workspace{ctx: t.Context(), store: store, sessions: map[string]*session{}}
+	t.Setenv("PATH", t.TempDir())
+	o := sessionOptions{Destination: "al@" + server.host, Port: server.port, startup: "echo ready"}
+	o.nativeSSH, err = builtinOptions(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := w.create(t.Context(), o, o, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := w.lookup(info.ID)
+	defer s.cancel()
+	output := func() string { s.mu.Lock(); defer s.mu.Unlock(); return string(s.output) }
+	eventually(t, "password", output, func() bool { return strings.Contains(output(), "password:") })
+	if err = s.resize(42, 120); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.writeInput([]byte("right\r")); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "snippet", output, func() bool { _, typed := server.log(); return typed == "echo ready\r" })
+	if strings.Contains(output(), "right") {
+		t.Fatal("password echoed")
+	}
+	server.drop()
+	ended(t, s, output)
+	if !s.interrupted {
+		t.Fatal(output())
 	}
 }

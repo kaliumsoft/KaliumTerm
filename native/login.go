@@ -168,6 +168,9 @@ func (s *session) noteInput(data []byte) (answered bool) {
 	}
 	prompt := l.asking
 	if prompt == "" {
+		if s.prepared.nativeSSH != nil {
+			return false
+		}
 		if l.done {
 			return false
 		}
@@ -192,7 +195,7 @@ func (s *session) noteInput(data []byte) (answered bool) {
 	for _, b := range escapes.ReplaceAll(data, nil) {
 		switch {
 		case b == '\r' || b == '\n':
-			if len(l.typed) > 0 && reusable(prompt) {
+			if s.prepared.nativeSSH == nil && len(l.typed) > 0 && reusable(prompt) {
 				if l.secrets == nil {
 					l.secrets = map[string]string{}
 				}
@@ -225,6 +228,9 @@ func (s *session) loggedIn() (map[string]string, bool) {
 	defer s.mu.Unlock()
 	if s.login == nil || s.closed {
 		return nil, false
+	}
+	if s.prepared.nativeSSH != nil {
+		return nil, s.login.done
 	}
 	connected := s.login.done || s.offset > 0 || len(s.output) > loginLimit
 	if !connected {

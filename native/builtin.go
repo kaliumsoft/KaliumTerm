@@ -1,0 +1,137 @@
+package native
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"strings"
+	"sync"
+
+	"golang.org/x/crypto/ssh"
+
+	"kyroterm/credential"
+	tr "kyroterm/internal/sshtransport"
+	"kyroterm/internal/sshtransport/builtin"
+)
+
+type builtinPrompt func(context.Context, string, bool) (string, bool)
+
+func (w *workspace) builtinBackend(ask builtinPrompt) builtin.Backend {
+	return builtin.Backend{
+		Verify: func(ctx context.Context, o tr.Options, remote net.Addr, key ssh.PublicKey) error {
+			files, err := standardTrustFiles()
+			if err != nil {
+				return err
+			}
+			return verifyBuiltin(o, remote, key, w.snapshot().KnownHosts, files)
+		},
+		Secret: func(ctx context.Context, o tr.Options, key bool) (string, error) {
+			ids := o.Credentials[:2]
+			prompt := o.User + "@" + o.Host + "'s password:"
+			if key {
+				ids = o.Credentials[2:]
+				prompt = "Enter passphrase for key '" + o.KeyPath + "':"
+			}
+			for _, id := range ids {
+				if id != "" {
+					if value, err := credential.Get(id); err == nil && value != "" {
+						return value, nil
+					}
+				}
+			}
+			if ask != nil {
+				if value, ok := ask(ctx, prompt, false); ok {
+					return value, nil
+				}
+			}
+			return "", context.Canceled
+		},
+	}
+}
+
+// pendingTerminal retains the latest window size while the handshake runs.
+// Input during authentication belongs exclusively to the local prompt.
+type pendingTerminal struct {
+	sync.Mutex
+	terminal   tr.Terminal
+	rows, cols uint16
+	cancel     context.CancelFunc
+}
+
+func (p *pendingTerminal) Close() error { p.cancel(); return nil }
+func (p *pendingTerminal) Write(data []byte) (int, error) {
+	p.Lock()
+	t := p.terminal
+	p.Unlock()
+	if t == nil {
+		if strings.ContainsRune(string(data), 3) {
+			p.cancel()
+		}
+		return len(data), nil
+	}
+	return t.Write(data)
+}
+func (p *pendingTerminal) Resize(rows, cols uint16) error {
+	p.Lock()
+	defer p.Unlock()
+	p.rows, p.cols = rows, cols
+	if p.terminal != nil {
+		return p.terminal.Resize(rows, cols)
+	}
+	return nil
+}
+
+func (w *workspace) runBuiltin(ctx context.Context, s *session, p *pendingTerminal, o sessionOptions) error {
+	b := w.builtinBackend(func(ctx context.Context, prompt string, _ bool) (string, bool) {
+		return s.askInTerminal(ctx, askpassRequest{Prompt: prompt})
+	})
+	b.State = func(state string) {
+		select {
+		case s.states <- state:
+		default:
+		}
+	}
+	t, err := b.Terminal(ctx, *o.nativeSSH, s)
+	if err != nil {
+		return err
+	}
+	p.Lock()
+	p.terminal = t
+	if p.rows != 0 {
+		err = t.Resize(p.rows, p.cols)
+	}
+	p.Unlock()
+	if err != nil {
+		t.Close()
+		return tr.Failure(tr.Network, err)
+	}
+	s.mu.Lock()
+	s.login.done = true
+	select {
+	case <-s.firstOutput:
+	default:
+		close(s.firstOutput)
+	}
+	s.mu.Unlock()
+	if o.startup != "" {
+		script := strings.ReplaceAll(strings.ReplaceAll(o.startup, "\r\n", "\n"), "\n", "\r")
+		if _, err = io.WriteString(t, script+"\r"); err != nil {
+			t.Close()
+			return tr.Failure(tr.Network, err)
+		}
+	}
+	return t.Wait()
+}
+
+func builtinOptions(o sessionOptions) (*tr.Options, error) {
+	user, host, _ := cutUser(o.Destination)
+	if user == "" || host == "" || !validForwardHost(host) || len(o.jumps) > 0 || o.RuleID != "" {
+		return nil, tr.Failure(tr.Unsupported, errors.New("built-in SSH needs a direct host and username. For jumps or forwarding select System OpenSSH"))
+	}
+	if !destinationPattern.MatchString(o.Destination) {
+		return nil, fmt.Errorf("invalid SSH destination")
+	}
+	return &tr.Options{Host: host, User: user, Port: o.Port, KeyPath: o.keyPath, Credentials: o.credentials, Term: o.termType}, nil
+}
