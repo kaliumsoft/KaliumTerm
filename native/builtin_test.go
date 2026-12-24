@@ -316,7 +316,7 @@ func checkForwarding(t *testing.T, user string, port uint16, key string, hostKey
 			go func() { defer c.Close(); io.Copy(c, c) }()
 		}
 	}()
-	for _, kind := range []string{"local", "remote"} {
+	for _, kind := range []string{"local", "remote", "dynamic"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Setenv("PATH", t.TempDir())
 			l := listen()
@@ -340,6 +340,17 @@ func checkForwarding(t *testing.T, user string, port uint16, key string, hostKey
 			}
 			defer c.Close()
 			c.SetDeadline(time.Now().Add(5 * time.Second))
+			if kind == "dynamic" {
+				port := target.Addr().(*net.TCPAddr).Port
+				req := append([]byte{5, 1, 0, 5, 1, 0, 3, 9}, []byte("localhost")...)
+				if _, err = c.Write(append(req, byte(port>>8), byte(port))); err != nil {
+					t.Fatal(err)
+				}
+				var reply [12]byte
+				if _, err = io.ReadFull(c, reply[:]); err != nil || !bytes.Equal(reply[:4], []byte{5, 0, 5, 0}) {
+					t.Fatal(err, reply)
+				}
+			}
 			if _, err = c.Write([]byte("ping")); err != nil {
 				t.Fatal(err)
 			}
