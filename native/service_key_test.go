@@ -2,6 +2,11 @@ package native
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"encoding/pem"
+	"golang.org/x/crypto/ssh"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,5 +44,45 @@ func TestReplacedKeyUpdatesPublicKey(t *testing.T) {
 		if len(got) < 2 || got[1] != want[1] || store.Snapshot().Keys[0].Kind != "ssh-ed25519" {
 			t.Errorf("passphrase %q: %+v, want %s", passphrase, store.Snapshot().Keys[0], public)
 		}
+	}
+}
+
+func TestNativeKeyImport(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	for _, kind := range []string{"Ed25519", "RSA"} {
+		entry, raw, err := generateKey(kind, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		public, err := validatePrivateKey(raw)
+		if err != nil || public+" test" != entry.Public {
+			t.Fatal(kind, err)
+		}
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, err := ssh.NewPublicKey(&key.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, locked := range []bool{false, true} {
+		var block *pem.Block
+		if locked {
+			block, err = ssh.MarshalPrivateKeyWithPassphrase(key, "", []byte("pass"))
+		} else {
+			block, err = ssh.MarshalPrivateKey(key, "")
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		public, err := validatePrivateKey(pem.EncodeToMemory(block))
+		if err != nil || public+"\n" != string(ssh.MarshalAuthorizedKey(pub)) {
+			t.Fatal(locked, err)
+		}
+	}
+	if _, err = validatePrivateKey(ssh.MarshalAuthorizedKey(pub)); err == nil {
+		t.Fatal("accepted public key")
 	}
 }

@@ -2,6 +2,7 @@ package native
 
 import (
 	"context"
+	"kyroterm/storage"
 	"maps"
 	"strconv"
 	"strings"
@@ -23,7 +24,7 @@ type hostKeyRequest struct {
 }
 
 func (r *hostKeyRequest) name() string {
-	if r.problem.Port != 22 {
+	if r.options.presentedKey != "" || r.problem.Port != 22 {
 		return "[" + r.problem.Host + "]:" + strconv.Itoa(int(r.problem.Port))
 	}
 	return r.problem.Host
@@ -110,7 +111,13 @@ func (a *nativeApp) hostKeyDialog(shown *ui.Signal[*hostKeyRequest]) {
 		ui.OnCleanup(cancel)
 		c := ui.Current()
 		go func() {
-			scanned, err := a.scanKeys(ctx, r.problem, r.options)
+			var scanned []scannedHostKey
+			var err error
+			if r.options.presentedKey != "" {
+				scanned = []scannedHostKey{{KnownHost: storage.KnownHost{Host: r.problem.Host, Port: r.problem.Port, Key: r.options.presentedKey}, Fingerprint: r.problem.Fingerprint}}
+			} else {
+				scanned, err = a.scanKeys(ctx, r.problem, r.options)
+			}
 			c.Post(func() {
 				if ctx.Err() != nil {
 					return
@@ -163,6 +170,9 @@ func (a *nativeApp) hostKeyDialog(shown *ui.Signal[*hostKeyRequest]) {
 					replace.Style(s.Background(s.Palette.Danger))
 				}
 				replace.OnClick(func() { trust(true) })
+			}
+			if r.problem.Changed && r.options.presentedKey != "" {
+				return
 			}
 			if r.problem.Changed {
 				ui.Button("Save and connect").Disabled(unavailable).OnClick(func() { trust(false) })
