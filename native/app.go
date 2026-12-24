@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kyroterm/internal/sshtransport"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -22,6 +23,7 @@ import (
 // tab is a session shown in the native window, with the terminal that
 // shows its output. Its fields belong to the main thread.
 type tab struct {
+	challenge        *ui.Signal[*challenge]
 	stage            *ui.Signal[string]
 	id               string
 	info             sessionInfo
@@ -316,6 +318,7 @@ func (a *nativeApp) registerWithSettings(info sessionInfo, override *storage.Set
 	t := &tab{app: a, id: info.ID, info: info, title: ui.NewSignal(info.Title), s: sess, skipConfirm: info.SkipCloseConfirm,
 		closed: ui.NewSignal(false), command: ui.NewSignal(""), sending: ui.NewSignal(false), findOpen: ui.NewSignal(false)}
 	t.autoCloseSeconds = ui.NewSignal(0)
+	t.challenge = ui.NewSignal[*challenge](nil)
 	t.stage = ui.NewSignal("Connecting")
 	t.connecting = ui.NewSignal(false)
 	t.retrying = ui.NewSignal(false)
@@ -348,6 +351,12 @@ func (a *nativeApp) watchSession(t *tab) {
 				select {
 				case <-sess.done:
 					return
+				case q := <-sess.challenges:
+					a.update(func() {
+						if t.s == sess {
+							t.challenge.Set(q)
+						}
+					})
 				case state := <-sess.states:
 					a.update(func() {
 						if t.s == sess {
@@ -379,6 +388,9 @@ func (a *nativeApp) watchSession(t *tab) {
 				return
 			}
 			t.connecting.Set(false)
+			if t.challenge != nil {
+				t.challenge.Set(nil)
+			}
 			t.closed.Set(true)
 			if sess.interrupted {
 				a.retryConnection(t)
@@ -653,6 +665,16 @@ func (a *nativeApp) retryConnection(t *tab) {
 			}
 			info, err := a.w.reconnectSession(ctx, id)
 			if err != nil {
+				var failure *sshtransport.Error
+				if errors.As(err, &failure) && !sshtransport.Retryable(err) {
+					a.update(func() {
+						if ctx.Err() == nil {
+							t.stopReconnecting()
+							t.app.report(err)
+						}
+					})
+					return
+				}
 				continue
 			}
 			a.update(func() {
@@ -841,7 +863,16 @@ func (a *nativeApp) tabButton(t *tab) {
 // statusDot is a session's state: green while it runs, grey once it has
 // ended. Assistive technology reads the session state.
 func statusDot(t *tab) {
-	ui.Box().Role(ui.RoleImage).Label(t.sessionState).
+	ui.Box().Role(ui.RoleImage).Label(t.sessionState).Tooltip(func() string {
+		state := t.sessionState()
+		if t.s != nil && t.s.prepared.nativeSSH != nil {
+			return previewEngine + " · " + state
+		}
+		if t.s != nil && t.s.sshProbe != nil {
+			return systemEngine + " · " + state
+		}
+		return state
+	}).
 		Style(statusDotStyle, s.When(func() bool { return t.sessionState() != "Running" }, s.Background(s.Palette.TextMuted)))
 }
 
@@ -875,7 +906,12 @@ func (a *nativeApp) tabMenu(t *tab) func(m *ui.Menu) {
 		m.Item("Duplicate in new window").OnClick(func() { a.duplicateSession(t, true) })
 		if target, ok := a.sessionFiles(t); ok {
 			_, connected := t.s.loggedIn()
-			m.Item("Start SFTP").Disabled(!connected).OnClick(func() { a.openFiles(target, t.title.Get()) })
+			m.Item("Start SFTP").Disabled(!connected).OnClick(func() {
+				if t.s.prepared.nativeSSH != nil {
+					target.SessionID = t.info.ID
+				}
+				a.openFiles(target, t.title.Get())
+			})
 		}
 		m.Separator()
 		m.Item("Move to new window").Disabled(len(a.tabs.Peek()) < 2).OnClick(func() { a.detachTab(t, nil) })
@@ -953,6 +989,18 @@ func (a *nativeApp) endedBar(t *tab) {
 			ui.Show(func() bool { return t.autoCloseSeconds.Get() > 0 }, func() {
 				ui.Button("Keep Open").OnClick(func() { a.cancelAutoClose(t) })
 			})
+			if t.s.prepared.nativeSSH != nil && t.s.failure != nil {
+				ui.Button("Switch to System OpenSSH…").OnClick(func() {
+					a.cancelAutoClose(t)
+					for _, r := range records(a.data.Peek(), "hosts") {
+						if text(r["id"]) == a.hostOf(t) {
+							r["ssh_engine"] = "openssh"
+							a.editRecord("hosts", r)
+							return
+						}
+					}
+				})
+			}
 			ui.Button("Reconnect").Disabled(busy).OnClick(func() {
 				busy.Set(true)
 				a.reconnect(t, func() { busy.Set(false) })
@@ -964,6 +1012,9 @@ func (a *nativeApp) endedBar(t *tab) {
 
 func (a *nativeApp) sessionBody(t *tab, focus bool) {
 	terminalFindDialog(t)
+	if t.challenge != nil {
+		challengeDialog(t.challenge)
+	}
 	ui.Show(func() bool { return t.connecting.Get() || t.retrying.Get() }, func() {
 		a.connectionScreen(t)
 	}, func() {

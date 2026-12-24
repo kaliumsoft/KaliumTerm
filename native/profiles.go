@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"kyroterm/credential"
+	tr "kyroterm/internal/sshtransport"
 	"kyroterm/privatefile"
 	"kyroterm/serial"
 	"kyroterm/storage"
@@ -105,9 +106,28 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 			options.Destination, options.keyPath, options.credentials = login.Destination, login.keyPath, login.credentials
 			options.sshArgs = append(options.sshArgs, login.sshArgs...)
 			if host.JumpID != nil {
-				if options.jumps, err = w.jumpChain(data, host.ID, *host.JumpID); err != nil {
+				if *host.JumpID == "" {
+					return fmt.Errorf("missing SSH jump host")
+				}
+				options.jumps, err = w.jumpChain(data, host, *host.JumpID)
+				if err != nil {
 					return err
 				}
+			}
+			switch host.SSHEngine {
+			case "", "openssh":
+			case "builtin":
+				if strings.Contains(host.Address, "@") {
+					return fmt.Errorf("use a direct SSH address and separate username or select System OpenSSH")
+				}
+				options.nativeSSH, err = builtinOptions(*options)
+				if err != nil {
+					return err
+				}
+				options.nativeSSH.Agent = host.SSHAgent
+				options.nativeSSH.Keepalive = time.Duration(min(settings.KeepaliveSecs, 3600)) * time.Second
+			default:
+				return fmt.Errorf("unknown SSH engine %q. Select System OpenSSH or Built-in SSH", host.SSHEngine)
 			}
 			if host.StartupSnippet != nil && rule == nil {
 				for _, snippet := range data.Snippets {
@@ -121,11 +141,19 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 				options.title = options.Destination
 			}
 			if rule != nil {
-				args, err := forwardingArgs(*rule)
-				if err != nil {
-					return err
+				if options.nativeSSH != nil {
+					f, err := forwardRule(*rule)
+					if err != nil {
+						return err
+					}
+					options.nativeSSH.Rule = f
+				} else {
+					args, err := forwardingArgs(*rule)
+					if err != nil {
+						return err
+					}
+					options.sshArgs = append(options.sshArgs, args...)
 				}
-				options.sshArgs = append(options.sshArgs, args...)
 				if rule.Label != "" {
 					options.title = rule.Label
 				}
@@ -135,6 +163,9 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 	}
 	switch options.Protocol {
 	case "", "ssh":
+		if options.nativeSSH != nil {
+			return nil
+		}
 		if options.Protocol == "ssh" && options.Destination == "" {
 			options.Destination = options.Address
 			if options.Destination == "" {
@@ -327,8 +358,8 @@ func askpassIDs(prompt, destination, keyPath, host, identity, key string) []stri
 }
 
 // jumpChain are the jump hosts from id on, the first one to connect to first.
-func (w *workspace) jumpChain(data storage.Data, origin, id string) ([]sessionOptions, error) {
-	visited := map[string]bool{origin: true}
+func (w *workspace) jumpChain(data storage.Data, origin storage.Host, id string) ([]sessionOptions, error) {
+	visited := map[string]bool{origin.ID: true}
 	var chain []sessionOptions
 	for id != "" {
 		if visited[id] || len(chain) >= 16 {
@@ -343,6 +374,16 @@ func (w *workspace) jumpChain(data storage.Data, origin, id string) ([]sessionOp
 		if err != nil {
 			return nil, err
 		}
+		if origin.SSHEngine == "builtin" {
+			if host.SSHEngine != "builtin" || strings.Contains(host.Address, "@") {
+				return nil, fmt.Errorf("select Built-in SSH and a direct address for jump host %s", host.Title())
+			}
+			jump.nativeSSH, err = builtinOptions(jump)
+			if err != nil {
+				return nil, err
+			}
+			jump.nativeSSH.Agent = host.SSHAgent
+		}
 		if !destinationPattern.MatchString(jump.Destination) {
 			return nil, fmt.Errorf("invalid jump host address")
 		}
@@ -353,6 +394,9 @@ func (w *workspace) jumpChain(data storage.Data, origin, id string) ([]sessionOp
 		id = ""
 		if host.JumpID != nil {
 			id = *host.JumpID
+			if id == "" {
+				return nil, fmt.Errorf("missing SSH jump host")
+			}
 		}
 	}
 	return chain, nil
@@ -393,6 +437,20 @@ func (w *workspace) sshLoginOptions(data storage.Data, host storage.Host) (sessi
 }
 
 func forwardingArgs(rule storage.Rule) ([]string, error) {
+	f, err := forwardRule(rule)
+	if err != nil {
+		return nil, err
+	}
+	if f.Kind == "dynamic" {
+		return []string{"-D", f.Bind}, nil
+	}
+	flag := "-L"
+	if f.Kind == "remote" {
+		flag = "-R"
+	}
+	return []string{flag, f.Bind + ":" + f.Destination}, nil
+}
+func forwardRule(rule storage.Rule) (*tr.Forward, error) {
 	bind := strings.Trim(rule.BindAddress, "[]")
 	if bind == "" {
 		bind = "127.0.0.1"
@@ -401,19 +459,17 @@ func forwardingArgs(rule storage.Rule) ([]string, error) {
 		return nil, fmt.Errorf("invalid forwarding bind address or port")
 	}
 	endpoint := net.JoinHostPort(bind, strconv.Itoa(int(rule.BindPort)))
-	switch strings.ToLower(string(rule.Kind)) {
+	f := &tr.Forward{Kind: strings.ToLower(string(rule.Kind)), Bind: endpoint}
+	switch f.Kind {
 	case "dynamic":
-		return []string{"-D", endpoint}, nil
+		return f, nil
 	case "local", "remote":
 		dest := strings.Trim(rule.DestHost, "[]")
 		if !validForwardHost(dest) || rule.DestPort == 0 {
 			return nil, fmt.Errorf("invalid forwarding destination")
 		}
-		flag := "-L"
-		if strings.EqualFold(string(rule.Kind), "remote") {
-			flag = "-R"
-		}
-		return []string{flag, endpoint + ":" + net.JoinHostPort(dest, strconv.Itoa(int(rule.DestPort)))}, nil
+		f.Destination = net.JoinHostPort(dest, strconv.Itoa(int(rule.DestPort)))
+		return f, nil
 	default:
 		return nil, fmt.Errorf("unknown forwarding type")
 	}

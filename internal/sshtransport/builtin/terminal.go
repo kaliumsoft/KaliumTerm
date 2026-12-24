@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -13,9 +14,9 @@ import (
 
 type terminal struct {
 	io.WriteCloser
-	session *ssh.Session
-	client  *ssh.Client
-	stop    func() bool
+	session   *ssh.Session
+	owner     *connection
+	closeOnce func()
 }
 
 func (b Backend) open(ctx context.Context, o tr.Options) (*terminal, error) {
@@ -41,7 +42,11 @@ func (b Backend) open(ctx context.Context, o tr.Options) (*terminal, error) {
 	if o.Keepalive > 0 {
 		go keepalive(c, o.Keepalive)
 	}
-	return &terminal{input, s, c, stop}, nil
+	if !stop() {
+		c.Close()
+		return nil, ctx.Err()
+	}
+	return (&connection{client: c, refs: 1}).channel(ctx, s, input), nil
 }
 
 func keepalive(c *ssh.Client, interval time.Duration) {
@@ -89,7 +94,7 @@ func (b Backend) Terminal(ctx context.Context, o tr.Options, out io.Writer) (tr.
 func (t *terminal) Resize(rows, cols uint16) error {
 	return t.session.WindowChange(int(rows), int(cols))
 }
-func (t *terminal) Close() error { t.stop(); return t.client.Close() }
+func (t *terminal) Close() error { t.closeOnce(); return nil }
 func (t *terminal) Wait() error {
 	defer t.Close()
 	err := t.session.Wait()
@@ -98,4 +103,49 @@ func (t *terminal) Wait() error {
 		return tr.Failure(tr.Network, err)
 	}
 	return err
+}
+
+// A terminal and its Files channels hold separate leases on one SSH connection.
+type connection struct {
+	mu     sync.Mutex
+	client *ssh.Client
+	refs   int
+}
+
+func (c *connection) release() {
+	c.mu.Lock()
+	c.refs--
+	last := c.refs == 0
+	c.mu.Unlock()
+	if last {
+		c.client.Close()
+	}
+}
+func (c *connection) channel(ctx context.Context, s *ssh.Session, in io.WriteCloser) *terminal {
+	closeChannel := sync.OnceFunc(func() { c.release(); s.Close() })
+	stop := context.AfterFunc(ctx, closeChannel)
+	return &terminal{WriteCloser: in, session: s, owner: c, closeOnce: func() { stop(); closeChannel() }}
+}
+
+func (t *terminal) OpenFiles(ctx context.Context) (io.ReadWriteCloser, error) {
+	c := t.owner
+	c.mu.Lock()
+	if c.refs == 0 {
+		c.mu.Unlock()
+		return nil, io.ErrClosedPipe
+	}
+	c.refs++
+	c.mu.Unlock()
+	s, err := c.client.NewSession()
+	if err != nil {
+		c.release()
+		return nil, err
+	}
+	in, err := s.StdinPipe()
+	if err != nil {
+		c.release()
+		s.Close()
+		return nil, err
+	}
+	return openSubsystem(c.channel(ctx, s, in))
 }
