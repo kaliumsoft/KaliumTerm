@@ -69,6 +69,7 @@ type sessionInfo struct {
 }
 
 type sessionOptions struct {
+	presentedKey     string // public key received in a built-in handshake
 	Destination      string `json:"destination"`
 	Protocol         string `json:"protocol"`
 	Address          string `json:"address"`
