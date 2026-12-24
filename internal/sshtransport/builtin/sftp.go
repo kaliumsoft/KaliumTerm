@@ -2,7 +2,7 @@ package builtin
 
 import (
 	"context"
-	"errors"
+
 	"io"
 
 	tr "kyroterm/internal/sshtransport"
@@ -32,8 +32,4 @@ func openSubsystem(t *terminal) (io.ReadWriteCloser, error) {
 		return nil, tr.Failure(tr.Unsupported, err)
 	}
 	return subsystem{out, t}, nil
-}
-
-func (Backend) Forward(context.Context, tr.Options, io.Writer) (tr.Terminal, error) {
-	return nil, tr.Failure(tr.Unsupported, errors.New("select System OpenSSH for forwarding"))
 }

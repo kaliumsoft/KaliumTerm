@@ -56,6 +56,7 @@ func (s *SerialOptions) UnmarshalJSON(raw []byte) error {
 }
 
 type Host struct {
+	SSHAgent         bool    `json:"ssh_agent,omitempty"`
 	SSHEngine        string  `json:"ssh_engine,omitempty"`
 	ID               string  `json:"id"`
 	Protocol         string  `json:"protocol"`

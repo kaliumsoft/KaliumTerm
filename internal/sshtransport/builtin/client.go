@@ -5,9 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"golang.org/x/crypto/ssh/agent"
+	"io"
 	"net"
 	"os"
 	"strconv"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -21,6 +24,24 @@ type Backend struct {
 	State     func(string)
 }
 
+type ownedConn struct {
+	net.Conn
+	closeOnce func() error
+}
+
+func (c ownedConn) Close() error { return c.closeOnce() }
+
+// The SSH reader and the caller can both close a tunnel during shutdown.
+func ownTunnel(channel net.Conn, parent *ssh.Client) net.Conn {
+	return ownedConn{channel, sync.OnceValue(func() error {
+		err := parent.Close()
+		if errors.Is(err, net.ErrClosed) {
+			return nil
+		}
+		return err
+	})}
+}
+
 func (b Backend) state(s string) {
 	if b.State != nil {
 		b.State(s)
@@ -28,32 +49,64 @@ func (b Backend) state(s string) {
 }
 
 func (b Backend) Dial(ctx context.Context, o tr.Options) (*ssh.Client, error) {
-	if o.User == "" || o.Host == "" || b.Verify == nil || len(o.Jumps) > 0 {
-		return nil, tr.Failure(tr.Unsupported, errors.New("provide a direct host, username and host verifier or select System OpenSSH"))
+	route := append(o.Jumps[:len(o.Jumps):len(o.Jumps)], o)
+	for _, hop := range route {
+		if hop.User == "" || hop.Host == "" || b.Verify == nil {
+			return nil, tr.Failure(tr.Unsupported, errors.New("provide a host and username for every hop or select System OpenSSH"))
+		}
 	}
-	if o.Port == 0 {
-		o.Port = 22
+	var via *ssh.Client
+	for _, hop := range route {
+		if hop.Port == 0 {
+			hop.Port = 22
+		}
+		if hop.Timeout <= 0 {
+			hop.Timeout = 10 * time.Second
+		}
+		address := net.JoinHostPort(hop.Host, strconv.Itoa(int(hop.Port)))
+		b.state("Connecting")
+		var dial = (&net.Dialer{}).DialContext
+		if via != nil {
+			dial = via.DialContext
+		}
+		timeout, cancel := context.WithTimeout(ctx, hop.Timeout)
+		raw, err := dial(timeout, "tcp", address)
+		cancel()
+		if err != nil {
+			if via != nil {
+				via.Close()
+			}
+			if ctx.Err() != nil {
+				return nil, tr.Failure(tr.Canceled, ctx.Err())
+			}
+			return nil, tr.Failure(tr.Network, err)
+		}
+		if via != nil {
+			raw = ownTunnel(raw, via)
+		}
+		via, err = b.dial(ctx, hop, raw, address)
+		if err != nil {
+			return nil, err
+		}
 	}
-	if o.Timeout <= 0 {
-		o.Timeout = 10 * time.Second
-	}
-	address := net.JoinHostPort(o.Host, strconv.Itoa(int(o.Port)))
-	b.state("Connecting")
-	raw, err := (&net.Dialer{Timeout: o.Timeout}).DialContext(ctx, "tcp", address)
-	if err != nil {
-		return nil, tr.Failure(tr.Network, err)
-	}
+	return via, nil
+}
+
+func (b Backend) dial(ctx context.Context, o tr.Options, raw net.Conn, address string) (*ssh.Client, error) {
 	stop := context.AfterFunc(ctx, func() { raw.Close() })
 	defer stop()
-	deadline := func() { raw.SetDeadline(time.Now().Add(o.Timeout)) }
-	deadline()
+	// SSH channels do not support SetDeadline. Bound the full handshake on every hop.
+	timerHandshake := time.AfterFunc(o.Timeout, func() { raw.Close() })
+	defer timerHandshake.Stop()
+	deadline := func() { timerHandshake.Reset(o.Timeout) }
 	var failure error
+	var err error
 	var verified, submitted bool
 	prompt := func(key bool) (string, error) {
 		if !verified || b.Secret == nil {
 			return "", errors.New("no credential available")
 		}
-		raw.SetDeadline(time.Time{})
+		timerHandshake.Stop()
 		defer deadline()
 		secret, err := b.Secret(ctx, o, key)
 		if err != nil {
@@ -64,7 +117,7 @@ func (b Backend) Dial(ctx context.Context, o tr.Options) (*ssh.Client, error) {
 	cfg := &ssh.ClientConfig{User: o.User, HostKeyAlgorithms: ssh.SupportedAlgorithms().HostKeys,
 		HostKeyCallback: func(_ string, remote net.Addr, key ssh.PublicKey) error {
 			b.state("Verifying host")
-			raw.SetDeadline(time.Time{})
+			timerHandshake.Stop()
 			defer deadline()
 			if err := b.Verify(ctx, o, remote, key); err != nil {
 				failure = tr.Failure(tr.HostKey, err)
@@ -74,7 +127,34 @@ func (b Backend) Dial(ctx context.Context, o tr.Options) (*ssh.Client, error) {
 			b.state("Authenticating")
 			return nil
 		}}
-	if o.KeyPath != "" {
+	var stopAgent func() bool
+	var timer *time.Timer
+	var socket io.ReadWriteCloser
+	defer func() {
+		if stopAgent != nil {
+			stopAgent()
+			timer.Stop()
+			socket.Close()
+		}
+	}()
+	if o.Agent {
+		cfg.Auth = append(cfg.Auth, ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
+			socket, err = openAgent(ctx, o.Timeout)
+			if err != nil {
+				failure = tr.Failure(tr.Unsupported, err)
+				return nil, failure
+			}
+			conn := socket
+			stopAgent = context.AfterFunc(ctx, func() { conn.Close() })
+			timer = time.AfterFunc(o.Timeout, func() { conn.Close() })
+
+			signers, err := agent.NewClient(conn).Signers()
+			if err != nil {
+				failure = tr.Failure(tr.Authentication, err)
+			}
+			return signers, err
+		}))
+	} else if o.KeyPath != "" {
 		cfg.Auth = append(cfg.Auth, ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
 			rawKey, err := os.ReadFile(o.KeyPath)
 			if err != nil {
@@ -108,7 +188,7 @@ func (b Backend) Dial(ctx context.Context, o tr.Options) (*ssh.Client, error) {
 			if !verified || len(questions) != len(echo) {
 				return nil, errors.New("invalid SSH challenge")
 			}
-			raw.SetDeadline(time.Time{})
+			timerHandshake.Stop()
 			defer deadline()
 			answers := make([]string, len(questions))
 			for i, q := range questions {
@@ -141,6 +221,6 @@ func (b Backend) Dial(ctx context.Context, o tr.Options) (*ssh.Client, error) {
 		}
 		return nil, tr.Failure(tr.Unsupported, err)
 	}
-	raw.SetDeadline(time.Time{})
+	timerHandshake.Stop()
 	return ssh.NewClient(conn, chans, requests), nil
 }

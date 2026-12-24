@@ -98,7 +98,11 @@ func (w *workspace) runBuiltin(ctx context.Context, s *session, p *pendingTermin
 		}
 	}
 	s.reuseKey = w.connectionKey(o)
-	t, err := b.Terminal(ctx, *o.nativeSSH, s)
+	open := b.Terminal
+	if o.nativeSSH.Rule != nil {
+		open = b.Forward
+	}
+	t, err := open(ctx, *o.nativeSSH, s)
 	if err != nil {
 		return err
 	}
@@ -132,13 +136,20 @@ func (w *workspace) runBuiltin(ctx context.Context, s *session, p *pendingTermin
 
 func builtinOptions(o sessionOptions) (*tr.Options, error) {
 	user, host, _ := cutUser(o.Destination)
-	if user == "" || host == "" || !validForwardHost(host) || len(o.jumps) > 0 || o.RuleID != "" {
-		return nil, tr.Failure(tr.Unsupported, errors.New("built-in SSH needs a direct host and username. For jumps or forwarding select System OpenSSH"))
+	if user == "" || host == "" || !validForwardHost(host) {
+		return nil, tr.Failure(tr.Unsupported, errors.New("built-in SSH needs a direct host and username"))
 	}
 	if !destinationPattern.MatchString(o.Destination) {
 		return nil, fmt.Errorf("invalid SSH destination")
 	}
-	return &tr.Options{Host: host, User: user, Port: o.Port, KeyPath: o.keyPath, Credentials: o.credentials, Term: o.termType}, nil
+	result := &tr.Options{Host: host, User: user, Port: o.Port, KeyPath: o.keyPath, Credentials: o.credentials, Term: o.termType}
+	for _, j := range o.jumps {
+		if j.nativeSSH == nil {
+			return nil, fmt.Errorf("select Built-in SSH for every jump host")
+		}
+		result.Jumps = append(result.Jumps, *j.nativeSSH)
+	}
+	return result, nil
 }
 
 // Include trust files and key material as well as resolved profile references.
@@ -154,6 +165,11 @@ func (w *workspace) connectionKey(o sessionOptions) [32]byte {
 	}
 	if o.keyPath != "" {
 		paths = append(paths, o.keyPath)
+	}
+	for _, hop := range o.nativeSSH.Jumps {
+		if hop.KeyPath != "" {
+			paths = append(paths, hop.KeyPath)
+		}
 	}
 	for _, path := range paths {
 		data, err := os.ReadFile(path)
