@@ -129,6 +129,7 @@ func (a *nativeApp) newFilesWindow(target fileTarget, title string) *filesWindow
 	}
 	v.left, v.right = pane("This computer", localFiles{}), pane(title, v.session)
 	v.active = ui.NewSignal(v.left)
+	v.session.challenge = v.askChallenge
 	v.session.secrets, v.session.ask = a.typedPasswords(target), v.askSecret
 	return v
 }
@@ -623,12 +624,15 @@ func (v *filesWindow) conflict(ctx context.Context, name string) (conflictAnswer
 // askSecret asks for a password or code ssh wants, from the goroutine that
 // connects.
 func (v *filesWindow) askSecret(ctx context.Context, prompt string, again bool) (string, bool) {
-	answers := make(chan *string, 1)
 	message := prompt
 	if again {
 		message = "That was not accepted. " + prompt
 	}
-	p := &filePrompt{title: "Log in to " + v.title, message: message, asks: true, secret: true, canceled: func() { answers <- nil },
+	return v.askChallenge(ctx, message, false)
+}
+func (v *filesWindow) askChallenge(ctx context.Context, message string, echo bool) (string, bool) {
+	answers := make(chan *string, 1)
+	p := &filePrompt{title: "Log in to " + v.title, message: message, asks: true, secret: !echo, canceled: func() { answers <- nil },
 		buttons: []fileButton{{label: "Log in", run: func(secret string) { answers <- &secret }}}}
 	v.post(func() {
 		if ctx.Err() == nil {

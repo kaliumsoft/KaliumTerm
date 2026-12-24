@@ -9,8 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -18,8 +18,10 @@ import (
 	"strings"
 	"time"
 
-	"kyroterm/console"
+	"golang.org/x/crypto/ssh"
+
 	"kyroterm/credential"
+	tr "kyroterm/internal/sshtransport"
 	"kyroterm/putty"
 	"kyroterm/storage"
 	"kyroterm/termius"
@@ -374,37 +376,24 @@ func (w *workspace) importPrivateKey(id string, raw []byte) error {
 	})
 }
 
-// validatePrivateKey has the system OpenSSH read the whole key and derive its
-// public half, which it returns. An encrypted key is accepted, because OpenSSH can read it but not decrypt it: its passphrase is not known here.
-// The public key is then blank unless the file has it in the clear.
-func validatePrivateKey(raw []byte) (public string, err error) {
-	keygen, err := exec.LookPath("ssh-keygen")
-	if err != nil {
-		return "", errors.New("OpenSSH ssh-keygen is required to check the private key")
-	}
-	dir, err := os.MkdirTemp("", "kyroterm-key-*")
-	if err != nil {
-		return "", err
-	}
-	defer os.RemoveAll(dir)
-	path := filepath.Join(dir, "key")
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
-		return "", err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	out, err := console.HideWindow(exec.CommandContext(ctx, keygen, "-y", "-P", "", "-f", path)).CombinedOutput()
+// Encrypted OpenSSH keys expose the public key before unlocking. Legacy
+// encrypted PEM files need a passphrase before we can derive it.
+func validatePrivateKey(raw []byte) (string, error) {
+	signer, err := ssh.ParsePrivateKey(raw)
 	if err == nil {
-		return strings.TrimSpace(string(out)), nil
+		return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey()))), nil
 	}
-	if !strings.Contains(string(out), "incorrect passphrase supplied") {
-		return "", errors.New("not a valid PEM or OpenSSH private key")
+	var locked *ssh.PassphraseMissingError
+	if errors.As(err, &locked) {
+		if locked.PublicKey != nil {
+			return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(locked.PublicKey))), nil
+		}
+		block, _ := pem.Decode(raw)
+		if block != nil && (block.Type == "RSA PRIVATE KEY" || block.Type == "EC PRIVATE KEY") && len(block.Bytes) > 0 && block.Headers["DEK-Info"] != "" {
+			return "", nil
+		}
 	}
-	if block, _ := pem.Decode(raw); block != nil {
-		key, _ := putty.DecodeExistingOpenSSHKey(raw, block.Bytes)
-		public = key.Public
-	}
-	return public, nil
+	return "", errors.New("invalid or unsupported private key. Use a PEM or OpenSSH key")
 }
 
 // generateKey makes a key pair, saves its private file and its record.
@@ -436,7 +425,6 @@ func (w *workspace) generateKey(label, algorithm string) (storage.Data, error) {
 	return w.store.Snapshot(), nil
 }
 
-// scanHostKeys asks a host for its SSH public keys with ssh-keyscan.
 func (w *workspace) scanHostKeys(ctx context.Context, address string, port uint16) ([]scannedHostKey, error) {
 	address = strings.Trim(address, "[]")
 	if !validForwardHost(address) || len(address) > 253 {
@@ -445,21 +433,65 @@ func (w *workspace) scanHostKeys(ctx context.Context, address string, port uint1
 	if port == 0 {
 		port = 22
 	}
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	return w.discoverKeys(ctx, tr.Options{Host: address, Port: port})
+}
+
+// Only the intermediate hosts authenticate. Abort each target handshake
+// after the signed host key arrives, before sending a username or credential.
+func (w *workspace) discoverKeys(ctx context.Context, o tr.Options) ([]scannedHostKey, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	output, err := console.HideWindow(exec.CommandContext(ctx, "ssh-keyscan", "-T", "5", "-p", strconv.Itoa(int(port)), address)).Output()
-	keys := parseHostKeys(address, port, string(output))
-	if len(keys) == 0 {
-		if ctx.Err() == nil {
-			keys = recoverHostKey(ctx, address, port)
-			if len(keys) != 0 {
-				return keys, nil
+	dial := (&net.Dialer{}).DialContext
+	if n := len(o.Jumps); n > 0 {
+		last := o.Jumps[n-1]
+		last.Jumps = o.Jumps[:n-1]
+		via, err := w.builtinBackend(nil).Dial(ctx, last)
+		if err != nil {
+			return nil, err
+		}
+		defer via.Close()
+		dial = via.DialContext
+	}
+	if o.Port == 0 {
+		o.Port = 22
+	}
+	address := net.JoinHostPort(o.Host, strconv.Itoa(int(o.Port)))
+	ctx, stop := context.WithTimeout(ctx, 8*time.Second)
+	defer stop()
+	var keys []scannedHostKey
+	algorithms := slices.Clone(ssh.SupportedAlgorithms().HostKeys)
+	for len(algorithms) > 0 {
+		raw, err := dial(ctx, "tcp", address)
+		if err != nil {
+			return nil, err
+		}
+		closeConn := context.AfterFunc(ctx, func() { raw.Close() })
+		var found ssh.PublicKey
+		cfg := &ssh.ClientConfig{HostKeyAlgorithms: algorithms, HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
+			found = key
+			return errors.New("host key collected")
+		}}
+		_, _, _, err = ssh.NewClientConn(raw, address, cfg)
+		closeConn()
+		raw.Close()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if found == nil {
+			var mismatch *ssh.AlgorithmNegotiationError
+			if len(keys) > 0 && errors.As(err, &mismatch) {
+				break
 			}
+			return nil, fmt.Errorf("host key scan failed for %s: %w", address, err)
 		}
-		if err == nil {
-			err = fmt.Errorf("no SSH public keys returned")
+		keys = append(keys, scannedHostKey{storage.KnownHost{Host: o.Host, Port: o.Port, Key: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(found)))}, ssh.FingerprintSHA256(found)})
+		count := len(algorithms)
+		algorithms = slices.DeleteFunc(algorithms, func(a string) bool {
+			return a == found.Type() || found.Type() == ssh.KeyAlgoRSA && strings.HasPrefix(a, "rsa-sha2-")
+		})
+		if len(algorithms) == count {
+			break
 		}
-		return nil, fmt.Errorf("Host key scan failed: %s", err.Error())
 	}
 	return keys, nil
 }
