@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/rsa"
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
@@ -33,6 +34,7 @@ type testSSHServer struct {
 	host string
 	port uint16
 	key  string // its host key, as in known hosts
+	rsa  string // its second host key, with the method "rsa-host-key"
 
 	mu     sync.Mutex
 	events []string // logins and tries, in order
@@ -63,7 +65,7 @@ func (p *testSSHServer) drop() {
 }
 
 // startSSHServer serves on host with the login methods named: "password",
-// "keyboard-interactive" and "publickey".
+// "keyboard-interactive" and "publickey". "rsa-host-key" adds an RSA host key.
 func startSSHServer(t *testing.T, host string, methods ...string) *testSSHServer {
 	t.Helper()
 	_, private, err := ed25519.GenerateKey(rand.Reader)
@@ -101,6 +103,18 @@ func startSSHServer(t *testing.T, host string, methods ...string) *testSSHServer
 		config.PublicKeyCallback = func(ssh.ConnMetadata, ssh.PublicKey) (*ssh.Permissions, error) { return nil, nil }
 	}
 	config.AddHostKey(signer)
+	if slices.Contains(methods, "rsa-host-key") {
+		private, err := rsa.GenerateKey(rand.Reader, 2048)
+		if err != nil {
+			t.Fatal(err)
+		}
+		signer, err := ssh.NewSignerFromKey(private)
+		if err != nil {
+			t.Fatal(err)
+		}
+		config.AddHostKey(signer)
+		p.rsa = "ssh-rsa " + base64.StdEncoding.EncodeToString(signer.PublicKey().Marshal())
+	}
 	listener, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
 	if err != nil {
 		t.Skipf("cannot listen on %s: %v", host, err)
@@ -184,6 +198,15 @@ func (p *testSSHServer) shell(channel ssh.Channel) {
 	}
 }
 
+// tempHome keeps the developer's ~/.ssh out of a test and returns its place.
+func tempHome(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // Windows
+	return filepath.Join(home, ".ssh")
+}
+
 // sshWorkspace has the system's ssh without the user's configuration and
 // keys, a keychain that holds secrets by record ID, and data.
 func sshWorkspace(t *testing.T, secrets map[string]string, data storage.Data) *workspace {
@@ -192,6 +215,7 @@ func sshWorkspace(t *testing.T, secrets map[string]string, data storage.Data) *w
 	if err != nil || runtime.GOOS != "linux" {
 		t.Skip("needs OpenSSH on Linux")
 	}
+	tempHome(t)
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "config"), "Host *\nIdentityAgent none\nIdentitiesOnly yes\nIdentityFile none\n", 0o600)
 	writeFile(t, filepath.Join(dir, "bin", "ssh"), "#!/bin/sh\nexec "+client+" -F "+filepath.Join(dir, "config")+" \"$@\"\n", 0o755)
