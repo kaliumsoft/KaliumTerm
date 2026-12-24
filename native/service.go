@@ -445,7 +445,7 @@ func (w *workspace) discoverKeys(ctx context.Context, o tr.Options) ([]scannedHo
 	if n := len(o.Jumps); n > 0 {
 		last := o.Jumps[n-1]
 		last.Jumps = o.Jumps[:n-1]
-		via, err := w.builtinBackend(nil).Dial(ctx, last)
+		via, err := w.builtinBackend(nil, nil).Dial(ctx, last)
 		if err != nil {
 			return nil, err
 		}

@@ -21,8 +21,34 @@ import (
 
 type builtinPrompt func(context.Context, string, bool) (string, bool)
 
-func (w *workspace) builtinBackend(ask builtinPrompt) builtin.Backend {
+// builtinBackend serves one login: each saved secret is given once, then ask
+// and challenge have the user answer. Either can be nil.
+func (w *workspace) builtinBackend(ask, challenge builtinPrompt) builtin.Backend {
+	tries := secretTries{} // what each hop was given, saved or typed
+	hop := func(o tr.Options, key bool) string {
+		return fmt.Sprintf("%t %s@%s:%d", key, o.User, o.Host, o.Port)
+	}
+	saved := func(o tr.Options, key bool) (string, bool) {
+		ids := o.Credentials[:2]
+		if key {
+			ids = o.Credentials[2:]
+		}
+		var known []string
+		for _, id := range ids {
+			if id != "" {
+				if value, err := credential.Get(id); err == nil {
+					known = append(known, value)
+				}
+			}
+		}
+		return tries.next(hop(o, key), known)
+	}
+	rejected := errors.New("the saved password was rejected")
 	return builtin.Backend{
+		KnownKeys: func(o tr.Options) []string {
+			files, _ := standardTrustFiles() // Verify reports the error
+			return knownKeyTypes(o, w.snapshot().KnownHosts, files)
+		},
 		Verify: func(ctx context.Context, o tr.Options, remote net.Addr, key ssh.PublicKey) error {
 			files, err := standardTrustFiles()
 			if err != nil {
@@ -31,25 +57,49 @@ func (w *workspace) builtinBackend(ask builtinPrompt) builtin.Backend {
 			return verifyBuiltin(o, remote, key, w.snapshot().KnownHosts, files)
 		},
 		Secret: func(ctx context.Context, o tr.Options, key bool) (string, error) {
-			ids := o.Credentials[:2]
+			if value, ok := saved(o, key); ok {
+				return value, nil
+			}
 			prompt := o.User + "@" + o.Host + "'s password:"
 			if key {
-				ids = o.Credentials[2:]
 				prompt = "Enter passphrase for key '" + o.KeyPath + "':"
 			}
-			for _, id := range ids {
-				if id != "" {
-					if value, err := credential.Get(id); err == nil && value != "" {
-						return value, nil
-					}
-				}
-			}
+			id := hop(o, key)
+			again := len(tries[id]) > 0
 			if ask != nil {
-				if value, ok := ask(ctx, prompt, false); ok {
+				if value, ok := ask(ctx, prompt, again); ok {
+					tries[id] = append(tries[id], value)
+					return value, nil
+				}
+			} else if again {
+				return "", rejected
+			}
+			return "", context.Canceled
+		},
+		Challenge: func(ctx context.Context, o tr.Options, message, question string, echo bool) (string, error) {
+			// ssh heads a server's question with the user and host, which
+			// passwordPrompt expects; which ones does not matter here.
+			password := !echo && passwordPrompt.MatchString("(u@h) "+strings.ToLower(strings.TrimSpace(question)))
+			if password {
+				if value, ok := saved(o, false); ok {
 					return value, nil
 				}
 			}
-			return "", context.Canceled
+			id := hop(o, false)
+			if challenge != nil {
+				value, ok := challenge(ctx, message, echo)
+				if !ok {
+					return "", context.Canceled
+				}
+				if password {
+					tries[id] = append(tries[id], value)
+				}
+				return value, nil
+			}
+			if password && len(tries[id]) > 0 {
+				return "", rejected
+			}
+			return "", errors.New("no credential available")
 		},
 	}
 }
@@ -89,8 +139,7 @@ func (p *pendingTerminal) Resize(rows, cols uint16) error {
 func (w *workspace) runBuiltin(ctx context.Context, s *session, p *pendingTerminal, o sessionOptions) error {
 	b := w.builtinBackend(func(ctx context.Context, prompt string, _ bool) (string, bool) {
 		return s.askInTerminal(ctx, askpassRequest{Prompt: prompt})
-	})
-	b.Challenge = s.challenge
+	}, s.challenge)
 	b.State = func(state string) {
 		select {
 		case s.states <- state:

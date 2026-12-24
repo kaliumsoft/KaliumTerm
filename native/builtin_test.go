@@ -47,7 +47,10 @@ func TestBuiltinAuthentication(t *testing.T) {
 			t.Fatal(err)
 		}
 		events, _ := server.log()
-		if !slices.Equal(events[:min(1, len(events))], []string{"password al " + password}) || len(events) > 2 {
+		// A wrong password is tried three times; "in al" can come late.
+		if password == "wrong" && !slices.Equal(events, slices.Repeat([]string{"password al wrong"}, 3)) ||
+			!slices.Equal(events[:min(1, len(events))], []string{"password al " + password}) ||
+			password == "right" && len(events) > 2 {
 			t.Fatal(events)
 		}
 		ctx, cancel := context.WithCancel(t.Context())
@@ -134,6 +137,7 @@ func TestBuiltinTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := &workspace{ctx: t.Context(), store: store, sessions: map[string]*session{}}
+	tempHome(t)
 	t.Setenv("PATH", t.TempDir())
 	o := sessionOptions{Destination: "al@" + server.host, Port: server.port, startup: "echo ready"}
 	o.nativeSSH, err = builtinOptions(o)
@@ -246,14 +250,179 @@ func TestBuiltinChallenge(t *testing.T) {
 	server := startSSHServer(t, "127.0.0.1", "keyboard-interactive")
 	b := builtin.Backend{Verify: func(_ context.Context, o tr.Options, addr net.Addr, key ssh.PublicKey) error {
 		return verifyBuiltin(o, addr, key, []storage.KnownHost{server.known()}, nil)
-	}, Challenge: func(ctx context.Context, q string, echo bool) (string, bool) {
-		return "right", !echo && strings.Contains(q, "Password:")
+	}, Challenge: func(_ context.Context, _ tr.Options, _, question string, echo bool) (string, error) {
+		if echo || question != "Password: " {
+			return "", errors.New("unexpected question")
+		}
+		return "right", nil
 	}}
 	c, err := b.Dial(t.Context(), tr.Options{Host: server.host, Port: server.port, User: "al"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	c.Close()
+}
+
+// startBuiltinSession opens a saved Built-in SSH host of server.
+func startBuiltinSession(t *testing.T, server *testSSHServer, secret string) (*session, func() string) {
+	t.Helper()
+	host := server.saved("box")
+	host.SSHEngine = "builtin"
+	w := sshWorkspace(t, map[string]string{"box": secret},
+		storage.Data{Hosts: []storage.Host{host}, KnownHosts: []storage.KnownHost{server.known()}})
+	return openTestSession(t, w, "box")
+}
+
+// answerDialog answers the next keyboard-interactive dialog of s.
+func answerDialog(t *testing.T, s *session, output func() string, answer string) {
+	t.Helper()
+	select {
+	case q := <-s.challenges:
+		q.reply <- &answer
+	case <-time.After(15 * time.Second):
+		t.Fatalf("no dialog: %q", output())
+	}
+}
+
+func shellWithoutDialog(t *testing.T, s *session, output func() string) {
+	t.Helper()
+	eventually(t, "the shell", output, func() bool {
+		select {
+		case q := <-s.challenges:
+			t.Fatalf("dialog: %q", q.message)
+		default:
+		}
+		return strings.Contains(output(), "shell$ ")
+	})
+}
+
+func TestBuiltinSavedPassword(t *testing.T) {
+	for _, method := range []string{"password", "keyboard-interactive"} {
+		t.Run(method, func(t *testing.T) {
+			server := startSSHServer(t, "127.0.0.1", method)
+			s, output := startBuiltinSession(t, server, "right")
+			shellWithoutDialog(t, s, output)
+			events, _ := server.log()
+			if want := []string{method + " al right", "in al"}; !slices.Equal(events, want) {
+				t.Errorf("the server saw %q, want %q", events, want)
+			}
+		})
+	}
+}
+
+// A stale saved password is sent once, and a mistyped one is asked for again.
+func TestBuiltinStalePassword(t *testing.T) {
+	for _, method := range []string{"password", "keyboard-interactive"} {
+		t.Run(method, func(t *testing.T) {
+			server := startSSHServer(t, "127.0.0.1", method)
+			s, output := startBuiltinSession(t, server, "old")
+			for i, answer := range []string{"wrong", "right"} {
+				if method == "keyboard-interactive" {
+					answerDialog(t, s, output, answer)
+					continue
+				}
+				eventually(t, "the question", output, func() bool { return strings.Count(output(), "password: ") == i+1 })
+				if err := s.writeInput([]byte(answer + "\r")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			eventually(t, "the shell", output, func() bool { return strings.Contains(output(), "shell$ ") })
+			events, _ := server.log()
+			want := []string{method + " al old", method + " al wrong", method + " al right", "in al"}
+			if !slices.Equal(events, want) {
+				t.Errorf("the server saw %q, want %q", events, want)
+			}
+		})
+	}
+}
+
+func TestBuiltinStalePasswordOnceForBothMethods(t *testing.T) {
+	server := startSSHServer(t, "127.0.0.1", "password", "keyboard-interactive")
+	s, output := startBuiltinSession(t, server, "old")
+	for i := range 2 {
+		eventually(t, "the question", output, func() bool { return strings.Count(output(), "password: ") == i+1 })
+		if err := s.writeInput([]byte("wrong\r")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	answerDialog(t, s, output, "right")
+	eventually(t, "the shell", output, func() bool { return strings.Contains(output(), "shell$ ") })
+	events, _ := server.log()
+	want := []string{"password al old", "password al wrong", "password al wrong", "keyboard-interactive al right", "in al"}
+	if !slices.Equal(events, want) {
+		t.Errorf("the server saw %q, want %q", events, want)
+	}
+}
+
+// A canceled password prompt must not be followed by the dialog.
+func TestBuiltinCanceledPassword(t *testing.T) {
+	server := startSSHServer(t, "127.0.0.1", "password", "keyboard-interactive")
+	w := sshWorkspace(t, map[string]string{"box": "old"}, storage.Data{KnownHosts: []storage.KnownHost{server.known()}})
+	b := w.builtinBackend(
+		func(context.Context, string, bool) (string, bool) { return "", false },
+		func(context.Context, string, bool) (string, bool) { t.Error("dialog after cancel"); return "", false })
+	_, err := b.Dial(t.Context(), tr.Options{Host: server.host, Port: server.port, User: "al", Credentials: [3]string{"box"}})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if events, _ := server.log(); !slices.Equal(events, []string{"password al old"}) {
+		t.Fatal(events)
+	}
+}
+
+func TestBuiltinSavedSecretOrder(t *testing.T) {
+	w := sshWorkspace(t, map[string]string{"host": "one", "same": "one", "identity": "two"}, storage.Data{})
+	var asked []bool
+	var dialogs int
+	b := w.builtinBackend(
+		func(_ context.Context, _ string, again bool) (string, bool) {
+			asked = append(asked, again)
+			return "typed", true
+		},
+		func(context.Context, string, bool) (string, bool) { dialogs++; return "code", true })
+	first := tr.Options{User: "al", Host: "first", Port: 22, Credentials: [3]string{"host", "identity"}}
+	second := tr.Options{User: "al", Host: "second", Port: 22, Credentials: [3]string{"host", "same"}}
+	secret := func(o tr.Options, want string) {
+		t.Helper()
+		if got, err := b.Secret(t.Context(), o, false); err != nil || got != want {
+			t.Fatalf("%s: %q, %v, want %q", o.Host, got, err, want)
+		}
+	}
+	challenge := func(o tr.Options, question, want string) {
+		t.Helper()
+		if got, err := b.Challenge(t.Context(), o, "", question, false); err != nil || got != want {
+			t.Fatalf("%q: %q, %v, want %q", question, got, err, want)
+		}
+	}
+	challenge(first, "Verification code: ", "code")
+	secret(first, "one")
+	challenge(first, "Password for al@first:", "two")
+	secret(first, "typed")
+	secret(second, "one")
+	secret(second, "typed")
+	challenge(first, "Verification code: ", "code")
+	if !slices.Equal(asked, []bool{true, true}) || dialogs != 2 {
+		t.Fatal(asked, dialogs)
+	}
+
+	alone := w.builtinBackend(nil, nil)
+	if got, err := alone.Challenge(t.Context(), first, "", "Password:", false); err != nil || got != "one" {
+		t.Fatal(got, err)
+	}
+	if got, err := alone.Secret(t.Context(), first, false); err != nil || got != "two" {
+		t.Fatal(got, err)
+	}
+	for _, again := range []func() (string, error){
+		func() (string, error) { return alone.Secret(t.Context(), first, false) },
+		func() (string, error) { return alone.Challenge(t.Context(), first, "", "Password:", false) },
+	} {
+		if _, err := again(); err == nil || err.Error() != "the saved password was rejected" {
+			t.Fatal(err)
+		}
+	}
+	if _, err := alone.Secret(t.Context(), tr.Options{User: "al", Host: "none"}, false); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
 }
 
 func TestBuiltinAgent(t *testing.T) {
@@ -385,6 +554,7 @@ func TestNativeDiscovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := workspace{store: store}
+	tempHome(t)
 	t.Setenv("PATH", t.TempDir())
 	keys, err := w.scanSavedHost(t.Context(), host.ID)
 	if err != nil || len(keys) != 1 || keys[0].Key != server.key || keys[0].Port != host.Port {

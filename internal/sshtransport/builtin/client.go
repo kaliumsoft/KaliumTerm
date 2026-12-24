@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -18,10 +19,12 @@ import (
 )
 
 type Backend struct {
-	Challenge func(context.Context, string, bool) (string, bool)
+	Challenge func(ctx context.Context, o tr.Options, message, question string, echo bool) (string, error)
 	Verify    func(context.Context, tr.Options, net.Addr, ssh.PublicKey) error
 	Secret    func(context.Context, tr.Options, bool) (string, error)
 	State     func(string)
+	// KnownKeys are the types of the host keys known for a hop.
+	KnownKeys func(tr.Options) []string
 }
 
 type ownedConn struct {
@@ -46,6 +49,22 @@ func (b Backend) state(s string) {
 	if b.State != nil {
 		b.State(s)
 	}
+}
+
+// preferKnown moves the algorithms for the known key types to the front, as
+// ssh does: another of the server's keys would look like a changed one.
+func preferKnown(algorithms, types []string) []string {
+	rank := func(algorithm string) int {
+		if algorithm == ssh.KeyAlgoRSASHA256 || algorithm == ssh.KeyAlgoRSASHA512 {
+			algorithm = ssh.KeyAlgoRSA // the type of the key they sign with
+		}
+		if slices.Contains(types, algorithm) {
+			return 0
+		}
+		return 1
+	}
+	slices.SortStableFunc(algorithms, func(a, b string) int { return rank(a) - rank(b) })
+	return algorithms
 }
 
 func (b Backend) Dial(ctx context.Context, o tr.Options) (*ssh.Client, error) {
@@ -114,7 +133,11 @@ func (b Backend) dial(ctx context.Context, o tr.Options, raw net.Conn, address s
 		}
 		return secret, err
 	}
-	cfg := &ssh.ClientConfig{User: o.User, HostKeyAlgorithms: ssh.SupportedAlgorithms().HostKeys,
+	algorithms := ssh.SupportedAlgorithms().HostKeys
+	if b.KnownKeys != nil {
+		algorithms = preferKnown(algorithms, b.KnownKeys(o))
+	}
+	cfg := &ssh.ClientConfig{User: o.User, HostKeyAlgorithms: algorithms,
 		HostKeyCallback: func(_ string, remote net.Addr, key ssh.PublicKey) error {
 			b.state("Verifying host")
 			timerHandshake.Stop()
@@ -179,29 +202,40 @@ func (b Backend) dial(ctx context.Context, o tr.Options, raw net.Conn, address s
 			return []ssh.Signer{signer}, nil
 		}))
 	}
-	cfg.Auth = append(cfg.Auth, ssh.PasswordCallback(func() (string, error) {
+	// x/crypto goes on to the next method after an error, which must not ask
+	// again for a password the user canceled.
+	var declined error
+	cfg.Auth = append(cfg.Auth, ssh.RetryableAuthMethod(ssh.PasswordCallback(func() (string, error) {
 		submitted = true
-		return prompt(false)
-	}))
+		secret, err := prompt(false)
+		if errors.Is(err, context.Canceled) {
+			declined = failure
+		}
+		return secret, err
+	}), 3))
 	if b.Challenge != nil {
-		cfg.Auth = append(cfg.Auth, ssh.KeyboardInteractive(func(name, instruction string, questions []string, echo []bool) ([]string, error) {
+		cfg.Auth = append(cfg.Auth, ssh.RetryableAuthMethod(ssh.KeyboardInteractive(func(name, instruction string, questions []string, echo []bool) ([]string, error) {
 			if !verified || len(questions) != len(echo) {
 				return nil, errors.New("invalid SSH challenge")
+			}
+			if declined != nil {
+				failure = declined
+				return nil, failure
 			}
 			timerHandshake.Stop()
 			defer deadline()
 			answers := make([]string, len(questions))
 			for i, q := range questions {
 				message := fmt.Sprintf("%s@%s · %s\n%s\n%s", o.User, address, name, instruction, q)
-				answer, ok := b.Challenge(ctx, message, echo[i])
-				if !ok {
-					failure = tr.Failure(tr.Canceled, context.Canceled)
+				answer, err := b.Challenge(ctx, o, message, q, echo[i])
+				if err != nil {
+					failure = tr.Failure(tr.Authentication, err)
 					return nil, failure
 				}
 				answers[i] = answer
 			}
 			return answers, nil
-		}))
+		}), 3))
 	}
 	conn, chans, requests, err := ssh.NewClientConn(raw, address, cfg)
 	if err != nil {
