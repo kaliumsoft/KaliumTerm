@@ -214,6 +214,10 @@ func (p *filePane) browse(dir, on string) {
 				p.status.Set(err.Error())
 				var key *hostKeyError
 				if errors.As(err, &key) {
+					if key.options.presentedKey != "" {
+						p.v.hostKey.Set(&hostKeyRequest{problem: key.problem, options: key.options, retry: func() { p.v.post(func() { p.browse(dir, on) }) }})
+						return
+					}
 					p.v.a.raiseHostKey(func() *ui.Signal[*hostKeyRequest] { return p.v.hostKey }, &hostKeyRequest{problem: key.problem, options: key.options,
 						retry: func() { p.v.post(func() { p.browse(dir, on) }) }},
 						key.options.probe(), func() bool { return p.v.alive && generation == p.generation })

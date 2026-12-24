@@ -153,21 +153,28 @@ func (p *testSSHServer) serve(conn net.Conn, config *ssh.ServerConfig) {
 		go func() {
 			for r := range requests {
 				_ = r.Reply(true, nil)
-			}
-		}()
-		go func() {
-			fmt.Fprint(channel, "shell$ ")
-			buffer := make([]byte, 1024)
-			for {
-				n, err := channel.Read(buffer)
-				p.mu.Lock()
-				p.typed += string(buffer[:n])
-				p.mu.Unlock()
-				if err != nil {
-					return
+				if r.Type == "subsystem" {
+					f := &fakeSFTPServer{maxRead: sftpChunkSize, files: map[string][]byte{}, modes: map[string]uint32{}, handles: map[string]string{}, dirs: map[string]bool{}, links: map[string]bool{}, read: map[string]bool{}}
+					go f.serve(channel)
+				}
+				if r.Type == "shell" {
+					go p.shell(channel)
 				}
 			}
 		}()
+	}
+}
+func (p *testSSHServer) shell(channel ssh.Channel) {
+	fmt.Fprint(channel, "shell$ ")
+	buffer := make([]byte, 1024)
+	for {
+		n, err := channel.Read(buffer)
+		p.mu.Lock()
+		p.typed += string(buffer[:n])
+		p.mu.Unlock()
+		if err != nil {
+			return
+		}
 	}
 }
 

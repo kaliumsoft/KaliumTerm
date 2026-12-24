@@ -1,9 +1,11 @@
 package native
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"golang.org/x/crypto/ssh"
+	"io"
 	tr "kyroterm/internal/sshtransport"
 	"kyroterm/internal/sshtransport/builtin"
 	"kyroterm/storage"
@@ -88,5 +90,32 @@ func TestBuiltinTerminal(t *testing.T) {
 	ended(t, s, output)
 	if !s.interrupted {
 		t.Fatal(output())
+	}
+}
+
+func TestBuiltinSFTP(t *testing.T) {
+	server := startSSHServer(t, "127.0.0.1", "password")
+	t.Setenv("PATH", t.TempDir())
+	b := builtin.Backend{Verify: func(_ context.Context, o tr.Options, addr net.Addr, key ssh.PublicKey) error {
+		return verifyBuiltin(o, addr, key, []storage.KnownHost{server.known()}, nil)
+	}, Secret: func(context.Context, tr.Options, bool) (string, error) { return "right", nil }}
+	wire, err := b.SFTP(t.Context(), tr.Options{Host: server.host, Port: server.port, User: "al"}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer wire.Close()
+	c, err := newSFTPClient(wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, size := range []int{15, 70*sftpChunkSize + 5} {
+		want := randomBytes(size)
+		if err = c.Upload("/new", bytes.NewReader(want), 0); err != nil {
+			t.Fatal(err)
+		}
+		var got bytes.Buffer
+		if err = c.Download("/new", &got); err != nil || !bytes.Equal(got.Bytes(), want) {
+			t.Fatalf("downloaded %d of %d: %v", got.Len(), size, err)
+		}
 	}
 }

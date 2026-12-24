@@ -38,8 +38,7 @@ type sftpWire struct {
 // this long, and one left unused for as long.
 const sftpIdleTimeout = 2 * time.Minute
 
-// fileSession is the SFTP connection of one Files dialog, over the system's
-// ssh. It connects on first use, stays open between operations so that each
+// fileSession is the SFTP connection of one Files dialog, over SSH. It connects on first use, stays open between operations so that each
 // does not log in again, connects again after it failed or idled out, and
 // ends with Close.
 type fileSession struct {
@@ -87,6 +86,27 @@ func (f *fileSession) connect() (*fileConn, error) {
 		conn.idle.Stop()
 		stop()
 		return nil, err
+	}
+	if options.nativeSSH != nil {
+		b := f.w.builtinBackend(func(ctx context.Context, prompt string, again bool) (string, bool) {
+			if f.ask == nil {
+				return "", false
+			}
+			conn.idle.Stop()
+			defer conn.idle.Reset(sftpIdleTimeout)
+			return f.ask(ctx, prompt, again)
+		})
+		wire, err := b.SFTP(ctx, *options.nativeSSH, io.Discard)
+		if err != nil {
+			return fail(err)
+		}
+		client, err := newSFTPClient(wire)
+		if err != nil {
+			return fail(err)
+		}
+		client.onProgress = func() { conn.idle.Reset(sftpIdleTimeout) }
+		conn.client, f.conn = client, conn
+		return conn, nil
 	}
 	login := &fileLogin{f: f, conn: conn, options: options, tried: secretTries{}}
 	options.askpass, err = serveAskpass(ctx, func(ask askpassRequest) (string, bool) { return login.answer(ctx, ask) })
