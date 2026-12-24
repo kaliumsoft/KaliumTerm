@@ -50,7 +50,7 @@ var keyProbeArgs = []string{"-N", "-T", "-o", "BatchMode=yes",
 
 // hostKeyThrough gets the key of a server behind jump hosts with ssh, logging
 // in to those hosts as options do and to the server not at all.
-// ssh-keyscan would ask another machine: the one this computer finds at
+// a direct scan would ask another machine: the one this computer finds at
 // the server's address.
 func (w *workspace) hostKeyThrough(ctx context.Context, problem hostKeyProblem, options sessionOptions) ([]scannedHostKey, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -96,7 +96,7 @@ func (w *workspace) hostKeyThrough(ctx context.Context, problem hostKeyProblem, 
 	return keys, nil
 }
 
-// recoverHostKey uses the SSH client when ssh-keyscan cannot fetch a key.
+// recoverHostKey uses the SSH client when a direct scan cannot fetch a key.
 // The probe has no credentials, user configuration, or remote session.
 // Its temporary host file only supplies a candidate for user approval.
 func recoverHostKey(ctx context.Context, host string, port uint16) []scannedHostKey {

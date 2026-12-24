@@ -42,12 +42,13 @@ const sftpIdleTimeout = 2 * time.Minute
 // does not log in again, connects again after it failed or idled out, and
 // ends with Close.
 type fileSession struct {
-	w      *workspace
-	target fileTarget
-	ctx    context.Context
-	cancel context.CancelFunc
-	mu     sync.Mutex
-	conn   *fileConn
+	challenge builtinPrompt
+	w         *workspace
+	target    fileTarget
+	ctx       context.Context
+	cancel    context.CancelFunc
+	mu        sync.Mutex
+	conn      *fileConn
 	// secrets are passwords that logged in before, by ssh's prompt.
 	secrets map[string]string
 	// ask asks the user to answer ssh's prompt, again if an answer was
@@ -87,6 +88,9 @@ func (f *fileSession) connect() (*fileConn, error) {
 		stop()
 		return nil, err
 	}
+	if f.target.SessionID != "" && options.nativeSSH == nil {
+		return fail(errors.New("SSH engine changed. Reopen Files from the saved host"))
+	}
 	if options.nativeSSH != nil {
 		b := f.w.builtinBackend(func(ctx context.Context, prompt string, again bool) (string, bool) {
 			if f.ask == nil {
@@ -96,7 +100,13 @@ func (f *fileSession) connect() (*fileConn, error) {
 			defer conn.idle.Reset(sftpIdleTimeout)
 			return f.ask(ctx, prompt, again)
 		})
-		wire, err := b.SFTP(ctx, *options.nativeSSH, io.Discard)
+		b.Challenge = f.challenge
+		var wire io.ReadWriteCloser
+		if f.target.SessionID != "" {
+			wire, err = f.w.sharedFiles(ctx, f.target, options)
+		} else {
+			wire, err = b.SFTP(ctx, *options.nativeSSH, io.Discard)
+		}
 		if err != nil {
 			return fail(err)
 		}

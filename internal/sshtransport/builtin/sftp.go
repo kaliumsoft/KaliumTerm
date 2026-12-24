@@ -2,7 +2,7 @@ package builtin
 
 import (
 	"context"
-	"errors"
+
 	"io"
 
 	tr "kyroterm/internal/sshtransport"
@@ -20,6 +20,9 @@ func (b Backend) SFTP(ctx context.Context, o tr.Options, _ io.Writer) (io.ReadWr
 	if err != nil {
 		return nil, err
 	}
+	return openSubsystem(t)
+}
+func openSubsystem(t *terminal) (io.ReadWriteCloser, error) {
 	out, err := t.session.StdoutPipe()
 	if err == nil {
 		err = t.session.RequestSubsystem("sftp")
@@ -29,8 +32,4 @@ func (b Backend) SFTP(ctx context.Context, o tr.Options, _ io.Writer) (io.ReadWr
 		return nil, tr.Failure(tr.Unsupported, err)
 	}
 	return subsystem{out, t}, nil
-}
-
-func (Backend) Forward(context.Context, tr.Options, io.Writer) (tr.Terminal, error) {
-	return nil, tr.Failure(tr.Unsupported, errors.New("select System OpenSSH for forwarding"))
 }
