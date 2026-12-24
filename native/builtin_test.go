@@ -3,6 +3,7 @@ package native
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"golang.org/x/crypto/ssh"
 	"io"
@@ -117,5 +118,24 @@ func TestBuiltinSFTP(t *testing.T) {
 		if err = c.Download("/new", &got); err != nil || !bytes.Equal(got.Bytes(), want) {
 			t.Fatalf("downloaded %d of %d: %v", got.Len(), size, err)
 		}
+	}
+}
+
+func TestEngineSelection(t *testing.T) {
+	for _, engine := range []string{"", "openssh", "builtin", "other"} {
+		var h storage.Host
+		raw, err := json.Marshal(storage.Host{ID: "test", Protocol: storage.ProtocolSSH, SSHEngine: engine, Address: "host", Username: "al"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = json.Unmarshal(raw, &h)
+		if (err == nil) != (engine != "other") || err == nil && h.SSHEngine != engine {
+			t.Fatalf("%s: %v", engine, err)
+		}
+	}
+	w := &workspace{}
+	o := sessionOptions{Destination: "al@host", Protocol: "ssh"}
+	if err := w.prepareSession(&o); err != nil || o.nativeSSH != nil {
+		t.Fatalf("Quick Connect: %v", err)
 	}
 }

@@ -104,6 +104,20 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 			}
 			options.Destination, options.keyPath, options.credentials = login.Destination, login.keyPath, login.credentials
 			options.sshArgs = append(options.sshArgs, login.sshArgs...)
+			switch host.SSHEngine {
+			case "", "openssh":
+			case "builtin":
+				if host.JumpID != nil || strings.Contains(host.Address, "@") {
+					return fmt.Errorf("use a direct SSH address and separate username or select System OpenSSH")
+				}
+				options.nativeSSH, err = builtinOptions(*options)
+				if err != nil {
+					return err
+				}
+				options.nativeSSH.Keepalive = time.Duration(min(settings.KeepaliveSecs, 3600)) * time.Second
+			default:
+				return fmt.Errorf("unknown SSH engine %q. Select System OpenSSH or Built-in SSH", host.SSHEngine)
+			}
 			if host.JumpID != nil {
 				if options.jumps, err = w.jumpChain(data, host.ID, *host.JumpID); err != nil {
 					return err
@@ -135,6 +149,9 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 	}
 	switch options.Protocol {
 	case "", "ssh":
+		if options.nativeSSH != nil {
+			return nil
+		}
 		if options.Protocol == "ssh" && options.Destination == "" {
 			options.Destination = options.Address
 			if options.Destination == "" {

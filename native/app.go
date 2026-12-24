@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kyroterm/internal/sshtransport"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -653,6 +654,16 @@ func (a *nativeApp) retryConnection(t *tab) {
 			}
 			info, err := a.w.reconnectSession(ctx, id)
 			if err != nil {
+				var failure *sshtransport.Error
+				if errors.As(err, &failure) && !sshtransport.Retryable(err) {
+					a.update(func() {
+						if ctx.Err() == nil {
+							t.stopReconnecting()
+							t.app.report(err)
+						}
+					})
+					return
+				}
 				continue
 			}
 			a.update(func() {
@@ -841,7 +852,16 @@ func (a *nativeApp) tabButton(t *tab) {
 // statusDot is a session's state: green while it runs, grey once it has
 // ended. Assistive technology reads the session state.
 func statusDot(t *tab) {
-	ui.Box().Role(ui.RoleImage).Label(t.sessionState).
+	ui.Box().Role(ui.RoleImage).Label(t.sessionState).Tooltip(func() string {
+		state := t.sessionState()
+		if t.s != nil && t.s.prepared.nativeSSH != nil {
+			return previewEngine + " · " + state
+		}
+		if t.s != nil && t.s.sshProbe != nil {
+			return systemEngine + " · " + state
+		}
+		return state
+	}).
 		Style(statusDotStyle, s.When(func() bool { return t.sessionState() != "Running" }, s.Background(s.Palette.TextMuted)))
 }
 
@@ -953,6 +973,18 @@ func (a *nativeApp) endedBar(t *tab) {
 			ui.Show(func() bool { return t.autoCloseSeconds.Get() > 0 }, func() {
 				ui.Button("Keep Open").OnClick(func() { a.cancelAutoClose(t) })
 			})
+			if t.s.prepared.nativeSSH != nil && t.s.failure != nil {
+				ui.Button("Switch to System OpenSSH…").OnClick(func() {
+					a.cancelAutoClose(t)
+					for _, r := range records(a.data.Peek(), "hosts") {
+						if text(r["id"]) == a.hostOf(t) {
+							r["ssh_engine"] = "openssh"
+							a.editRecord("hosts", r)
+							return
+						}
+					}
+				})
+			}
 			ui.Button("Reconnect").Disabled(busy).OnClick(func() {
 				busy.Set(true)
 				a.reconnect(t, func() { busy.Set(false) })

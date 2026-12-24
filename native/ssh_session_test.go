@@ -433,6 +433,7 @@ func TestJumpHostLogin(t *testing.T) {
 }
 
 func TestSSHCompatibility(t *testing.T) {
+	t.Run("builtin", func(t *testing.T) { checkSSHSession(t, func(h *storage.Host) { h.SSHEngine = "builtin" }) })
 	t.Run("openssh", func(t *testing.T) { checkSSHSession(t, func(h *storage.Host) {}) })
 }
 
