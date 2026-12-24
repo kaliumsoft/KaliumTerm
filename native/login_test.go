@@ -160,6 +160,9 @@ func TestLoginWithOpenSSH(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if os.Getenv("KYROTERM_MEASURE_SFTP") == "1" {
+		measureSFTP(t, w, target, path("key"), hostKey, dir)
+	}
 	info, err := w.create(w.ctx, options, options, false)
 	if err != nil {
 		t.Fatal(err)
