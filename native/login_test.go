@@ -153,6 +153,7 @@ func TestLoginWithOpenSSH(t *testing.T) {
 		return err == nil
 	})
 
+	checkForwarding(t, me.Username, uint16(port), path("key"), hostKey)
 	w := &workspace{ctx: t.Context(), sessions: map[string]*session{}}
 	target := fileTarget{Destination: me.Username + "@127.0.0.1", Port: uint16(port)}
 	options, err := w.prepareFileTarget(target)

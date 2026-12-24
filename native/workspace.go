@@ -261,7 +261,7 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 	} else if options.Destination != "" && options.Protocol != "telnet" && options.Protocol != "serial" {
 		s.sshProbe, s.prepared = options.probe(), options
 	}
-	if (s.sshProbe != nil || options.nativeSSH != nil) && s.info.Interactive {
+	if (s.sshProbe != nil && s.info.Interactive) || options.nativeSSH != nil {
 		s.login = &sshLogin{}
 		s.firstOutput = make(chan struct{})
 	}
