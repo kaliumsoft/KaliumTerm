@@ -123,6 +123,12 @@ func startSSHServer(t *testing.T, host string, methods ...string) *testSSHServer
 }
 
 func (p *testSSHServer) serve(conn net.Conn, config *ssh.ServerConfig) {
+	defer func() {
+		conn.Close()
+		p.mu.Lock()
+		p.conns = slices.DeleteFunc(p.conns, func(c net.Conn) bool { return c == conn })
+		p.mu.Unlock()
+	}()
 	server, channels, requests, err := ssh.NewServerConn(conn, config)
 	if err != nil {
 		return
@@ -153,21 +159,28 @@ func (p *testSSHServer) serve(conn net.Conn, config *ssh.ServerConfig) {
 		go func() {
 			for r := range requests {
 				_ = r.Reply(true, nil)
-			}
-		}()
-		go func() {
-			fmt.Fprint(channel, "shell$ ")
-			buffer := make([]byte, 1024)
-			for {
-				n, err := channel.Read(buffer)
-				p.mu.Lock()
-				p.typed += string(buffer[:n])
-				p.mu.Unlock()
-				if err != nil {
-					return
+				if r.Type == "subsystem" {
+					f := &fakeSFTPServer{maxRead: sftpChunkSize, files: map[string][]byte{}, modes: map[string]uint32{}, handles: map[string]string{}, dirs: map[string]bool{}, links: map[string]bool{}, read: map[string]bool{}}
+					go f.serve(channel)
+				}
+				if r.Type == "shell" {
+					go p.shell(channel)
 				}
 			}
 		}()
+	}
+}
+func (p *testSSHServer) shell(channel ssh.Channel) {
+	fmt.Fprint(channel, "shell$ ")
+	buffer := make([]byte, 1024)
+	for {
+		n, err := channel.Read(buffer)
+		p.mu.Lock()
+		p.typed += string(buffer[:n])
+		p.mu.Unlock()
+		if err != nil {
+			return
+		}
 	}
 }
 
@@ -426,6 +439,7 @@ func TestJumpHostLogin(t *testing.T) {
 }
 
 func TestSSHCompatibility(t *testing.T) {
+	t.Run("builtin", func(t *testing.T) { checkSSHSession(t, func(h *storage.Host) { h.SSHEngine = "builtin" }) })
 	t.Run("openssh", func(t *testing.T) { checkSSHSession(t, func(h *storage.Host) {}) })
 }
 

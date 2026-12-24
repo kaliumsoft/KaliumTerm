@@ -38,17 +38,17 @@ type sftpWire struct {
 // this long, and one left unused for as long.
 const sftpIdleTimeout = 2 * time.Minute
 
-// fileSession is the SFTP connection of one Files dialog, over the system's
-// ssh. It connects on first use, stays open between operations so that each
+// fileSession is the SFTP connection of one Files dialog, over SSH. It connects on first use, stays open between operations so that each
 // does not log in again, connects again after it failed or idled out, and
 // ends with Close.
 type fileSession struct {
-	w      *workspace
-	target fileTarget
-	ctx    context.Context
-	cancel context.CancelFunc
-	mu     sync.Mutex
-	conn   *fileConn
+	challenge builtinPrompt
+	w         *workspace
+	target    fileTarget
+	ctx       context.Context
+	cancel    context.CancelFunc
+	mu        sync.Mutex
+	conn      *fileConn
 	// secrets are passwords that logged in before, by ssh's prompt.
 	secrets map[string]string
 	// ask asks the user to answer ssh's prompt, again if an answer was
@@ -87,6 +87,36 @@ func (f *fileSession) connect() (*fileConn, error) {
 		conn.idle.Stop()
 		stop()
 		return nil, err
+	}
+	if f.target.SessionID != "" && options.nativeSSH == nil {
+		return fail(errors.New("SSH engine changed. Reopen Files from the saved host"))
+	}
+	if options.nativeSSH != nil {
+		b := f.w.builtinBackend(func(ctx context.Context, prompt string, again bool) (string, bool) {
+			if f.ask == nil {
+				return "", false
+			}
+			conn.idle.Stop()
+			defer conn.idle.Reset(sftpIdleTimeout)
+			return f.ask(ctx, prompt, again)
+		})
+		b.Challenge = f.challenge
+		var wire io.ReadWriteCloser
+		if f.target.SessionID != "" {
+			wire, err = f.w.sharedFiles(ctx, f.target, options)
+		} else {
+			wire, err = b.SFTP(ctx, *options.nativeSSH, io.Discard)
+		}
+		if err != nil {
+			return fail(err)
+		}
+		client, err := newSFTPClient(wire)
+		if err != nil {
+			return fail(err)
+		}
+		client.onProgress = func() { conn.idle.Reset(sftpIdleTimeout) }
+		conn.client, f.conn = client, conn
+		return conn, nil
 	}
 	login := &fileLogin{f: f, conn: conn, options: options, tried: secretTries{}}
 	options.askpass, err = serveAskpass(ctx, func(ask askpassRequest) (string, bool) { return login.answer(ctx, ask) })

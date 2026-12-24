@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"math/rand"
 	"net"
 	"os"
@@ -50,7 +51,7 @@ func startFakeSFTPWith(t *testing.T, f *fakeSFTPServer) (*sftpClient, *fakeSFTPS
 	return c, f
 }
 
-func (f *fakeSFTPServer) serve(conn net.Conn) {
+func (f *fakeSFTPServer) serve(conn io.ReadWriteCloser) {
 	defer conn.Close()
 	if _, _, err := readSFTPPacket(conn); err != nil {
 		return
