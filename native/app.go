@@ -895,7 +895,12 @@ func (a *nativeApp) tabMenu(t *tab) func(m *ui.Menu) {
 		m.Item("Duplicate in new window").OnClick(func() { a.duplicateSession(t, true) })
 		if target, ok := a.sessionFiles(t); ok {
 			_, connected := t.s.loggedIn()
-			m.Item("Start SFTP").Disabled(!connected).OnClick(func() { a.openFiles(target, t.title.Get()) })
+			m.Item("Start SFTP").Disabled(!connected).OnClick(func() {
+				if t.s.prepared.nativeSSH != nil {
+					target.SessionID = t.info.ID
+				}
+				a.openFiles(target, t.title.Get())
+			})
 		}
 		m.Separator()
 		m.Item("Move to new window").Disabled(len(a.tabs.Peek()) < 2).OnClick(func() { a.detachTab(t, nil) })

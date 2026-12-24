@@ -320,6 +320,7 @@ func (w *workspace) saveCredential(id, secret string) error {
 	if len(secret) > 4096 {
 		return fmt.Errorf("the secret exceeds 4 KiB")
 	}
+	w.credentialVersion.Add(1)
 	if err := credential.Set(id, secret); err != nil {
 		return err
 	}
@@ -516,6 +517,7 @@ func (w *workspace) importTermius(path string, includeSecrets bool) (int, error)
 // fileTarget is the SSH host of a file transfer: a saved host, or a
 // destination and port.
 type fileTarget struct {
+	SessionID   string // exact originating connection, unique across reconnects
 	Host        string
 	Destination string
 	Port        uint16

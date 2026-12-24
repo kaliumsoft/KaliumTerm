@@ -139,3 +139,34 @@ func TestEngineSelection(t *testing.T) {
 		t.Fatalf("Quick Connect: %v", err)
 	}
 }
+
+func TestFilesOutliveTerminal(t *testing.T) {
+	server := startSSHServer(t, "127.0.0.1", "password")
+	b := builtin.Backend{Verify: func(_ context.Context, o tr.Options, addr net.Addr, key ssh.PublicKey) error {
+		return verifyBuiltin(o, addr, key, []storage.KnownHost{server.known()}, nil)
+	}, Secret: func(context.Context, tr.Options, bool) (string, error) { return "right", nil }}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	term, err := b.Terminal(ctx, tr.Options{Host: server.host, Port: server.port, User: "al"}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := term.(interface {
+		OpenFiles(context.Context) (io.ReadWriteCloser, error)
+	}).OpenFiles(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer files.Close()
+	cancel()
+	c, err := newSFTPClient(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = c.Upload("/file", strings.NewReader("alive"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if events, _ := server.log(); len(events) != 2 {
+		t.Fatal(events)
+	}
+}

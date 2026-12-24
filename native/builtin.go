@@ -2,10 +2,13 @@ package native
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"sync"
 
@@ -93,6 +96,7 @@ func (w *workspace) runBuiltin(ctx context.Context, s *session, p *pendingTermin
 		default:
 		}
 	}
+	s.reuseKey = w.connectionKey(o)
 	t, err := b.Terminal(ctx, *o.nativeSSH, s)
 	if err != nil {
 		return err
@@ -134,4 +138,56 @@ func builtinOptions(o sessionOptions) (*tr.Options, error) {
 		return nil, fmt.Errorf("invalid SSH destination")
 	}
 	return &tr.Options{Host: host, User: user, Port: o.Port, KeyPath: o.keyPath, Credentials: o.credentials, Term: o.termType}, nil
+}
+
+// Include trust files and key material as well as resolved profile references.
+func (w *workspace) connectionKey(o sessionOptions) [32]byte {
+	h := sha256.New()
+	enc := json.NewEncoder(h)
+	enc.Encode(o.nativeSSH)
+	enc.Encode(w.credentialVersion.Load())
+	enc.Encode(o.workspaceKeys)
+	paths, err := standardTrustFiles()
+	if err != nil {
+		return [32]byte{}
+	}
+	if o.keyPath != "" {
+		paths = append(paths, o.keyPath)
+	}
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil && !os.IsNotExist(err) {
+			return [32]byte{}
+		}
+		enc.Encode(path)
+		enc.Encode(sha256.Sum256(data))
+		clear(data)
+	}
+	return [32]byte(h.Sum(nil))
+}
+
+var errSeparate = errors.New("Cannot reuse the terminal connection")
+
+func (w *workspace) sharedFiles(ctx context.Context, target fileTarget, o sessionOptions) (io.ReadWriteCloser, error) {
+	s := w.lookup(target.SessionID)
+	if s == nil || s.reconnect.HostID != target.Host || s.prepared.nativeSSH == nil {
+		return nil, errSeparate
+	}
+	if _, ok := s.loggedIn(); !ok || s.reuseKey == [32]byte{} || s.reuseKey != w.connectionKey(o) {
+		return nil, errSeparate
+	}
+	p := s.input.(*pendingTerminal)
+	p.Lock()
+	channel, ok := p.terminal.(interface {
+		OpenFiles(context.Context) (io.ReadWriteCloser, error)
+	})
+	p.Unlock()
+	if !ok {
+		return nil, errSeparate
+	}
+	stream, err := channel.OpenFiles(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", errSeparate, err)
+	}
+	return stream, nil
 }

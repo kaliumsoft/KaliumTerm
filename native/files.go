@@ -212,6 +212,18 @@ func (p *filePane) browse(dir, on string) {
 			}
 			if err != nil {
 				p.status.Set(err.Error())
+				if errors.Is(err, errSeparate) {
+					p.v.ask(&filePrompt{title: "Open a separate connection?", message: err.Error() + ". Connect again using Built-in SSH?", buttons: []fileButton{{label: "Connect separately", run: func(string) {
+						go func() {
+							f := p.v.session
+							f.mu.Lock()
+							f.target.SessionID = ""
+							f.mu.Unlock()
+							p.v.post(func() { p.browse(dir, on) })
+						}()
+					}}}})
+					return
+				}
 				var key *hostKeyError
 				if errors.As(err, &key) {
 					if key.options.presentedKey != "" {

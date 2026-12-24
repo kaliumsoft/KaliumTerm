@@ -87,6 +87,9 @@ func (f *fileSession) connect() (*fileConn, error) {
 		stop()
 		return nil, err
 	}
+	if f.target.SessionID != "" && options.nativeSSH == nil {
+		return fail(errors.New("SSH engine changed. Reopen Files from the saved host"))
+	}
 	if options.nativeSSH != nil {
 		b := f.w.builtinBackend(func(ctx context.Context, prompt string, again bool) (string, bool) {
 			if f.ask == nil {
@@ -96,7 +99,12 @@ func (f *fileSession) connect() (*fileConn, error) {
 			defer conn.idle.Reset(sftpIdleTimeout)
 			return f.ask(ctx, prompt, again)
 		})
-		wire, err := b.SFTP(ctx, *options.nativeSSH, io.Discard)
+		var wire io.ReadWriteCloser
+		if f.target.SessionID != "" {
+			wire, err = f.w.sharedFiles(ctx, f.target, options)
+		} else {
+			wire, err = b.SFTP(ctx, *options.nativeSSH, io.Discard)
+		}
 		if err != nil {
 			return fail(err)
 		}

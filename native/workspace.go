@@ -36,6 +36,7 @@ import (
 const outputLimit = 1024 * 1024
 
 type session struct {
+	reuseKey    [32]byte
 	states      chan string
 	failure     error
 	info        sessionInfo
@@ -164,11 +165,12 @@ func (s *session) Write(p []byte) (int, error) {
 }
 
 type workspace struct {
-	ctx      context.Context
-	mu       sync.Mutex
-	sessions map[string]*session
-	store    *storage.Store
-	pending  int
+	credentialVersion atomic.Uint64
+	ctx               context.Context
+	mu                sync.Mutex
+	sessions          map[string]*session
+	store             *storage.Store
+	pending           int
 }
 
 func processCommand(ctx context.Context, program string, args []string, options sessionOptions) (*exec.Cmd, func(), error) {

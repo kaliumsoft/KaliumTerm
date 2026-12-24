@@ -20,6 +20,9 @@ func (b Backend) SFTP(ctx context.Context, o tr.Options, _ io.Writer) (io.ReadWr
 	if err != nil {
 		return nil, err
 	}
+	return openSubsystem(t)
+}
+func openSubsystem(t *terminal) (io.ReadWriteCloser, error) {
 	out, err := t.session.StdoutPipe()
 	if err == nil {
 		err = t.session.RequestSubsystem("sftp")
