@@ -18,6 +18,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"kyroterm/console"
 	"kyroterm/credential"
 	"kyroterm/putty"
@@ -374,37 +376,24 @@ func (w *workspace) importPrivateKey(id string, raw []byte) error {
 	})
 }
 
-// validatePrivateKey has the system OpenSSH read the whole key and derive its
-// public half, which it returns. An encrypted key is accepted, because OpenSSH can read it but not decrypt it: its passphrase is not known here.
-// The public key is then blank unless the file has it in the clear.
-func validatePrivateKey(raw []byte) (public string, err error) {
-	keygen, err := exec.LookPath("ssh-keygen")
-	if err != nil {
-		return "", errors.New("OpenSSH ssh-keygen is required to check the private key")
-	}
-	dir, err := os.MkdirTemp("", "kyroterm-key-*")
-	if err != nil {
-		return "", err
-	}
-	defer os.RemoveAll(dir)
-	path := filepath.Join(dir, "key")
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
-		return "", err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	out, err := console.HideWindow(exec.CommandContext(ctx, keygen, "-y", "-P", "", "-f", path)).CombinedOutput()
+// Encrypted OpenSSH keys expose the public key before unlocking. Legacy
+// encrypted PEM files need a passphrase before we can derive it.
+func validatePrivateKey(raw []byte) (string, error) {
+	signer, err := ssh.ParsePrivateKey(raw)
 	if err == nil {
-		return strings.TrimSpace(string(out)), nil
+		return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey()))), nil
 	}
-	if !strings.Contains(string(out), "incorrect passphrase supplied") {
-		return "", errors.New("not a valid PEM or OpenSSH private key")
+	var locked *ssh.PassphraseMissingError
+	if errors.As(err, &locked) {
+		if locked.PublicKey != nil {
+			return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(locked.PublicKey))), nil
+		}
+		block, _ := pem.Decode(raw)
+		if block != nil && (block.Type == "RSA PRIVATE KEY" || block.Type == "EC PRIVATE KEY") && len(block.Bytes) > 0 && block.Headers["DEK-Info"] != "" {
+			return "", nil
+		}
 	}
-	if block, _ := pem.Decode(raw); block != nil {
-		key, _ := putty.DecodeExistingOpenSSHKey(raw, block.Bytes)
-		public = key.Public
-	}
-	return public, nil
+	return "", errors.New("invalid or unsupported private key. Use a PEM or OpenSSH key")
 }
 
 // generateKey makes a key pair, saves its private file and its record.
