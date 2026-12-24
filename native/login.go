@@ -3,14 +3,11 @@ package native
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"crypto/subtle"
-	"encoding/hex"
-	"encoding/json"
+	"kyroterm/internal/sshtransport/openssh"
+
 	"io"
 	"maps"
-	"net"
-	"os"
+
 	"regexp"
 	"slices"
 	"strings"
@@ -171,6 +168,9 @@ func (s *session) noteInput(data []byte) (answered bool) {
 	}
 	prompt := l.asking
 	if prompt == "" {
+		if s.prepared.nativeSSH != nil {
+			return false
+		}
 		if l.done {
 			return false
 		}
@@ -195,7 +195,7 @@ func (s *session) noteInput(data []byte) (answered bool) {
 	for _, b := range escapes.ReplaceAll(data, nil) {
 		switch {
 		case b == '\r' || b == '\n':
-			if len(l.typed) > 0 && reusable(prompt) {
+			if s.prepared.nativeSSH == nil && len(l.typed) > 0 && reusable(prompt) {
 				if l.secrets == nil {
 					l.secrets = map[string]string{}
 				}
@@ -229,6 +229,9 @@ func (s *session) loggedIn() (map[string]string, bool) {
 	if s.login == nil || s.closed {
 		return nil, false
 	}
+	if s.prepared.nativeSSH != nil {
+		return nil, s.login.done
+	}
 	connected := s.login.done || s.offset > 0 || len(s.output) > loginLimit
 	if !connected {
 		_, connected = loginState(s.output)
@@ -250,63 +253,8 @@ func (r askpassRequest) key() string {
 	return "jump " + r.Hop + ": " + r.Prompt
 }
 
-type askpassReply struct {
-	Secret string
-	OK     bool
+func serveAskpass(ctx context.Context, answer func(askpassRequest) (string, bool)) ([]string, error) {
+	return openssh.ServeAskpass(ctx, func(r openssh.Request) (string, bool) { return answer(askpassRequest(r)) })
 }
 
-// serveAskpass answers the prompts of one ssh, until ctx ends. ssh starts
-// this program to ask, which connects back with the token in its environment.
-func serveAskpass(ctx context.Context, answer func(askpassRequest) (string, bool)) (env []string, err error) {
-	executable, err := os.Executable()
-	if err != nil {
-		return nil, err
-	}
-	var key [16]byte
-	if _, err := rand.Read(key[:]); err != nil {
-		return nil, err
-	}
-	token := hex.EncodeToString(key[:])
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return nil, err
-	}
-	context.AfterFunc(ctx, func() { _ = listener.Close() })
-	go func() {
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer conn.Close()
-				_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
-				var request askpassRequest
-				if json.NewDecoder(io.LimitReader(conn, 64<<10)).Decode(&request) != nil ||
-					subtle.ConstantTimeCompare([]byte(request.Token), []byte(token)) != 1 {
-					return
-				}
-				request.Prompt = strings.TrimSpace(request.Prompt)
-				secret, ok := answer(request)
-				_ = json.NewEncoder(conn).Encode(askpassReply{secret, ok})
-			}()
-		}
-	}()
-	return []string{"SSH_ASKPASS=" + executable, "SSH_ASKPASS_REQUIRE=force", "DISPLAY=kyroterm-local",
-		"KYROTERM_ASKPASS_ADDRESS=" + listener.Addr().String(), "KYROTERM_ASKPASS_TOKEN=" + token}, nil
-}
-
-// askApp asks the KyroTerm at address for the answer to ssh's prompt.
-func askApp(address, prompt string) (string, bool) {
-	conn, err := net.DialTimeout("tcp", address, 10*time.Second)
-	if err != nil {
-		return "", false
-	}
-	defer conn.Close()
-	var reply askpassReply
-	if json.NewEncoder(conn).Encode(askpassRequest{os.Getenv("KYROTERM_ASKPASS_TOKEN"), prompt, os.Getenv(hopEnv)}) != nil ||
-		json.NewDecoder(conn).Decode(&reply) != nil {
-		return "", false
-	}
-	return reply.Secret, reply.OK
-}
+var askApp = openssh.AskApp
