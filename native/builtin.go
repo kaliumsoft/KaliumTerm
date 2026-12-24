@@ -90,6 +90,7 @@ func (w *workspace) runBuiltin(ctx context.Context, s *session, p *pendingTermin
 	b := w.builtinBackend(func(ctx context.Context, prompt string, _ bool) (string, bool) {
 		return s.askInTerminal(ctx, askpassRequest{Prompt: prompt})
 	})
+	b.Challenge = s.challenge
 	b.State = func(state string) {
 		select {
 		case s.states <- state:

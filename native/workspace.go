@@ -36,6 +36,7 @@ import (
 const outputLimit = 1024 * 1024
 
 type session struct {
+	challenges  chan *challenge
 	reuseKey    [32]byte
 	states      chan string
 	failure     error
@@ -256,6 +257,7 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 	if options.nativeSSH != nil {
 		s.prepared = options
 		s.states = make(chan string, 8)
+		s.challenges = make(chan *challenge)
 	} else if options.Destination != "" && options.Protocol != "telnet" && options.Protocol != "serial" {
 		s.sshProbe, s.prepared = options.probe(), options
 	}

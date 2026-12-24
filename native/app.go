@@ -23,6 +23,7 @@ import (
 // tab is a session shown in the native window, with the terminal that
 // shows its output. Its fields belong to the main thread.
 type tab struct {
+	challenge        *ui.Signal[*challenge]
 	stage            *ui.Signal[string]
 	id               string
 	info             sessionInfo
@@ -317,6 +318,7 @@ func (a *nativeApp) registerWithSettings(info sessionInfo, override *storage.Set
 	t := &tab{app: a, id: info.ID, info: info, title: ui.NewSignal(info.Title), s: sess, skipConfirm: info.SkipCloseConfirm,
 		closed: ui.NewSignal(false), command: ui.NewSignal(""), sending: ui.NewSignal(false), findOpen: ui.NewSignal(false)}
 	t.autoCloseSeconds = ui.NewSignal(0)
+	t.challenge = ui.NewSignal[*challenge](nil)
 	t.stage = ui.NewSignal("Connecting")
 	t.connecting = ui.NewSignal(false)
 	t.retrying = ui.NewSignal(false)
@@ -349,6 +351,12 @@ func (a *nativeApp) watchSession(t *tab) {
 				select {
 				case <-sess.done:
 					return
+				case q := <-sess.challenges:
+					a.update(func() {
+						if t.s == sess {
+							t.challenge.Set(q)
+						}
+					})
 				case state := <-sess.states:
 					a.update(func() {
 						if t.s == sess {
@@ -380,6 +388,9 @@ func (a *nativeApp) watchSession(t *tab) {
 				return
 			}
 			t.connecting.Set(false)
+			if t.challenge != nil {
+				t.challenge.Set(nil)
+			}
 			t.closed.Set(true)
 			if sess.interrupted {
 				a.retryConnection(t)
@@ -1001,6 +1012,9 @@ func (a *nativeApp) endedBar(t *tab) {
 
 func (a *nativeApp) sessionBody(t *tab, focus bool) {
 	terminalFindDialog(t)
+	if t.challenge != nil {
+		challengeDialog(t.challenge)
+	}
 	ui.Show(func() bool { return t.connecting.Get() || t.retrying.Get() }, func() {
 		a.connectionScreen(t)
 	}, func() {

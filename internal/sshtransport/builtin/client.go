@@ -15,9 +15,10 @@ import (
 )
 
 type Backend struct {
-	Verify func(context.Context, tr.Options, net.Addr, ssh.PublicKey) error
-	Secret func(context.Context, tr.Options, bool) (string, error)
-	State  func(string)
+	Challenge func(context.Context, string, bool) (string, bool)
+	Verify    func(context.Context, tr.Options, net.Addr, ssh.PublicKey) error
+	Secret    func(context.Context, tr.Options, bool) (string, error)
+	State     func(string)
 }
 
 func (b Backend) state(s string) {
@@ -102,6 +103,26 @@ func (b Backend) Dial(ctx context.Context, o tr.Options) (*ssh.Client, error) {
 		submitted = true
 		return prompt(false)
 	}))
+	if b.Challenge != nil {
+		cfg.Auth = append(cfg.Auth, ssh.KeyboardInteractive(func(name, instruction string, questions []string, echo []bool) ([]string, error) {
+			if !verified || len(questions) != len(echo) {
+				return nil, errors.New("invalid SSH challenge")
+			}
+			raw.SetDeadline(time.Time{})
+			defer deadline()
+			answers := make([]string, len(questions))
+			for i, q := range questions {
+				message := fmt.Sprintf("%s@%s · %s\n%s\n%s", o.User, address, name, instruction, q)
+				answer, ok := b.Challenge(ctx, message, echo[i])
+				if !ok {
+					failure = tr.Failure(tr.Canceled, context.Canceled)
+					return nil, failure
+				}
+				answers[i] = answer
+			}
+			return answers, nil
+		}))
+	}
 	conn, chans, requests, err := ssh.NewClientConn(raw, address, cfg)
 	if err != nil {
 		raw.Close()

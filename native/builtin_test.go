@@ -170,3 +170,17 @@ func TestFilesOutliveTerminal(t *testing.T) {
 		t.Fatal(events)
 	}
 }
+
+func TestBuiltinChallenge(t *testing.T) {
+	server := startSSHServer(t, "127.0.0.1", "keyboard-interactive")
+	b := builtin.Backend{Verify: func(_ context.Context, o tr.Options, addr net.Addr, key ssh.PublicKey) error {
+		return verifyBuiltin(o, addr, key, []storage.KnownHost{server.known()}, nil)
+	}, Challenge: func(ctx context.Context, q string, echo bool) (string, bool) {
+		return "right", !echo && strings.Contains(q, "Password:")
+	}}
+	c, err := b.Dial(t.Context(), tr.Options{Host: server.host, Port: server.port, User: "al"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+}
