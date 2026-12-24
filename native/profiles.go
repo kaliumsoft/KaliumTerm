@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"kyroterm/credential"
-
+	tr "kyroterm/internal/sshtransport"
 	"kyroterm/privatefile"
 	"kyroterm/serial"
 	"kyroterm/storage"
@@ -141,11 +141,19 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 				options.title = options.Destination
 			}
 			if rule != nil {
-				args, err := forwardingArgs(*rule)
-				if err != nil {
-					return err
+				if options.nativeSSH != nil {
+					f, err := forwardRule(*rule)
+					if err != nil {
+						return err
+					}
+					options.nativeSSH.Rule = f
+				} else {
+					args, err := forwardingArgs(*rule)
+					if err != nil {
+						return err
+					}
+					options.sshArgs = append(options.sshArgs, args...)
 				}
-				options.sshArgs = append(options.sshArgs, args...)
 				if rule.Label != "" {
 					options.title = rule.Label
 				}
@@ -429,6 +437,20 @@ func (w *workspace) sshLoginOptions(data storage.Data, host storage.Host) (sessi
 }
 
 func forwardingArgs(rule storage.Rule) ([]string, error) {
+	f, err := forwardRule(rule)
+	if err != nil {
+		return nil, err
+	}
+	if f.Kind == "dynamic" {
+		return []string{"-D", f.Bind}, nil
+	}
+	flag := "-L"
+	if f.Kind == "remote" {
+		flag = "-R"
+	}
+	return []string{flag, f.Bind + ":" + f.Destination}, nil
+}
+func forwardRule(rule storage.Rule) (*tr.Forward, error) {
 	bind := strings.Trim(rule.BindAddress, "[]")
 	if bind == "" {
 		bind = "127.0.0.1"
@@ -437,19 +459,17 @@ func forwardingArgs(rule storage.Rule) ([]string, error) {
 		return nil, fmt.Errorf("invalid forwarding bind address or port")
 	}
 	endpoint := net.JoinHostPort(bind, strconv.Itoa(int(rule.BindPort)))
-	switch strings.ToLower(string(rule.Kind)) {
+	f := &tr.Forward{Kind: strings.ToLower(string(rule.Kind)), Bind: endpoint}
+	switch f.Kind {
 	case "dynamic":
-		return []string{"-D", endpoint}, nil
+		return f, nil
 	case "local", "remote":
 		dest := strings.Trim(rule.DestHost, "[]")
 		if !validForwardHost(dest) || rule.DestPort == 0 {
 			return nil, fmt.Errorf("invalid forwarding destination")
 		}
-		flag := "-L"
-		if strings.EqualFold(string(rule.Kind), "remote") {
-			flag = "-R"
-		}
-		return []string{flag, endpoint + ":" + net.JoinHostPort(dest, strconv.Itoa(int(rule.DestPort)))}, nil
+		f.Destination = net.JoinHostPort(dest, strconv.Itoa(int(rule.DestPort)))
+		return f, nil
 	default:
 		return nil, fmt.Errorf("unknown forwarding type")
 	}

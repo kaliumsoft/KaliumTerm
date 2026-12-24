@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -25,17 +26,20 @@ type Backend struct {
 
 type ownedConn struct {
 	net.Conn
-	owner *ssh.Client
+	closeOnce func() error
 }
 
-func (c ownedConn) Close() error {
-	err := c.Conn.Close()
-	if c.owner != nil {
-		if e := c.owner.Close(); err == nil {
-			err = e
+func (c ownedConn) Close() error { return c.closeOnce() }
+
+// The SSH reader and the caller can both close a tunnel during shutdown.
+func ownTunnel(channel net.Conn, parent *ssh.Client) net.Conn {
+	return ownedConn{channel, sync.OnceValue(func() error {
+		err := parent.Close()
+		if errors.Is(err, net.ErrClosed) {
+			return nil
 		}
-	}
-	return err
+		return err
+	})}
 }
 
 func (b Backend) state(s string) {
@@ -78,7 +82,7 @@ func (b Backend) Dial(ctx context.Context, o tr.Options) (*ssh.Client, error) {
 			return nil, tr.Failure(tr.Network, err)
 		}
 		if via != nil {
-			raw = ownedConn{raw, via}
+			raw = ownTunnel(raw, via)
 		}
 		via, err = b.dial(ctx, hop, raw, address)
 		if err != nil {
