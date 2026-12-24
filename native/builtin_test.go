@@ -366,3 +366,49 @@ func checkForwarding(t *testing.T, user string, port uint16, key string, hostKey
 		})
 	}
 }
+
+func TestNativeDiscovery(t *testing.T) {
+	server := startSSHServer(t, "127.0.0.1", "password")
+	store, err := storage.OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := server.saved("box")
+	host.SSHEngine = "builtin"
+	if err = store.Update(func(d *storage.Data) error { d.Hosts = []storage.Host{host}; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	w := workspace{store: store}
+	t.Setenv("PATH", t.TempDir())
+	keys, err := w.scanSavedHost(t.Context(), host.ID)
+	if err != nil || len(keys) != 1 || keys[0].Key != server.key || keys[0].Port != host.Port {
+		t.Fatal(keys, err)
+	}
+	if events, _ := server.log(); len(events) != 0 || len(store.Snapshot().KnownHosts) != 0 {
+		t.Fatal("scan authenticated or changed trust")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err = w.scanSavedHost(ctx, host.ID); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}
+
+func TestDiscoverThroughJump(t *testing.T) {
+	via := startSSHServer(t, "127.0.0.1", "password")
+	end := startSSHServer(t, "127.0.0.1", "password")
+	hop, box := via.saved("gateway"), end.saved("box")
+	hop.SSHEngine, box.SSHEngine, box.JumpID = "builtin", "builtin", &hop.ID
+	w := sshWorkspace(t, map[string]string{hop.ID: "right", box.ID: "unused"}, storage.Data{Hosts: []storage.Host{hop, box}, KnownHosts: []storage.KnownHost{via.known()}})
+
+	keys, err := w.scanSavedHost(t.Context(), box.ID)
+	if err != nil || len(keys) != 1 || keys[0].Key != end.key {
+		t.Fatal(keys, err)
+	}
+	if events, _ := via.log(); len(events) != 2 {
+		t.Fatal(events)
+	}
+	if events, _ := end.log(); len(events) != 0 {
+		t.Fatal(events)
+	}
+}
