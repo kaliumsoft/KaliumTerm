@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kyroterm/internal/sshtransport"
 	"maps"
 	"strings"
 	"sync"
@@ -82,8 +83,6 @@ func (f *fileSession) connect() (*fileConn, error) {
 	ctx, stop := context.WithCancel(f.ctx)
 	conn := &fileConn{stop: stop}
 	conn.idle = time.AfterFunc(sftpIdleTimeout, func() { f.drop(conn) })
-	args := []string{"-T", "-s", "-o", "BatchMode=no", "-o", "StrictHostKeyChecking=yes", "-o", "ClearAllForwardings=yes", "-o", "ConnectTimeout=10"}
-	args = append(append(args, options.sshArgs...), "--", options.Destination, "sftp")
 	fail := func(err error) (*fileConn, error) {
 		conn.idle.Stop()
 		stop()
@@ -94,39 +93,15 @@ func (f *fileSession) connect() (*fileConn, error) {
 	if err != nil {
 		return fail(err)
 	}
-	cmd, cleanup, err := processCommand(ctx, "ssh", args, options)
-	if err != nil {
-		return fail(err)
-	}
-	input, err := cmd.StdinPipe()
-	if err != nil {
-		cleanup()
-		return fail(err)
-	}
-	output, err := cmd.StdoutPipe()
-	if err != nil {
-		cleanup()
-		return fail(err)
-	}
 	var problem lastOutput
-	cmd.Stderr = &problem
-	if err := cmd.Start(); err != nil {
-		cleanup()
+	wire, err := options.systemSSH("ssh", nil).SFTP(ctx, sshtransport.Options{}, &problem)
+	if err != nil {
 		return fail(err)
 	}
-	ended := make(chan struct{})
-	// Every way the connection ends cancels ctx, which stops ssh.
-	go func() {
-		<-ctx.Done()
-		_ = input.Close()
-		_ = cmd.Wait()
-		cleanup()
-		close(ended)
-	}()
-	client, err := newSFTPClient(sftpWire{output, input})
+	client, err := newSFTPClient(wire)
 	if err != nil {
 		stop()
-		<-ended // ssh's own message is complete only once it ended
+		_ = wire.Close() // ssh's own message is complete only once it ended
 		if login.wasCanceled() {
 			return fail(errLoginCanceled)
 		}

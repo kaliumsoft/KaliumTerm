@@ -8,6 +8,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"kyroterm/internal/sshtransport"
+	"kyroterm/internal/sshtransport/openssh"
 	"log"
 	"net"
 	"os"
@@ -103,20 +105,8 @@ func (options sessionOptions) hasCredentials() bool {
 	return slices.ContainsFunc(options.logins(), func(o sessionOptions) bool { return o.credentials != [3]string{} })
 }
 
-// loginArgs are the ssh arguments a connection and its jump hosts share.
-// A forward has no terminal to ask in; a terminal session lets ssh ask for
-// what was not saved.
 func (options sessionOptions) loginArgs() []string {
-	batch := "no"
-	if options.RuleID != "" && !options.hasCredentials() {
-		batch = "yes"
-	}
-	args := []string{"-o", "BatchMode=" + batch, "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=10"}
-	if options.RuleID != "" {
-		// Nobody can correct a refused password, so do not send it again.
-		args = append(args, "-o", "NumberOfPasswordPrompts=1")
-	}
-	return args
+	return openssh.LoginArgs(options.RuleID != "", options.hasCredentials())
 }
 
 // probe holds the arguments of `ssh -G` for the destination.
@@ -133,13 +123,7 @@ func (options sessionOptions) command() (string, []string, error) {
 		if len(options.Destination) > 320 || !destinationPattern.MatchString(options.Destination) {
 			return "", nil, fmt.Errorf("enter an SSH host, config alias, or user@host")
 		}
-		args := options.loginArgs()
-		if options.RuleID != "" {
-			args = append(args, "-N", "-o", "ExitOnForwardFailure=yes")
-		} else {
-			args = append(args, "-tt", "-e", "none", "-o", "ClearAllForwardings=yes")
-		}
-		return "ssh", append(append(args, options.sshArgs...), "--", options.Destination), nil
+		return "ssh", openssh.Args(options.Destination, options.sshArgs, options.RuleID != "", options.hasCredentials()), nil
 	}
 	if options.localShell != "" {
 		return options.localShell, nil, nil
@@ -223,34 +207,14 @@ func processCommand(ctx context.Context, program string, args []string, options 
 	return cmd, cleanup, nil
 }
 
-func openProcess(ctx context.Context, program string, args []string, options sessionOptions, output io.Writer) (io.WriteCloser, func() error, error) {
-	cmd, cleanup, err := processCommand(ctx, program, args, options)
-	if err != nil {
-		return nil, nil, err
-	}
-	if options.Destination != "" && options.RuleID == "" {
-		input, wait, ptyErr := pty.OpenWithEnv(ctx, cmd.Path, cmd.Args[1:], cmd.Environ(), cmd.Dir, output)
-		if ptyErr == nil {
-			return input, func() error { defer cleanup(); return wait() }, nil
+func (o sessionOptions) systemSSH(program string, args []string) openssh.Backend {
+	return openssh.Backend{Command: func(ctx context.Context, subsystem bool) (*exec.Cmd, func(), error) {
+		if subsystem {
+			return processCommand(ctx, "ssh", openssh.SFTPArgs(o.Destination, o.sshArgs), o)
 		}
-		if !errors.Is(ptyErr, pty.ErrUnavailable) {
-			cleanup()
-			return nil, nil, ptyErr
-		}
-	}
-	cmd.Stdout, cmd.Stderr = output, output
-	input, err := cmd.StdinPipe()
-	if err != nil {
-		cleanup()
-		return nil, nil, err
-	}
-	if err := cmd.Start(); err != nil {
-		cleanup()
-		return nil, nil, err
-	}
-	return input, func() error { defer cleanup(); return cmd.Wait() }, nil
+		return processCommand(ctx, program, args, o)
+	}}
 }
-
 func (w *workspace) create(openCtx context.Context, options, request sessionOptions, replacing bool) (sessionInfo, error) {
 	w.mu.Lock()
 	limit := 24
@@ -319,7 +283,16 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 				s.info.Interactive = err == nil
 			}
 			if !s.local || errors.Is(err, pty.ErrUnavailable) {
-				s.input, wait, err = openProcess(ctx, program, args, options, s)
+				backend := options.systemSSH(program, args)
+				open := backend.Terminal
+				if s.local || options.RuleID != "" {
+					open = backend.Forward
+				}
+				var terminal sshtransport.Terminal
+				terminal, err = open(ctx, sshtransport.Options{}, s)
+				if err == nil {
+					s.input, wait = terminal, terminal.Wait
+				}
 			}
 		}
 	}
@@ -384,15 +357,6 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 	return s.info, nil
 }
 
-// OpenSSH uses status 255 for several failures, including authentication
-// and host key rejection. Check its transport diagnostics before retrying.
-// They can follow a shell prompt on its line, and end in several \r.
-var sshTransportFailure = regexp.MustCompile(`(?im)(?:(?:ssh: |kex_exchange_identification: |banner exchange: |client_loop: |read from remote host ).*(?:connection reset(?: by peer)?|connection refused|connection timed out|broken pipe|no route to host|network is unreachable|operation timed out|temporary failure in name resolution)|connection (?:to .* )?closed by remote host|(?:open|connect) failed: (?:connection refused|connection timed out|no route to host|network is unreachable)|connection timed out during banner exchange|connection to \S+ port [0-9]+ timed out|timeout, server .* not responding)\.?\r*$`)
-
-// sshClosedEarly is a connection closed before the login was complete.
-var sshClosedEarly = regexp.MustCompile(`(?im)connection (?:closed|reset) by \S+ port [0-9]+\r*$`)
-var sshRejected = regexp.MustCompile(`(?im)^(?:host key verification failed|(?:\S+: )?permission denied \([^\r\n]+\))\.?\r*$`)
-
 // connectionInterrupted reports whether to connect again. sentSaved is set
 // when a saved secret answered ssh: closed early after that, it was likely
 // refused, and must not be sent again and again.
@@ -407,30 +371,10 @@ func connectionInterrupted(options sessionOptions, err error, output []byte, sen
 	if options.Destination == "" || err == nil {
 		return false
 	}
-	var status interface{ ExitCode() int }
-	if !errors.As(err, &status) || status.ExitCode() != 255 {
-		return false
-	}
 	output = output[max(0, len(output)-loginLimit):]
 	output = escapes.ReplaceAll(cursorMoves.ReplaceAll(output, []byte("\n")), nil)
-	if sshRejected.Match(output) {
-		return false
-	}
-	// A server that closed the connection after a wrong password would get
-	// the same password again.
-	if _, connected := loginState(output); !connected && bytes.Contains(output, []byte("Permission denied, please try again")) {
-		return false
-	}
-	// ssh's own message is at the end: at most two lines from a jump host's
-	// ssh or about the close follow it, and KyroTerm's own last line.
-	lines := bytes.FieldsFunc(output, func(r rune) bool { return r == '\r' || r == '\n' })
-	lines = slices.DeleteFunc(lines, func(line []byte) bool {
-		// Without its jump host, ssh closes a connection to UNKNOWN; the
-		// jump host's own message says why.
-		return len(bytes.TrimSpace(line)) == 0 || bytes.Contains(line, []byte("UNKNOWN port"))
-	})
-	end := bytes.Join(lines[max(0, len(lines)-4):], []byte("\n"))
-	return sshTransportFailure.Match(end) || (!sentSaved && sshClosedEarly.Match(end))
+	_, connected := loginState(output)
+	return openssh.Interrupted(err, output, sentSaved, connected)
 }
 
 // waitSessions waits, up to limit, for the stopped sessions to end and write
