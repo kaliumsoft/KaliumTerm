@@ -287,9 +287,6 @@ func (a *nativeApp) editRecord(key string, values record) {
 	spec := collectionByKey(key)
 	a.openEditor(spec.title, spec.fields, values, func(value record) (func(), error) {
 		if key == "hosts" && text(value["protocol"]) == storage.ProtocolSSH && text(value["ssh_engine"]) == "builtin" {
-			if text(value["jump_id"]) != "" {
-				return nil, errors.New("Select System OpenSSH and clear the jump host before choosing Built-in SSH")
-			}
 			if text(value["address"]) == "" || strings.Contains(text(value["address"]), "@") {
 				return nil, errors.New("Enter a direct SSH address without the username")
 			}
@@ -722,14 +719,6 @@ func (a *nativeApp) editorDialog() {
 					}
 					if spec.key == "ssh_agent" && engine != nil {
 						ui.Show(func() bool { return spec.shown(protocol.Get()) && engine.Get() == previewEngine }, func() { a.editorControl(r, fields[i]) })
-						continue
-					}
-					if spec.key == "jump_id" && engine != nil {
-						ui.Show(func() bool { return spec.shown(protocol.Get()) }, func() {
-							ui.Show(func() bool { return engine.Get() == previewEngine }, func() {
-								ui.Button("Jump host").Disabled(true).Tooltip("Choose System OpenSSH to use a jump host.")
-							}, func() { a.editorControl(r, fields[i]) })
-						})
 						continue
 					}
 					if spec.key == "protocol" {
