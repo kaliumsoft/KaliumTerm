@@ -31,7 +31,7 @@ in that file, so these are its default profile values.
 ## What KyroTerm does
 
 KyroTerm paints the themes as a MyGo shader pass (`crtGlass` in
-`native_style.go`), with a plain-painter fallback when the GPU is not available.
+`native/style.go`), with a plain-painter fallback when the GPU is not available.
 
 | Effect           | KyroTerm                         | Status              |
 |------------------|----------------------------------|---------------------|
