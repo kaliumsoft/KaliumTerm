@@ -9,8 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -20,8 +20,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"kyroterm/console"
 	"kyroterm/credential"
+	tr "kyroterm/internal/sshtransport"
 	"kyroterm/putty"
 	"kyroterm/storage"
 	"kyroterm/termius"
@@ -425,7 +425,6 @@ func (w *workspace) generateKey(label, algorithm string) (storage.Data, error) {
 	return w.store.Snapshot(), nil
 }
 
-// scanHostKeys asks a host for its SSH public keys with ssh-keyscan.
 func (w *workspace) scanHostKeys(ctx context.Context, address string, port uint16) ([]scannedHostKey, error) {
 	address = strings.Trim(address, "[]")
 	if !validForwardHost(address) || len(address) > 253 {
@@ -434,21 +433,65 @@ func (w *workspace) scanHostKeys(ctx context.Context, address string, port uint1
 	if port == 0 {
 		port = 22
 	}
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	return w.discoverKeys(ctx, tr.Options{Host: address, Port: port})
+}
+
+// Only the intermediate hosts authenticate. Abort each target handshake
+// after the signed host key arrives, before sending a username or credential.
+func (w *workspace) discoverKeys(ctx context.Context, o tr.Options) ([]scannedHostKey, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	output, err := console.HideWindow(exec.CommandContext(ctx, "ssh-keyscan", "-T", "5", "-p", strconv.Itoa(int(port)), address)).Output()
-	keys := parseHostKeys(address, port, string(output))
-	if len(keys) == 0 {
-		if ctx.Err() == nil {
-			keys = recoverHostKey(ctx, address, port)
-			if len(keys) != 0 {
-				return keys, nil
+	dial := (&net.Dialer{}).DialContext
+	if n := len(o.Jumps); n > 0 {
+		last := o.Jumps[n-1]
+		last.Jumps = o.Jumps[:n-1]
+		via, err := w.builtinBackend(nil).Dial(ctx, last)
+		if err != nil {
+			return nil, err
+		}
+		defer via.Close()
+		dial = via.DialContext
+	}
+	if o.Port == 0 {
+		o.Port = 22
+	}
+	address := net.JoinHostPort(o.Host, strconv.Itoa(int(o.Port)))
+	ctx, stop := context.WithTimeout(ctx, 8*time.Second)
+	defer stop()
+	var keys []scannedHostKey
+	algorithms := slices.Clone(ssh.SupportedAlgorithms().HostKeys)
+	for len(algorithms) > 0 {
+		raw, err := dial(ctx, "tcp", address)
+		if err != nil {
+			return nil, err
+		}
+		closeConn := context.AfterFunc(ctx, func() { raw.Close() })
+		var found ssh.PublicKey
+		cfg := &ssh.ClientConfig{HostKeyAlgorithms: algorithms, HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
+			found = key
+			return errors.New("host key collected")
+		}}
+		_, _, _, err = ssh.NewClientConn(raw, address, cfg)
+		closeConn()
+		raw.Close()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if found == nil {
+			var mismatch *ssh.AlgorithmNegotiationError
+			if len(keys) > 0 && errors.As(err, &mismatch) {
+				break
 			}
+			return nil, fmt.Errorf("host key scan failed for %s: %w", address, err)
 		}
-		if err == nil {
-			err = fmt.Errorf("no SSH public keys returned")
+		keys = append(keys, scannedHostKey{storage.KnownHost{Host: o.Host, Port: o.Port, Key: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(found)))}, ssh.FingerprintSHA256(found)})
+		count := len(algorithms)
+		algorithms = slices.DeleteFunc(algorithms, func(a string) bool {
+			return a == found.Type() || found.Type() == ssh.KeyAlgoRSA && strings.HasPrefix(a, "rsa-sha2-")
+		})
+		if len(algorithms) == count {
+			break
 		}
-		return nil, fmt.Errorf("Host key scan failed: %s", err.Error())
 	}
 	return keys, nil
 }

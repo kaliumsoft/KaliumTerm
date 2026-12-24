@@ -62,12 +62,15 @@ func TestBuiltinJumpChain(t *testing.T) {
 	first := startSSHServer(t, "127.0.0.1", "password")
 	second := startSSHServer(t, "127.0.0.1", "password")
 	target := startSSHServer(t, "127.0.0.1", "password")
+	first.secret, second.secret, target.secret = "alpha", "bravo", "charlie"
 	pins := []storage.KnownHost{first.known(), second.known(), target.known()}
 	b := builtin.Backend{
 		Verify: func(_ context.Context, o tr.Options, addr net.Addr, key ssh.PublicKey) error {
 			return verifyBuiltin(o, addr, key, pins, nil)
 		},
-		Secret: func(context.Context, tr.Options, bool) (string, error) { return "right", nil },
+		Secret: func(_ context.Context, o tr.Options, _ bool) (string, error) {
+			return map[string]string{"a": "alpha", "c": "bravo", "d": "charlie"}[o.Credentials[0]], nil
+		},
 	}
 	store, err := storage.OpenStore(t.TempDir())
 	if err != nil {
@@ -94,7 +97,7 @@ func TestBuiltinJumpChain(t *testing.T) {
 	}
 	o := *opts.nativeSSH
 	t.Setenv("PATH", t.TempDir())
-	wrong := pins[1].Key
+	original := pins[1].Key
 	pins[1].Key = pins[0].Key
 	var problem *hostKeyError
 	if _, err = b.Dial(t.Context(), o); !errors.As(err, &problem) || !problem.problem.Changed {
@@ -103,16 +106,19 @@ func TestBuiltinJumpChain(t *testing.T) {
 	if events, _ := second.log(); len(events) != 0 {
 		t.Fatal(events)
 	}
-	pins[1].Key = wrong
-	client, err := b.Dial(t.Context(), o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = client.Close(); err != nil {
-		t.Fatal(err)
+	pins[1].Key = original
+	for range 10 {
+		client, err := b.Dial(t.Context(), o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = client.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, server := range []*testSSHServer{first, second, target} {
-		if events, _ := server.log(); !slices.Contains(events, "password al right") {
+		eventually(t, "all jump connections to close", func() string { return server.host }, func() bool { server.mu.Lock(); defer server.mu.Unlock(); return len(server.conns) == 0 })
+		if events, _ := server.log(); !slices.Contains(events, "password al "+server.secret) {
 			t.Errorf("server on port %d did not authenticate: %v", server.port, events)
 		}
 	}
@@ -364,5 +370,51 @@ func checkForwarding(t *testing.T, user string, port uint16, key string, hostKey
 				t.Fatal("connection survived close")
 			}
 		})
+	}
+}
+
+func TestNativeDiscovery(t *testing.T) {
+	server := startSSHServer(t, "127.0.0.1", "password")
+	store, err := storage.OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := server.saved("box")
+	host.SSHEngine = "builtin"
+	if err = store.Update(func(d *storage.Data) error { d.Hosts = []storage.Host{host}; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	w := workspace{store: store}
+	t.Setenv("PATH", t.TempDir())
+	keys, err := w.scanSavedHost(t.Context(), host.ID)
+	if err != nil || len(keys) != 1 || keys[0].Key != server.key || keys[0].Port != host.Port {
+		t.Fatal(keys, err)
+	}
+	if events, _ := server.log(); len(events) != 0 || len(store.Snapshot().KnownHosts) != 0 {
+		t.Fatal("scan authenticated or changed trust")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err = w.scanSavedHost(ctx, host.ID); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}
+
+func TestDiscoverThroughJump(t *testing.T) {
+	via := startSSHServer(t, "127.0.0.1", "password")
+	end := startSSHServer(t, "127.0.0.1", "password")
+	hop, box := via.saved("gateway"), end.saved("box")
+	hop.SSHEngine, box.SSHEngine, box.JumpID = "builtin", "builtin", &hop.ID
+	w := sshWorkspace(t, map[string]string{hop.ID: "right", box.ID: "unused"}, storage.Data{Hosts: []storage.Host{hop, box}, KnownHosts: []storage.KnownHost{via.known()}})
+
+	keys, err := w.scanSavedHost(t.Context(), box.ID)
+	if err != nil || len(keys) != 1 || keys[0].Key != end.key {
+		t.Fatal(keys, err)
+	}
+	if events, _ := via.log(); len(events) != 2 {
+		t.Fatal(events)
+	}
+	if events, _ := end.log(); len(events) != 0 {
+		t.Fatal(events)
 	}
 }
