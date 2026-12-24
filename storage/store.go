@@ -56,6 +56,8 @@ func (s *SerialOptions) UnmarshalJSON(raw []byte) error {
 }
 
 type Host struct {
+	SSHAgent         bool    `json:"ssh_agent,omitempty"`
+	SSHEngine        string  `json:"ssh_engine,omitempty"`
 	ID               string  `json:"id"`
 	Protocol         string  `json:"protocol"`
 	TermType         string  `json:"term_type"`
@@ -82,6 +84,9 @@ func (h *Host) UnmarshalJSON(raw []byte) error {
 	host := fields{Protocol: ProtocolSSH, Port: DefaultSSHPort}
 	if err := json.Unmarshal(raw, &host); err != nil {
 		return err
+	}
+	if host.SSHEngine != "" && host.SSHEngine != "openssh" && host.SSHEngine != "builtin" {
+		return fmt.Errorf("unknown SSH engine %q. Choose openssh or builtin", host.SSHEngine)
 	}
 	if host.ID == "" {
 		host.ID = NewRecordID()
