@@ -140,11 +140,10 @@ func builtinOptions(o sessionOptions) (*tr.Options, error) {
 	}
 	result := &tr.Options{Host: host, User: user, Port: o.Port, KeyPath: o.keyPath, Credentials: o.credentials, Term: o.termType}
 	for _, j := range o.jumps {
-		u, h, _ := cutUser(j.Destination)
-		if u == "" || h == "" {
-			return nil, fmt.Errorf("SSH jump host requires a username")
+		if j.nativeSSH == nil {
+			return nil, fmt.Errorf("select Built-in SSH for every jump host")
 		}
-		result.Jumps = append(result.Jumps, tr.Options{Host: h, User: u, Port: j.Port, KeyPath: j.keyPath, Credentials: j.credentials})
+		result.Jumps = append(result.Jumps, *j.nativeSSH)
 	}
 	return result, nil
 }
@@ -162,6 +161,11 @@ func (w *workspace) connectionKey(o sessionOptions) [32]byte {
 	}
 	if o.keyPath != "" {
 		paths = append(paths, o.keyPath)
+	}
+	for _, hop := range o.nativeSSH.Jumps {
+		if hop.KeyPath != "" {
+			paths = append(paths, hop.KeyPath)
+		}
 	}
 	for _, path := range paths {
 		data, err := os.ReadFile(path)

@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"kyroterm/credential"
-	tr "kyroterm/internal/sshtransport"
+
 	"kyroterm/privatefile"
 	"kyroterm/serial"
 	"kyroterm/storage"
@@ -105,6 +105,15 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 			}
 			options.Destination, options.keyPath, options.credentials = login.Destination, login.keyPath, login.credentials
 			options.sshArgs = append(options.sshArgs, login.sshArgs...)
+			if host.JumpID != nil {
+				if *host.JumpID == "" {
+					return fmt.Errorf("missing SSH jump host")
+				}
+				options.jumps, err = w.jumpChain(data, host, *host.JumpID)
+				if err != nil {
+					return err
+				}
+			}
 			switch host.SSHEngine {
 			case "", "openssh":
 			case "builtin":
@@ -119,21 +128,6 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 				options.nativeSSH.Keepalive = time.Duration(min(settings.KeepaliveSecs, 3600)) * time.Second
 			default:
 				return fmt.Errorf("unknown SSH engine %q. Select System OpenSSH or Built-in SSH", host.SSHEngine)
-			}
-			if host.JumpID != nil {
-				if options.jumps, err = w.jumpChain(data, host.ID, *host.JumpID); err != nil {
-					return err
-				}
-			}
-			if options.nativeSSH != nil {
-				options.nativeSSH.Jumps = nil
-				for _, j := range options.jumps {
-					u, h, _ := cutUser(j.Destination)
-					if u == "" {
-						return fmt.Errorf("Built-in SSH jump hosts require a username")
-					}
-					options.nativeSSH.Jumps = append(options.nativeSSH.Jumps, tr.Options{Host: h, User: u, Port: j.Port, KeyPath: j.keyPath, Credentials: j.credentials, Agent: false})
-				}
 			}
 			if host.StartupSnippet != nil && rule == nil {
 				for _, snippet := range data.Snippets {
@@ -356,8 +350,8 @@ func askpassIDs(prompt, destination, keyPath, host, identity, key string) []stri
 }
 
 // jumpChain are the jump hosts from id on, the first one to connect to first.
-func (w *workspace) jumpChain(data storage.Data, origin, id string) ([]sessionOptions, error) {
-	visited := map[string]bool{origin: true}
+func (w *workspace) jumpChain(data storage.Data, origin storage.Host, id string) ([]sessionOptions, error) {
+	visited := map[string]bool{origin.ID: true}
 	var chain []sessionOptions
 	for id != "" {
 		if visited[id] || len(chain) >= 16 {
@@ -372,6 +366,16 @@ func (w *workspace) jumpChain(data storage.Data, origin, id string) ([]sessionOp
 		if err != nil {
 			return nil, err
 		}
+		if origin.SSHEngine == "builtin" {
+			if host.SSHEngine != "builtin" || strings.Contains(host.Address, "@") {
+				return nil, fmt.Errorf("select Built-in SSH and a direct address for jump host %s", host.Title())
+			}
+			jump.nativeSSH, err = builtinOptions(jump)
+			if err != nil {
+				return nil, err
+			}
+			jump.nativeSSH.Agent = host.SSHAgent
+		}
 		if !destinationPattern.MatchString(jump.Destination) {
 			return nil, fmt.Errorf("invalid jump host address")
 		}
@@ -382,6 +386,9 @@ func (w *workspace) jumpChain(data storage.Data, origin, id string) ([]sessionOp
 		id = ""
 		if host.JumpID != nil {
 			id = *host.JumpID
+			if id == "" {
+				return nil, fmt.Errorf("missing SSH jump host")
+			}
 		}
 	}
 	return chain, nil

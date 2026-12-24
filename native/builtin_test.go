@@ -68,13 +68,41 @@ func TestBuiltinJumpChain(t *testing.T) {
 		},
 		Secret: func(context.Context, tr.Options, bool) (string, error) { return "right", nil },
 	}
-	o := tr.Options{
-		Host: target.host, Port: target.port, User: "al",
-		Jumps: []tr.Options{
-			{Host: first.host, Port: first.port, User: "al"},
-			{Host: second.host, Port: second.port, User: "al"},
-		},
+	store, err := storage.OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
 	}
+	a, c, d := first.saved("a"), second.saved("c"), target.saved("d")
+	c.JumpID, d.JumpID = &a.ID, &c.ID
+	a.SSHEngine, d.SSHEngine = "builtin", "builtin"
+	w := workspace{store: store}
+	save := func() {
+		if err := store.Update(func(data *storage.Data) error { data.Hosts = []storage.Host{a, c, d}; return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save()
+	if w.prepareSession(&sessionOptions{HostID: d.ID}) == nil {
+		t.Fatal("mixed engines accepted")
+	}
+	c.SSHEngine = "builtin"
+	save()
+	opts := sessionOptions{HostID: d.ID}
+	if err := w.prepareSession(&opts); err != nil {
+		t.Fatal(err)
+	}
+	o := *opts.nativeSSH
+	t.Setenv("PATH", t.TempDir())
+	wrong := pins[1].Key
+	pins[1].Key = pins[0].Key
+	var problem *hostKeyError
+	if _, err = b.Dial(t.Context(), o); !errors.As(err, &problem) || !problem.problem.Changed {
+		t.Fatal(err)
+	}
+	if events, _ := second.log(); len(events) != 0 {
+		t.Fatal(events)
+	}
+	pins[1].Key = wrong
 	client, err := b.Dial(t.Context(), o)
 	if err != nil {
 		t.Fatal(err)
