@@ -69,6 +69,7 @@ type nativeApp struct {
 	split       *ui.Signal[string]
 	orientation *ui.Signal[string]
 	ratio       *ui.Signal[float32]
+	strip       tabStrip
 	version     *ui.Signal[int]
 	data        *ui.Signal[storage.Data]
 	notice      *ui.Signal[string]
@@ -114,6 +115,7 @@ func newNativeApp(w *workspace, loadErr error) *nativeApp {
 		split:        ui.NewSignal(""),
 		orientation:  ui.NewSignal("horizontal"),
 		ratio:        ui.NewSignal[float32](50),
+		strip:        newTabStrip(),
 		version:      ui.NewSignal(0),
 		data:         ui.NewSignalFunc(data, nil),
 		notice:       ui.NewSignal(""),
@@ -822,12 +824,7 @@ func (a *nativeApp) header() {
 		ui.Button("Library").Style(chipStyle).OnClick(a.openLibrary)
 		ui.Button("SFTP").Style(chipStyle).OnClick(a.openSFTP)
 		ui.Row().Style(headerDivider)
-		ui.Row().Style(tabStripStyle).Label("Sessions").Role(ui.RoleTabList).Children(func() {
-			ui.For(a.tabs.Get, func(t *tab) string { return t.id }, a.tabButton)
-		})
-		ui.ButtonBase().Label("New connection").Tooltip("Open Library").Style(iconButton).
-			OnClick(func() { a.library.collection.Set("Hosts"); a.library.filter.Set(""); a.openLibrary() }).Children(func() { ui.Text("+").Style(iconGlyph) })
-		ui.Spacer()
+		a.tabBar()
 		ui.Show(func() bool { return a.tab(a.active.Get()) != nil }, func() {
 			ui.ButtonBase().Label("Layout").Tooltip("Split and layout").Style(iconButton).Menu(func(m *ui.Menu) {
 				if t := a.tab(a.active.Peek()); t != nil {
