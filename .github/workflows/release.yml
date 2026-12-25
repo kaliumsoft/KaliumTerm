@@ -68,9 +68,9 @@ jobs:
             binary: kaliumterm-linux-amd64
           - runner: windows-latest
             binary: kaliumterm-windows-amd64.exe
-          - runner: blacksmith-6vcpu-macos-26
+          - runner: macos-26
             binary: kaliumterm-macos-arm64
-          - runner: blacksmith-6vcpu-macos-15
+          - runner: macos-15
             binary: kaliumterm-macos-amd64
             goarch: amd64 # the runner is Apple Silicon
     runs-on: ${{ matrix.runner }}
