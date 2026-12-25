@@ -110,7 +110,8 @@ func TestTabArrowsSettleAtTheFittingWidth(t *testing.T) {
 	a, tt := tabsTester(t, 5)
 	a.update(func() { a.show(tabName(4)) })
 	seen := [2]bool{}
-	for width := float32(1800); width > 1200; width-- {
+	// Down to 900: without KaliumTerm's window buttons, as on macOS, more fits.
+	for width := float32(1800); width > 900; width-- {
 		tt.Resize(width, 700)
 		tt.Frame()
 		tt.Frame()
