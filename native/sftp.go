@@ -517,7 +517,7 @@ func (c *sftpClient) Download(name string, dst io.Writer) (err error) {
 // connection can still leave the ".part" file behind.
 func (c *sftpClient) Upload(name string, src io.Reader, mode uint32) error {
 	// shortcut: a fixed temp name, so two simultaneous uploads of one file collide.
-	tmp := name + ".kyroterm.part"
+	tmp := name + ".kaliumterm.part"
 	replacing := false
 	if old, err := c.Stat(name); err == nil && !old.IsDir {
 		mode, replacing = old.Mode&0o7777, true

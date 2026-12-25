@@ -13,8 +13,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"kyroterm/serial"
-	"kyroterm/storage"
+	"kaliumterm/serial"
+	"kaliumterm/storage"
 )
 
 // fieldSpec is a field of the record editor, as the web Library's: a key
@@ -382,7 +382,7 @@ func (a *nativeApp) libraryRecords(key, search string, data storage.Data) {
 					return func() {
 						a.showImported(count, "hosts")
 						if len(partial) > 0 {
-							a.library.message.Set(fmt.Sprintf("Imported %d hosts. These have settings KyroTerm does not import, such as a key or a jump host; set them in the host: %s",
+							a.library.message.Set(fmt.Sprintf("Imported %d hosts. These have settings KaliumTerm does not import, such as a key or a jump host; set them in the host: %s",
 								count, strings.Join(partial, ", ")))
 						}
 					}, nil

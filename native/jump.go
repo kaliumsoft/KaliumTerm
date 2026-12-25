@@ -9,7 +9,7 @@ import (
 	"runtime"
 	"strings"
 
-	"kyroterm/console"
+	"kaliumterm/console"
 )
 
 const (
@@ -17,11 +17,11 @@ const (
 	jumpFlag = "-proxy-jump"
 	// jumpsEnv holds the ssh arguments of each jump host as JSON, the one
 	// connected to directly first.
-	jumpsEnv = "KYROTERM_JUMPS"
+	jumpsEnv = "KALIUMTERM_JUMPS"
 	// hopEnv tells askpass which jump host an ssh logs in to, by its place
 	// in the chain: ssh's prompts name only a user and address, which two
 	// servers can share. It is not set for the destination.
-	hopEnv = "KYROTERM_ASKPASS_HOP"
+	hopEnv = "KALIUMTERM_ASKPASS_HOP"
 )
 
 // jumpCommand is the ProxyCommand that connects through the jump hosts in
@@ -42,7 +42,7 @@ func jumpCommand() (string, error) {
 }
 
 // jumpArgs are the jump hosts' ssh arguments, for jumpsEnv. knownHosts is
-// the file with KyroTerm's known hosts.
+// the file with KaliumTerm's known hosts.
 func (options sessionOptions) jumpArgs(knownHosts string) (string, error) {
 	var jumps [][]string
 	for _, jump := range options.jumps {
@@ -61,7 +61,7 @@ func runJump() bool {
 	}
 	var jumps [][]string
 	if err := json.Unmarshal([]byte(os.Getenv(jumpsEnv)), &jumps); err != nil || len(jumps) == 0 {
-		fmt.Fprintln(os.Stderr, "KyroTerm: no jump host to connect through")
+		fmt.Fprintln(os.Stderr, "KaliumTerm: no jump host to connect through")
 		os.Exit(255)
 	}
 	before, last := jumps[:len(jumps)-1], jumps[len(jumps)-1]
@@ -69,7 +69,7 @@ func runJump() bool {
 	if len(before) > 0 {
 		proxy, err := jumpCommand()
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "KyroTerm:", err)
+			fmt.Fprintln(os.Stderr, "KaliumTerm:", err)
 			os.Exit(255)
 		}
 		args = append(args, "-o", "ProxyCommand="+proxy)

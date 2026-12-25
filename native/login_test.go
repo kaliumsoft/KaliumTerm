@@ -15,10 +15,10 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kyroterm/storage"
+	"kaliumterm/storage"
 )
 
-// ssh starts the test binary to ask for passwords, as it does KyroTerm.
+// ssh starts the test binary to ask for passwords, as it does KaliumTerm.
 func TestMain(m *testing.M) {
 	if runAskpass() || runJump() {
 		return
@@ -84,11 +84,11 @@ func TestAskpassNeedsToken(t *testing.T) {
 	}
 	address := ""
 	for _, entry := range env {
-		if value, ok := strings.CutPrefix(entry, "KYROTERM_ASKPASS_ADDRESS="); ok {
+		if value, ok := strings.CutPrefix(entry, "KALIUMTERM_ASKPASS_ADDRESS="); ok {
 			address = value
 		}
 	}
-	t.Setenv("KYROTERM_ASKPASS_TOKEN", "wrong")
+	t.Setenv("KALIUMTERM_ASKPASS_TOKEN", "wrong")
 	if secret, ok := askApp(address, "x"); ok || secret != "" {
 		t.Fatal("answered without the token")
 	}
@@ -160,7 +160,7 @@ func TestLoginWithOpenSSH(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if os.Getenv("KYROTERM_MEASURE_SFTP") == "1" {
+	if os.Getenv("KALIUMTERM_MEASURE_SFTP") == "1" {
 		measureSFTP(t, w, target, path("key"), hostKey, dir)
 	}
 	info, err := w.create(w.ctx, options, options, false)

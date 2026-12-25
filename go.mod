@@ -1,4 +1,4 @@
-module kyroterm
+module kaliumterm
 
 go 1.27.3
 

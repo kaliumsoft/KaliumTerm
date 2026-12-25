@@ -28,12 +28,12 @@ in that file, so these are its default profile values.
 | _frameSize       | 0.2   | Frame thickness                          |
 | _screenRadius    | 0.2   | Rounded corner radius                    |
 
-## What KyroTerm does
+## What KaliumTerm does
 
-KyroTerm paints the themes as a MyGo shader pass (`crtGlass` in
+KaliumTerm paints the themes as a MyGo shader pass (`crtGlass` in
 `native/style.go`), with a plain-painter fallback when the GPU is not available.
 
-| Effect           | KyroTerm                         | Status              |
+| Effect           | KaliumTerm                         | Status              |
 |------------------|----------------------------------|---------------------|
 | Bloom            | Halo sampled from the backdrop   | Done                |
 | Scanlines        | Cosine scan per pixel row        | Done                |

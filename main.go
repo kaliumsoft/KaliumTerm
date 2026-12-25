@@ -3,7 +3,7 @@ package main
 import (
 	_ "embed"
 
-	"kyroterm/native"
+	"kaliumterm/native"
 )
 
 // appVersion is set by the release build to the published tag.

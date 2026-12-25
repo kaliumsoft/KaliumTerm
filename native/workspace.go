@@ -8,8 +8,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"kyroterm/internal/sshtransport"
-	"kyroterm/internal/sshtransport/openssh"
+	"kaliumterm/internal/sshtransport"
+	"kaliumterm/internal/sshtransport/openssh"
 	"log"
 	"net"
 	"os"
@@ -26,11 +26,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"kyroterm/console"
-	"kyroterm/credential"
-	"kyroterm/pty"
-	"kyroterm/serial"
-	"kyroterm/storage"
+	"kaliumterm/console"
+	"kaliumterm/credential"
+	"kaliumterm/pty"
+	"kaliumterm/serial"
+	"kaliumterm/storage"
 )
 
 const outputLimit = 1024 * 1024
@@ -418,12 +418,12 @@ func (w *workspace) waitSessions(limit time.Duration) {
 }
 
 // keepLog also writes the program's errors, and the trace of a crash, to
-// kyroterm.log in dir: the window's process has no terminal to show them.
+// kaliumterm.log in dir: the window's process has no terminal to show them.
 func keepLog(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	path := filepath.Join(dir, "kyroterm.log")
+	path := filepath.Join(dir, "kaliumterm.log")
 	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
 	if info, err := os.Stat(path); err == nil && info.Size() > 1<<20 {
 		flags |= os.O_TRUNC
@@ -442,9 +442,28 @@ var (
 	licenseText string
 )
 
-// Run starts KyroTerm or handles a helper invocation.
+// adoptLegacyEnv renames KYROTERM_ variables, from the app's former name, to
+// KALIUMTERM_ ones. After an update on disk, a still running KyroTerm starts
+// this binary as its askpass or jump helper with them, and users may have set
+// KYROTERM_DATA.
+func adoptLegacyEnv() {
+	for _, entry := range os.Environ() {
+		name, value, _ := strings.Cut(entry, "=")
+		suffix, ok := strings.CutPrefix(name, "KYROTERM_")
+		if !ok {
+			continue
+		}
+		if _, set := os.LookupEnv("KALIUMTERM_" + suffix); !set {
+			_ = os.Setenv("KALIUMTERM_"+suffix, value)
+		}
+		_ = os.Unsetenv(name)
+	}
+}
+
+// Run starts KaliumTerm or handles a helper invocation.
 func Run(version string, icon []byte, license string) {
 	appVersion, appIcon, licenseText = version, icon, license
+	adoptLegacyEnv()
 	if runAskpass() || runJump() {
 		return
 	}
@@ -458,9 +477,9 @@ func Run(version string, icon []byte, license string) {
 	defer stop()
 	go removeStaleKnownHostsFiles()
 	go removeStaleUpdates()
-	store, err := storage.OpenStore(os.Getenv("KYROTERM_DATA"))
+	store, err := storage.OpenStore(os.Getenv("KALIUMTERM_DATA"))
 	if err != nil {
-		reportStartupError("KyroTerm could not open its saved data", err)
+		reportStartupError("KaliumTerm could not open its saved data", err)
 		log.Fatal(err)
 	}
 	if err := keepLog(store.Dir()); err != nil {
@@ -468,7 +487,7 @@ func Run(version string, icon []byte, license string) {
 	}
 	w := &workspace{ctx: ctx, sessions: make(map[string]*session), store: store}
 	if err := runNative(w, func() { stop(); w.waitSessions(5 * time.Second) }); err != nil {
-		console.ShowFatalError("KyroTerm could not start", err.Error())
+		console.ShowFatalError("KaliumTerm could not start", err.Error())
 		log.Fatal(err)
 	}
 }

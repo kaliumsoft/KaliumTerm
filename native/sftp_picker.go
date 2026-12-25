@@ -7,7 +7,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"kyroterm/storage"
+	"kaliumterm/storage"
 )
 
 // sftpChoice is a place the SFTP picker can browse: a saved SSH host, or an

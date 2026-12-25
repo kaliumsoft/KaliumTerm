@@ -12,7 +12,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"kyroterm/storage"
+	"kaliumterm/storage"
 )
 
 type puttySession struct {

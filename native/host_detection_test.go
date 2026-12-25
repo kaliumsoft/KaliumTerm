@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"kyroterm/storage"
+	"kaliumterm/storage"
 )
 
 func TestDetectHostOS(t *testing.T) {

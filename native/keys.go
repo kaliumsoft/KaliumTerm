@@ -11,8 +11,8 @@ import (
 	"math/big"
 	"strings"
 
-	"kyroterm/putty"
-	"kyroterm/storage"
+	"kaliumterm/putty"
+	"kaliumterm/storage"
 )
 
 func sshPositiveInteger(number *big.Int) []byte {

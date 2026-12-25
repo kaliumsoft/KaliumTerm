@@ -10,7 +10,7 @@ import (
 )
 
 func TestCrashIsLogged(t *testing.T) {
-	const env = "KYROTERM_TEST_CRASH"
+	const env = "KALIUMTERM_TEST_CRASH"
 	if dir := os.Getenv(env); dir != "" {
 		if err := keepLog(dir); err != nil {
 			t.Fatal(err)
@@ -25,7 +25,7 @@ func TestCrashIsLogged(t *testing.T) {
 	if err := cmd.Run(); err == nil {
 		t.Fatal("the program did not crash")
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, "kyroterm.log"))
+	raw, err := os.ReadFile(filepath.Join(dir, "kaliumterm.log"))
 	if text := string(raw); err != nil || !strings.Contains(text, "before the crash") || !strings.Contains(text, "panic: test crash") {
 		t.Fatalf("log %q, %v", text, err)
 	}

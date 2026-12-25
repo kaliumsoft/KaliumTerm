@@ -16,7 +16,7 @@ import (
 	"strings"
 	"testing"
 
-	"kyroterm/storage"
+	"kaliumterm/storage"
 )
 
 func TestPuttyImport(t *testing.T) {

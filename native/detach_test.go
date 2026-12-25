@@ -11,6 +11,6 @@ func TestDetachedCopyDoesNotDetachAgain(t *testing.T) {
 		t.Fatal("the detached copy started another")
 	}
 	if os.Getenv(detachedEnv) != "" {
-		t.Fatal("its shells would keep a KyroTerm started there attached")
+		t.Fatal("its shells would keep a KaliumTerm started there attached")
 	}
 }

@@ -94,7 +94,7 @@ func TestSFTPFileOperations(t *testing.T) {
 	file := sftpString(nil, "/home/notes.txt")
 	directory := sftpString(nil, "/home/new")
 	open := append(append([]byte{}, file...), 0, 0, 0, 1, 0, 0, 0, 0)
-	part := sftpString(nil, "/home/notes.txt.kyroterm.part")
+	part := sftpString(nil, "/home/notes.txt.kaliumterm.part")
 	create := append(append([]byte{}, part...), 0, 0, 0, 26, 0, 0, 0, 0)
 	firstRead := binary.BigEndian.AppendUint64(append([]byte{}, handle...), 0)
 	firstRead = binary.BigEndian.AppendUint32(firstRead, sftpChunkSize)

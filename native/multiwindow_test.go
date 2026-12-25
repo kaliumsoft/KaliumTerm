@@ -169,7 +169,7 @@ func TestConfirmedCloseOfWindowNowLastAsksToQuit(t *testing.T) {
 	}
 	b.closeWindow()
 	a.confirming.Peek().onOK()
-	if a.closeOK || a.confirming.Peek().title != "Quit KyroTerm?" {
+	if a.closeOK || a.confirming.Peek().title != "Quit KaliumTerm?" {
 		t.Fatal("the last window closed without the quit being confirmed")
 	}
 }

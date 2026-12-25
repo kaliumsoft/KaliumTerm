@@ -57,7 +57,7 @@ func (a *nativeApp) openNative(at *mygo.Point) {
 		at = &mygo.Point{X: max(area.X, at.X), Y: max(area.Y, at.Y)}
 	}
 	a.win = mygo.NewWindow(framed(mygo.WindowOptions{
-		Title: "KyroTerm", Width: 1180, Height: 760, MinWidth: 640, MinHeight: 420, Position: at,
+		Title: "KaliumTerm", Width: 1180, Height: 760, MinWidth: 640, MinHeight: 420, Position: at,
 		Content: ui.View(a.view),
 	}))
 	a.frame.track(a.win)
@@ -201,7 +201,7 @@ func (a *nativeApp) name() string {
 }
 
 // tabFormat marks a dragged tab. Other programs take nothing from it.
-const tabFormat transfer.Format = "application/x-kyroterm-tab"
+const tabFormat transfer.Format = "application/x-kaliumterm-tab"
 
 // draggedTab is a tab being dragged, and where it was dropped. It moves once
 // the drag is over, as its element and window must last until then.

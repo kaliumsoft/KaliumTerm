@@ -13,11 +13,11 @@ import (
 	"strings"
 	"time"
 
-	"kyroterm/credential"
-	tr "kyroterm/internal/sshtransport"
-	"kyroterm/privatefile"
-	"kyroterm/serial"
-	"kyroterm/storage"
+	"kaliumterm/credential"
+	tr "kaliumterm/internal/sshtransport"
+	"kaliumterm/privatefile"
+	"kaliumterm/serial"
+	"kaliumterm/storage"
 )
 
 // sshDestination is the destination ssh takes: an IPv6 address has no
@@ -230,8 +230,9 @@ func dropUnsaved(credentials *[3]string) {
 // cleaned up, as after a crash. A day old, no running session reads one:
 // ssh reads it only when it connects.
 func removeStaleKnownHostsFiles() {
-	paths, _ := filepath.Glob(filepath.Join(os.TempDir(), "kyroterm-known-hosts-*"))
-	for _, path := range paths {
+	paths, _ := filepath.Glob(filepath.Join(os.TempDir(), "kaliumterm-known-hosts-*"))
+	old, _ := filepath.Glob(filepath.Join(os.TempDir(), "kyroterm-known-hosts-*")) // from before the rename
+	for _, path := range append(paths, old...) {
 		if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() && time.Since(info.ModTime()) > 24*time.Hour {
 			_ = os.Remove(path)
 		}
@@ -239,7 +240,7 @@ func removeStaleKnownHostsFiles() {
 }
 
 func knownHostsFile(keys []storage.KnownHost) (string, func(), error) {
-	file, err := os.CreateTemp("", "kyroterm-known-hosts-*")
+	file, err := os.CreateTemp("", "kaliumterm-known-hosts-*")
 	if err != nil {
 		return "", nil, err
 	}
@@ -281,7 +282,7 @@ func (options sessionOptions) hasPinnedHost() bool {
 }
 
 func runAskpass() bool {
-	address := os.Getenv("KYROTERM_ASKPASS_ADDRESS")
+	address := os.Getenv("KALIUMTERM_ASKPASS_ADDRESS")
 	if address == "" || len(os.Args) != 2 {
 		return false
 	}

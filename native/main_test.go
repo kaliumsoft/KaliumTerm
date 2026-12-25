@@ -1,6 +1,7 @@
 package native
 
 import (
+	"os"
 	"runtime"
 	"strings"
 	"testing"
@@ -31,6 +32,27 @@ func TestLocalShellIsTheUsers(t *testing.T) {
 		t.Setenv("SHELL", set)
 		if program, _, err := (sessionOptions{}).command(); err != nil || program != want {
 			t.Errorf("SHELL %q: %q, %v", set, program, err)
+		}
+	}
+}
+
+func TestAdoptLegacyEnv(t *testing.T) {
+	for _, name := range []string{"KYROTERM_DATA", "KYROTERM_JUMPS", "KALIUMTERM_DATA", "KALIUMTERM_JUMPS"} {
+		t.Setenv(name, "") // restored after the test
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("KYROTERM_DATA", "old")
+	t.Setenv("KYROTERM_JUMPS", "[]")
+	t.Setenv("KALIUMTERM_DATA", "new")
+	adoptLegacyEnv()
+	if data, jumps := os.Getenv("KALIUMTERM_DATA"), os.Getenv(jumpsEnv); data != "new" || jumps != "[]" {
+		t.Errorf("data %q, jumps %q", data, jumps)
+	}
+	for _, name := range []string{"KYROTERM_DATA", "KYROTERM_JUMPS"} {
+		if _, set := os.LookupEnv(name); set {
+			t.Errorf("%s still set", name)
 		}
 	}
 }

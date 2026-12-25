@@ -9,7 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"kyroterm/serial"
+	"kaliumterm/serial"
 )
 
 var connectProtocols = []string{"SSH", "Telnet", "Serial", "SFTP"}

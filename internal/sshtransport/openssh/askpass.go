@@ -56,11 +56,11 @@ func ServeAskpass(ctx context.Context, answer func(Request) (string, bool)) (env
 			}()
 		}
 	}()
-	return []string{"SSH_ASKPASS=" + executable, "SSH_ASKPASS_REQUIRE=force", "DISPLAY=kyroterm-local",
-		"KYROTERM_ASKPASS_ADDRESS=" + listener.Addr().String(), "KYROTERM_ASKPASS_TOKEN=" + token}, nil
+	return []string{"SSH_ASKPASS=" + executable, "SSH_ASKPASS_REQUIRE=force", "DISPLAY=kaliumterm-local",
+		"KALIUMTERM_ASKPASS_ADDRESS=" + listener.Addr().String(), "KALIUMTERM_ASKPASS_TOKEN=" + token}, nil
 }
 
-// AskApp asks the KyroTerm at address for the answer to ssh's prompt.
+// AskApp asks the KaliumTerm at address for the answer to ssh's prompt.
 func AskApp(address, prompt string) (string, bool) {
 	conn, err := net.DialTimeout("tcp", address, 10*time.Second)
 	if err != nil {
@@ -68,7 +68,7 @@ func AskApp(address, prompt string) (string, bool) {
 	}
 	defer conn.Close()
 	var reply askpassReply
-	if json.NewEncoder(conn).Encode(Request{os.Getenv("KYROTERM_ASKPASS_TOKEN"), prompt, os.Getenv("KYROTERM_ASKPASS_HOP")}) != nil ||
+	if json.NewEncoder(conn).Encode(Request{os.Getenv("KALIUMTERM_ASKPASS_TOKEN"), prompt, os.Getenv("KALIUMTERM_ASKPASS_HOP")}) != nil ||
 		json.NewDecoder(conn).Decode(&reply) != nil {
 		return "", false
 	}

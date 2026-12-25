@@ -13,9 +13,9 @@ import (
 	"strconv"
 	"strings"
 
-	"kyroterm/credential"
-	"kyroterm/putty"
-	"kyroterm/storage"
+	"kaliumterm/credential"
+	"kaliumterm/putty"
+	"kaliumterm/storage"
 )
 
 const maxTermiusImportFile = 64 << 20
@@ -250,7 +250,7 @@ func (work *termiusImport) saveCredential(id, value string) error {
 		return nil
 	}
 	if err := credential.Set(id, value); err != nil {
-		return fmt.Errorf("save KyroTerm credential: %w", err)
+		return fmt.Errorf("save KaliumTerm credential: %w", err)
 	}
 	work.writtenSecrets = append(work.writtenSecrets, id)
 	return nil
@@ -322,7 +322,7 @@ func (work *termiusImport) importKey(record termiusRecord, raw []byte) (string, 
 	}
 	id := storage.NewRecordID()
 	if err := work.store.WriteKey(id, raw); err != nil {
-		return "", fmt.Errorf("save Termius key in KyroTerm: %w", err)
+		return "", fmt.Errorf("save Termius key in KaliumTerm: %w", err)
 	}
 	work.writtenKeys = append(work.writtenKeys, id)
 	if err := work.saveCredential(id, record.text("passphrase")); err != nil {

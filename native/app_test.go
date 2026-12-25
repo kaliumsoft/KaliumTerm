@@ -13,7 +13,7 @@ import (
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 
-	"kyroterm/storage"
+	"kaliumterm/storage"
 )
 
 func TestTitleBarPreservesInputFocus(t *testing.T) {
@@ -183,7 +183,7 @@ func TestNativeViewSmoke(t *testing.T) {
 	}
 
 	click("Menu")
-	if err := tt.ChooseMenuItem("About KyroTerm"); err != nil {
+	if err := tt.ChooseMenuItem("About KaliumTerm"); err != nil {
 		t.Fatal(err)
 	}
 	if !tt.HasText("Version " + appVersion) {

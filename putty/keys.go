@@ -76,7 +76,7 @@ func DecodeKey(raw []byte) (Key, error) {
 		return Key{}, errInvalidPuttyKey
 	}
 	if encryption != "none" {
-		// OpenSSH cannot read a .ppk file, and KyroTerm does not decrypt one.
+		// OpenSSH cannot read a .ppk file, and KaliumTerm does not decrypt one.
 		return Key{}, errors.New("the PuTTY key has a passphrase: export it from PuTTYgen in OpenSSH format")
 	}
 	if !validPuttyMAC(format, mac, []byte(algorithm), []byte(encryption), []byte(comment), public, private) {

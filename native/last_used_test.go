@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"kyroterm/storage"
+	"kaliumterm/storage"
 )
 
 func TestTargetAddress(t *testing.T) {

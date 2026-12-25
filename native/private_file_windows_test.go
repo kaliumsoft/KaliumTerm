@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"kyroterm/storage"
+	"kaliumterm/storage"
 )
 
 // Windows OpenSSH rejects keys whose ACL lets anyone but the owner, SYSTEM

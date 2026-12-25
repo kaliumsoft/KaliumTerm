@@ -3,11 +3,11 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleExecutable</key>
-    <string>kyroterm</string>
+    <string>kaliumterm</string>
     <key>CFBundleIdentifier</key>
-    <string>app.kyroterm.KyroTerm</string>
+    <string>app.kaliumterm.KaliumTerm</string>
     <key>CFBundleName</key>
-    <string>KyroTerm</string>
+    <string>KaliumTerm</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleVersion</key>

@@ -5,8 +5,8 @@ import (
 	"context"
 	"errors"
 	"io"
-	"kyroterm/internal/sshtransport"
-	"kyroterm/pty"
+	"kaliumterm/internal/sshtransport"
+	"kaliumterm/pty"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -113,7 +113,7 @@ func Interrupted(err error, output []byte, sentSaved, connected bool) bool {
 		return false
 	}
 	// ssh's own message is at the end: at most two lines from a jump host's
-	// ssh or about the close follow it, and KyroTerm's own last line.
+	// ssh or about the close follow it, and KaliumTerm's own last line.
 	lines := bytes.FieldsFunc(output, func(r rune) bool { return r == '\r' || r == '\n' })
 	lines = slices.DeleteFunc(lines, func(line []byte) bool {
 		// Without its jump host, ssh closes a connection to UNKNOWN; the
