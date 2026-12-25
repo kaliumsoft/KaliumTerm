@@ -68,14 +68,11 @@ jobs:
             binary: kaliumterm-linux-amd64
           - runner: windows-latest
             binary: kaliumterm-windows-amd64.exe
-          - runner: macos-26
-            binary: kaliumterm-macos-arm64
+          # Builds both Macs' versions, the Intel one cross-compiled. They need
+          # the runner's macOS version or newer, so a newer runner drops users.
           - runner: macos-15
-            binary: kaliumterm-macos-amd64
-            goarch: amd64 # the runner is Apple Silicon
+            binary: kaliumterm-macos
     runs-on: ${{ matrix.runner }}
-    env:
-      GOARCH: ${{ matrix.goarch }}
     permissions:
       contents: read
     defaults:
@@ -91,9 +88,7 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: go.sum
 
-      # The Intel Mac build is cross-compiled, and its tests are those of the other Mac.
       - name: Test
-        if: matrix.goarch == ''
         run: go vet ./... && go test ./...
 
       - name: Embed Windows application icon
@@ -113,24 +108,36 @@ jobs:
           flags="-X main.appVersion=$RELEASE_TAG"
           case "$RUNNER_OS" in
             Windows) go build -ldflags="$flags -H=windowsgui" -o "dist/$BINARY" . ;;
-            macOS) CGO_ENABLED=1 go build -ldflags="$flags" -o "dist/$BINARY" . ;;
+            macOS)
+              for arch in arm64 amd64; do
+                CGO_ENABLED=1 GOARCH=$arch go build -ldflags="$flags" -o "dist/$BINARY-$arch" .
+              done
+              ;;
             *) go build -ldflags="$flags" -o "dist/$BINARY" . ;;
           esac
 
       - name: Download pinned terminal library
         run: |
-          platform="$(go env GOOS)-$(go env GOARCH)"
           manifest="$(go list -m -f '{{.Dir}}' github.com/egoist/mygo)/plugins/terminal/mygo-plugin.json"
-          library=$(jq -ce --arg platform "$platform" '.libraries[] | select(.name == "libghostty-vt") | .files[$platform]' "$manifest")
-          name=$(jq -er '.name' <<< "$library")
           mkdir -p package-input
           cp LICENSE package-input/KaliumTerm-LICENSE.txt
-          curl --retry 3 -fsSL "$(jq -er '.url' <<< "$library")" -o "package-input/$name"
-          checksum=$(jq -er '.sha256' <<< "$library")
+          fetch() { # platform, folder
+            library=$(jq -ce --arg platform "$1" '.libraries[] | select(.name == "libghostty-vt") | .files[$platform]' "$manifest")
+            name=$(jq -er '.name' <<< "$library")
+            mkdir -p "$2"
+            curl --retry 3 -fsSL "$(jq -er '.url' <<< "$library")" -o "$2/$name"
+            checksum=$(jq -er '.sha256' <<< "$library")
+            if [[ "$RUNNER_OS" == macOS ]]; then
+              printf '%s  %s\n' "$checksum" "$2/$name" | shasum -a 256 -c -
+            else
+              printf '%s  %s\n' "$checksum" "$2/$name" | sha256sum -c -
+            fi
+          }
           if [[ "$RUNNER_OS" == macOS ]]; then
-            printf '%s  %s\n' "$checksum" "package-input/$name" | shasum -a 256 -c -
+            fetch darwin-arm64 package-input/arm64
+            fetch darwin-amd64 package-input/amd64
           else
-            printf '%s  %s\n' "$checksum" "package-input/$name" | sha256sum -c -
+            fetch "$(go env GOOS)-$(go env GOARCH)" package-input
           fi
           source=$(jq -er '.libraries[] | select(.name == "libghostty-vt") | .source' "$manifest")
           curl --retry 3 -fsSL "https://raw.githubusercontent.com/ghostty-org/ghostty/${source##*/}/LICENSE" -o package-input/Ghostty-LICENSE.txt
@@ -154,25 +161,28 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (!(Test-Path dist/kaliumterm-windows-amd64-setup.exe)) { throw 'Windows installer missing' }
 
-      - name: Package macOS disk image
+      - name: Package macOS disk images
         if: runner.os == 'macOS'
         env:
           BINARY: ${{ matrix.binary }}
         run: |
-          lipo "dist/$BINARY" -verify_arch "$([[ "$BINARY" == *-amd64 ]] && echo x86_64 || echo arm64)"
-          staging=$(mktemp -d)
-          app="$staging/KaliumTerm.app"
-          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-          install -m 755 "dist/$BINARY" "$app/Contents/MacOS/kaliumterm"
-          cp packaging/Info.plist "$app/Contents/Info.plist"
-          cp package-input/{libghostty-vt.dylib,KaliumTerm-LICENSE.txt,Ghostty-LICENSE.txt} "$app/Contents/Resources/"
-          plutil -lint "$app/Contents/Info.plist"
-          codesign --force --sign - "$app/Contents/Resources/libghostty-vt.dylib"
-          codesign --force --sign - "$app"
-          codesign --verify --deep --strict "$app"
-          ln -s /Applications "$staging/Applications"
-          hdiutil create -volname KaliumTerm -srcfolder "$staging" -format UDZO "dist/$BINARY.dmg"
-          hdiutil verify "dist/$BINARY.dmg"
+          for arch in arm64 amd64; do
+            binary="$BINARY-$arch"
+            lipo "dist/$binary" -verify_arch "$([[ "$arch" == amd64 ]] && echo x86_64 || echo arm64)"
+            staging=$(mktemp -d)
+            app="$staging/KaliumTerm.app"
+            mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+            install -m 755 "dist/$binary" "$app/Contents/MacOS/kaliumterm"
+            cp packaging/Info.plist "$app/Contents/Info.plist"
+            cp package-input/{"$arch"/libghostty-vt.dylib,KaliumTerm-LICENSE.txt,Ghostty-LICENSE.txt} "$app/Contents/Resources/"
+            plutil -lint "$app/Contents/Info.plist"
+            codesign --force --sign - "$app/Contents/Resources/libghostty-vt.dylib"
+            codesign --force --sign - "$app"
+            codesign --verify --deep --strict "$app"
+            ln -s /Applications "$staging/Applications"
+            hdiutil create -volname KaliumTerm -srcfolder "$staging" -format UDZO "dist/$binary.dmg"
+            hdiutil verify "dist/$binary.dmg"
+          done
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
