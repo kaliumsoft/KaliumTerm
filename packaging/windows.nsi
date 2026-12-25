@@ -16,7 +16,36 @@ Page instfiles
 UninstPage uninstConfirm
 UninstPage instfiles
 
+; Jumps to "running" when this user runs EXE. If the check itself cannot run,
+; setup continues. CSV output does not cut long names short.
+!macro CheckProcess EXE APP
+    nsExec::Exec /TIMEOUT=10000 '"$SYSDIR\cmd.exe" /D /S /C ""$SYSDIR\tasklist.exe" /FI "USERNAME eq %USERNAME%" /FI "IMAGENAME eq ${EXE}" /FO CSV /NH | "$SYSDIR\find.exe" /I "${EXE}""'
+    Pop $0
+    StrCpy $1 "${APP}"
+    StrCmp $0 "0" running
+!macroend
+
+; The app must be closed: its files are in use, and its saved data moves on the
+; next start. It is never ended here, as it may have open sessions.
+Function CheckRunning
+    check:
+    !insertmacro CheckProcess "kaliumterm.exe" "KaliumTerm"
+    !insertmacro CheckProcess "kaliumterm-windows-amd64.exe" "KaliumTerm"
+    !insertmacro CheckProcess "kyroterm.exe" "KyroTerm"
+    !insertmacro CheckProcess "kyroterm-windows-amd64.exe" "KyroTerm"
+    Return
+    running:
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$1 is running. Close it, then choose Retry to continue." /SD IDCANCEL IDRETRY check
+    SetErrorLevel 2
+    Quit
+FunctionEnd
+
+Function .onInit
+    Call CheckRunning
+FunctionEnd
+
 Section "Install"
+    Call CheckRunning ; it may have been started since .onInit
     ; Remove KyroTerm, the former name, before installing: $INSTDIR may be its folder.
     ReadRegStr $0 HKCU "${OLD_UNINSTALL_KEY}" "InstallLocation"
     StrCmp $0 "" old_done
