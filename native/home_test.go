@@ -10,7 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kyroterm/storage"
+	"kaliumterm/storage"
 )
 
 func hostIDs(hosts []storage.Host) []string {

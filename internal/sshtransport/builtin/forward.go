@@ -10,7 +10,7 @@ import (
 	"net"
 	"time"
 
-	tr "kyroterm/internal/sshtransport"
+	tr "kaliumterm/internal/sshtransport"
 )
 
 type forward struct {

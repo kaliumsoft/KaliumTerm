@@ -1,29 +1,31 @@
-# KyroTerm
+# KaliumTerm
 
-[Website](https://kaliumsoft.dev/kyroterm/)
+[Website](https://kaliumsoft.dev/kaliumterm/)
 
-KyroTerm opens as a native desktop window. The interface is built with [MyGo](https://github.com/egoist/mygo) v1.0.0-beta.15 in native UI mode, with no webview. Terminals use MyGo's terminal plugin, which renders with libghostty-vt.
+KaliumTerm opens as a native desktop window. The interface is built with [MyGo](https://github.com/egoist/mygo) v1.0.0-beta.15 in native UI mode, with no webview. Terminals use MyGo's terminal plugin, which renders with libghostty-vt.
 
 ## Install
 
-- **Windows x86-64** — Run `kyroterm-windows-amd64-setup.exe`, then open KyroTerm from the Start menu.
-- **macOS** — Open `kyroterm-macos-arm64.dmg` on Apple Silicon or `kyroterm-macos-amd64.dmg` on Intel. Drag KyroTerm into Applications. The disk images are not notarized.
+KaliumTerm was formerly called KyroTerm, and it keeps your saved hosts and passwords. On macOS, remove the old `KyroTerm.app` by hand after installing.
+
+- **Windows x86-64** — Run `kaliumterm-windows-amd64-setup.exe`, then open KaliumTerm from the Start menu.
+- **macOS** — Open `kaliumterm-macos-arm64.dmg` on Apple Silicon or `kaliumterm-macos-amd64.dmg` on Intel. Drag KaliumTerm into Applications. The disk images are not notarized.
 
 ### Linux
 
-Download `kyroterm-linux-amd64-install.sh` from the GitHub release. On x86-64 Linux, run:
+Download `kaliumterm-linux-amd64-install.sh` from the GitHub release. On x86-64 Linux, run:
 
 ```sh
-sudo sh ./kyroterm-linux-amd64-install.sh
+sudo sh ./kaliumterm-linux-amd64-install.sh
 ```
 
-The script installs the bundled executable at `/usr/local/bin/kyroterm`. To install just for your account, run `sh ./kyroterm-linux-amd64-install.sh --user` without `sudo`. This installs to `~/.local/bin/kyroterm`. Both modes install `libghostty-vt.so` beside the executable. Run `kyroterm` if the install directory is on your `PATH`. SSH and SFTP default to system OpenSSH. Saved hosts can opt into [Built-in SSH](#transports-and-credentials).
+The script installs the bundled executable at `/usr/local/bin/kaliumterm`. To install just for your account, run `sh ./kaliumterm-linux-amd64-install.sh --user` without `sudo`. This installs to `~/.local/bin/kaliumterm`. Both modes install `libghostty-vt.so` beside the executable. Run `kaliumterm` if the install directory is on your `PATH`. SSH and SFTP default to system OpenSSH. Saved hosts can opt into [Built-in SSH](#transports-and-credentials).
 
 ### Updates
 
-Release builds check GitHub for a newer stable release at startup. KyroTerm asks before downloading and verifies the SHA-256 digest published by GitHub. Choose Skip this version to stop being asked about that release. The menu entry About KyroTerm has a Check for updates button that always checks, and shows the build details (Go, MyGo, platform, flags) and the license. Development builds skip the startup check.
+Release builds check GitHub for a newer stable release at startup. KaliumTerm asks before downloading and verifies the SHA-256 digest published by GitHub. Choose Skip this version to stop being asked about that release. The menu entry About KaliumTerm has a Check for updates button that always checks, and shows the build details (Go, MyGo, platform, flags) and the license. Development builds skip the startup check.
 
-Linux installs retain their user or system scope. System updates require `pkexec`. On Windows, close KyroTerm before continuing in setup. On macOS, quit and drag the app from the mounted disk image to Applications. Standalone binaries update in place and require a writable directory. Restart to use the new version.
+Linux installs retain their user or system scope. System updates require `pkexec`. On Windows, close KaliumTerm before continuing in setup. On macOS, quit and drag the app from the mounted disk image to Applications. Standalone binaries update in place and require a writable directory. Restart to use the new version.
 
 ## Build
 
@@ -32,7 +34,7 @@ Build with Go 1.27.3 or later, the minimum MyGo requires.
 ```sh
 go build .                                  # development build
 go test ./...
-go build -ldflags=-H=windowsgui -o kyroterm.exe .   # Windows release build, no console window
+go build -ldflags=-H=windowsgui -o kaliumterm.exe .   # Windows release build, no console window
 ```
 
 On Windows, the release build uses the GUI subsystem, so it starts without a console window. OpenSSH's password prompts still work, because they read the program's redirected standard output. `TestAskpassFromGUIExecutable` checks this.
@@ -46,14 +48,14 @@ The terminal needs the libghostty-vt shared library (`ghostty-vt.dll` on Windows
 3. next to the executable
 4. a checked download cache: `%LocalAppData%\mygo\natives\<sha256>` on Windows
 
-A plain `go build` executable downloads the library into that cache on first start. To run offline, ship the library next to `kyroterm.exe`. `mygo build` bundles it for you. The Windows library in this folder is the one MyGo pins (SHA-256 `53e8e2dd…665da41`). If the library cannot load, KyroTerm still opens, and the panes say the terminal is unavailable.
+A plain `go build` executable downloads the library into that cache on first start. To run offline, ship the library next to `kaliumterm.exe`. `mygo build` bundles it for you. The Windows library in this folder is the one MyGo pins (SHA-256 `53e8e2dd…665da41`). If the library cannot load, KaliumTerm still opens, and the panes say the terminal is unavailable.
 
 ## Run
 
-Run the executable to open the KyroTerm window. Started from a terminal, it returns the prompt at once: the window runs in a process of its own, which closing the terminal does not end. Add `--foreground` to keep the terminal until the app quits, for example to see its log. The window has:
+Run the executable to open the KaliumTerm window. Started from a terminal, it returns the prompt at once: the window runs in a process of its own, which closing the terminal does not end. Add `--foreground` to keep the terminal until the app quits, for example to see its log. The window has:
 
 - **Tabs,** in the style of Tabby. Each tab has a status dot (green while the session runs, grey once it has ended) and a close button at its trailing edge. The open tabs have an accent line on top.
-- **Its own title bar.** The tab strip drags the window, and KyroTerm draws the minimize, maximize and close buttons, as Termius does. macOS keeps its traffic lights.
+- **Its own title bar.** The tab strip drags the window, and KaliumTerm draws the minimize, maximize and close buttons, as Termius does. macOS keeps its traffic lights.
 - **Panes without a header,** since the tab names the session. The pane you are typing in has an accent border. When a session ends, a strip at the bottom of its pane offers Reconnect and Close. The **◫** button at the end of the title bar splits side by side or top and bottom, or goes back to one pane. Splitting asks what goes in the new pane: another open session, a new local shell, or a new connection. Drag the divider to resize.
 - **Links.** Ctrl+click (Command+click on macOS) an http or https link in a terminal to open it in your browser. Other kinds of link do nothing. Turn this off with **Open links** in Settings → Terminal.
 - **Session settings.** Right-click a tab and choose **Session settings…**. The first edit copies all current Appearance and Terminal preferences for that session, including clipboard permissions. Reconnects and duplicates inherit those preferences. Choose **Use global settings** to follow global changes again. Closing the session discards its overrides.
@@ -62,7 +64,7 @@ Run the executable to open the KyroTerm window. Started from a terminal, it retu
 - **A tab menu.** Right-click a tab to move it to a new or another window, to duplicate it, to reconnect an ended session, to change the layout, or to close it.
 - **A ≡ menu** with New local shell, Connect…, Sessions (a list of open sessions in this window) and Library.
 - **Library and SFTP buttons.** **SFTP** lists your saved SSH hosts and connected SSH sessions, with a search box. Click one to open its files in a window with two panes: this computer on the left, the host on the right. **Quick connect** browses any other server: type `user@host` or an SSH config alias, and a port if needed.
-- **SFTP window.** Start it from the SFTP button, or from the menu of a session tab once that session is connected. SFTP logs in on its own connection. It uses the password you typed in the session, which KyroTerm keeps only in memory, or the saved one, and otherwise asks. One-time codes are always asked for. **Tab** switches panes, **Enter** opens a folder and **Backspace** goes up. Mark items with **Insert** or Ctrl+click (Command on macOS), or a range with Shift+click. **F2** renames, **F3** shows file info, **F5** copies, **F6** moves, **F7** makes a folder, **F8** deletes, **F10** closes, and Ctrl+R lists again. Each has a button too, and right-clicking an entry shows the same actions. Drag entries from one pane to the other to copy them, or drop files from your file manager on the host's pane. Folders are copied, moved and deleted with their contents. Symbolic links are never followed: copying skips them. Transfers queue, and you can keep browsing or use your terminals meanwhile.
+- **SFTP window.** Start it from the SFTP button, or from the menu of a session tab once that session is connected. SFTP logs in on its own connection. It uses the password you typed in the session, which KaliumTerm keeps only in memory, or the saved one, and otherwise asks. One-time codes are always asked for. **Tab** switches panes, **Enter** opens a folder and **Backspace** goes up. Mark items with **Insert** or Ctrl+click (Command on macOS), or a range with Shift+click. **F2** renames, **F3** shows file info, **F5** copies, **F6** moves, **F7** makes a folder, **F8** deletes, **F10** closes, and Ctrl+R lists again. Each has a button too, and right-clicking an entry shows the same actions. Drag entries from one pane to the other to copy them, or drop files from your file manager on the host's pane. Folders are copied, moved and deleted with their contents. Symbolic links are never followed: copying skips them. Transfers queue, and you can keep browsing or use your terminals meanwhile.
 - **A + button** after the tabs. It opens **Library** on Hosts. Choose a saved host or **Quick connect…** for SSH, Telnet, Serial or SFTP.
 - **A menu bar with shortcuts:**
   - New local shell: Ctrl+Shift+T
@@ -80,23 +82,23 @@ A group exists only while at least one host is in it, because a host's group is 
 
 Hosts show an icon for their operating system in the cards and in the Library.
 
-- **Detection.** KyroTerm reads the system from the login banner, the first 4 KiB a session prints (for example "Welcome to Ubuntu 22.04"). It runs no commands on the server. A host shows a generic server icon until a banner names its system.
+- **Detection.** KaliumTerm reads the system from the login banner, the first 4 KiB a session prints (for example "Welcome to Ubuntu 22.04"). It runs no commands on the server. A host shows a generic server icon until a banner names its system.
 - **Systems it recognizes:** Ubuntu, Debian, Raspberry Pi OS, Fedora, CentOS, Red Hat, Rocky, Alma, Amazon Linux, Arch, Manjaro, Alpine, openSUSE, Mint, Kali, NixOS, Gentoo, Proxmox, TrueNAS, Synology, OpenWrt, FreeBSD, OpenBSD, macOS, Windows and generic Linux.
 - **Choosing an icon.** Right-click a card, or use its **⋯** button, then pick from the **Icon** menu. A chosen icon is not replaced by detection. Pick **Detect automatically** to detect it again.
 - **Storage.** Icons are saved in `host-os.json` next to `data.json`. The saved data's format does not change, so the Rust application still reads it.
-- **Look.** Icons are colored monogram tiles drawn by KyroTerm, not other apps' logos.
+- **Look.** Icons are colored monogram tiles drawn by KaliumTerm, not other apps' logos.
 
 Closing a running session asks first. **Don't ask again** stops the question: for a saved host it sets `skip_close_confirm` on that host; for other sessions it sets it in the settings.
 
 ### Unknown or changed host keys
 
-SSH checks host keys strictly. If a connection fails because the server's host key is unknown or has changed, KyroTerm scans the host's keys and shows their fingerprints. You can then do one of three things:
+SSH checks host keys strictly. If a connection fails because the server's host key is unknown or has changed, KaliumTerm scans the host's keys and shows their fingerprints. You can then do one of three things:
 
-- **Save and connect**: adds the keys to KyroTerm's known hosts.
+- **Save and connect**: adds the keys to KaliumTerm's known hosts.
 - **Replace and connect**: removes the keys saved for that host and port first. It is offered when keys are already saved or the key changed.
 - **Don't connect**: leaves the connection failed.
 
-Built-in SSH shows the key from the handshake. For a changed key with system OpenSSH, KyroTerm offers only scanned keys that match the reported fingerprint. Compare fingerprints with the server's administrator before trusting them. Your `~/.ssh/known_hosts` file is never edited.
+Built-in SSH shows the key from the handshake. For a changed key with system OpenSSH, KaliumTerm offers only scanned keys that match the reported fingerprint. Compare fingerprints with the server's administrator before trusting them. Your `~/.ssh/known_hosts` file is never edited.
 
 ### Transports and credentials
 
@@ -127,16 +129,16 @@ The native terminal has no option to brighten bold text, so it ignores the saved
 
 ## Data
 
-KyroTerm reads the Rust application's saved data format and keeps it in a folder named `kyroterm`. When it starts, KyroTerm renames a data folder from before the rename (`kryoterm`) to `kyroterm`, and it moves each saved password from the old keychain name (`kryoterm`) to `kyroterm` the first time it reads it. The Rust application still uses its own name, `termdeck`, so it does not share this data. Set `KYROTERM_DATA` to an alternate directory to test with a separate library. Close the Rust application before you edit the same library in Go.
+KaliumTerm reads the Rust application's saved data format and keeps it in a folder named `kaliumterm`. When it starts, KaliumTerm renames a data folder from a former name (`kyroterm`, or else `kryoterm`) to `kaliumterm`, and it moves each saved password from the old keychain names (`kyroterm`, `kryoterm`) to `kaliumterm` the first time it reads it. The Rust application still uses its own name, `termdeck`, so it does not share this data. Set `KALIUMTERM_DATA` to an alternate directory to test with a separate library. Close the Rust application before you edit the same library in Go.
 
 ## Automation
 
 Builds tagged `e2e` include MyGo's automation plugin. Set `MYGO_AUTOMATION` to a socket path and drive the window with `mygo-automation`:
 
 ```sh
-go build -tags e2e -o kyroterm-e2e.exe .
+go build -tags e2e -o kaliumterm-e2e.exe .
 ```
 
 ## License
 
-KyroTerm is licensed under the [GNU Affero General Public License, version 3 only](LICENSE). The bundled Ghostty terminal library is distributed under its MIT license. GitHub releases link to the source for each release tag, including the MyGo patches and release build workflow.
+KaliumTerm is licensed under the [GNU Affero General Public License, version 3 only](LICENSE). The bundled Ghostty terminal library is distributed under its MIT license. GitHub releases link to the source for each release tag, including the MyGo patches and release build workflow.

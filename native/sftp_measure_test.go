@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"golang.org/x/crypto/ssh"
 	"io"
-	tr "kyroterm/internal/sshtransport"
-	"kyroterm/internal/sshtransport/builtin"
+	tr "kaliumterm/internal/sshtransport"
+	"kaliumterm/internal/sshtransport/builtin"
 	"net"
 	"path/filepath"
 	"runtime"
@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-// KYROTERM_MEASURE_SFTP=1 go test -v ./native -run '^TestLoginWithOpenSSH$' -count=1
+// KALIUMTERM_MEASURE_SFTP=1 go test -v ./native -run '^TestLoginWithOpenSSH$' -count=1
 func measureSFTP(t *testing.T, w *workspace, target fileTarget, key string, hostKey []byte, dir string) {
 	pub, _, _, _, err := ssh.ParseAuthorizedKey(hostKey)
 	if err != nil {

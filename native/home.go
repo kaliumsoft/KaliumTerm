@@ -11,7 +11,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"kyroterm/storage"
+	"kaliumterm/storage"
 )
 
 // The home screen shows the Library's hosts as cards while no session is

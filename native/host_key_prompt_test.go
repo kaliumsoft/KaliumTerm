@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"kyroterm/storage"
+	"kaliumterm/storage"
 )
 
 func TestDetectHostKeyProblem(t *testing.T) {

@@ -12,7 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 
-	"kyroterm/storage"
+	"kaliumterm/storage"
 )
 
 // terminalPalette is a terminal color scheme of the settings: its

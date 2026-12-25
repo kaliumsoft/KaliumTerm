@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
-	tr "kyroterm/internal/sshtransport"
+	tr "kaliumterm/internal/sshtransport"
 )
 
 type terminal struct {

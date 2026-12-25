@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"kyroterm/internal/sshtransport"
+	"kaliumterm/internal/sshtransport"
 	"maps"
 	"strings"
 	"sync"

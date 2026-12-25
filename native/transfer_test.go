@@ -13,7 +13,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kyroterm/storage"
+	"kaliumterm/storage"
 )
 
 // fakeRemote is a file session connected to an in-memory server.
@@ -59,7 +59,7 @@ func itemsOf(t *testing.T, files fileSystem, dir string, names ...string) []sftp
 
 func noPartialFiles(t *testing.T, dir string, server *fakeSFTPServer) {
 	t.Helper()
-	if left, _ := filepath.Glob(filepath.Join(dir, ".kyroterm-*")); len(left) != 0 {
+	if left, _ := filepath.Glob(filepath.Join(dir, ".kaliumterm-*")); len(left) != 0 {
 		t.Fatalf("partial downloads left: %v", left)
 	}
 	server.mu.Lock()

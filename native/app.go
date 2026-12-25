@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"kyroterm/internal/sshtransport"
+	"kaliumterm/internal/sshtransport"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -17,7 +17,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"kyroterm/storage"
+	"kaliumterm/storage"
 )
 
 // tab is a session shown in the native window, with the terminal that
@@ -156,7 +156,7 @@ func runNative(w *workspace, shutdown func()) error {
 		})
 		go checkUpdate(w.ctx, a.win, a.w.store, false)
 		if loadErr != nil {
-			go mygo.Dialog.Error("KyroTerm could not load its terminal", loadErr.Error()+"\n\nPut ghostty-vt.dll next to the executable, or connect to the internet once so that it can be downloaded.")
+			go mygo.Dialog.Error("KaliumTerm could not load its terminal", loadErr.Error()+"\n\nPut ghostty-vt.dll next to the executable, or connect to the internet once so that it can be downloaded.")
 		}
 	})
 	err := mygo.App.Run()
@@ -217,7 +217,7 @@ func (a *nativeApp) menu() *mygo.Menu {
 		}},
 		{Role: mygo.RoleEditMenu},
 		{Label: "Help", Submenu: []*mygo.MenuItem{
-			{Label: "About KyroTerm", Click: run(func(a *nativeApp) { a.aboutOpen.Set(true) })},
+			{Label: "About KaliumTerm", Click: run(func(a *nativeApp) { a.aboutOpen.Set(true) })},
 		}},
 		{Label: "View", Submenu: []*mygo.MenuItem{
 			{Label: "Split side by side", Click: run(func(a *nativeApp) { a.splitActive("horizontal") })},
@@ -546,7 +546,7 @@ func (a *nativeApp) quitBlocked(sessionEnding bool) bool {
 	} else if !slices.ContainsFunc(a.group.tabs(), (*tab).needsConfirm) {
 		return false
 	}
-	a.ask(&confirmRequest{title: "Quit KyroTerm?", message: message, ok: "Quit", destructive: true,
+	a.ask(&confirmRequest{title: "Quit KaliumTerm?", message: message, ok: "Quit", destructive: true,
 		onOK: func() { a.group.quitOK = true; mygo.App.Quit() }})
 	return true
 }
@@ -817,7 +817,7 @@ func (a *nativeApp) header() {
 			m.Item("Sessions").OnClick(func() { a.sessionsOpen.Set(true) })
 			m.Item("Library").OnClick(a.openLibrary)
 			m.Item("Settings…").OnClick(a.openSettings)
-			m.Item("About KyroTerm").OnClick(func() { a.aboutOpen.Set(true) })
+			m.Item("About KaliumTerm").OnClick(func() { a.aboutOpen.Set(true) })
 		}).Children(func() { ui.Text("≡").Style(iconGlyph) })
 		ui.Button("Library").Style(chipStyle).OnClick(a.openLibrary)
 		ui.Button("SFTP").Style(chipStyle).OnClick(a.openSFTP)
@@ -1055,8 +1055,8 @@ var appVersion = "dev"
 
 func (a *nativeApp) aboutDialog() {
 	ui.Dialog(a.aboutOpen, func(panel ui.Element) {
-		panel.Label("About KyroTerm").Style(dialogMedium)
-		ui.Text("About KyroTerm").Style(titleStyle)
+		panel.Label("About KaliumTerm").Style(dialogMedium)
+		ui.Text("About KaliumTerm").Style(titleStyle)
 		ui.Text("Version " + appVersion)
 		ui.Text(buildInfo()).Style(mutedText)
 		ui.Text("License").Style(titleStyle)

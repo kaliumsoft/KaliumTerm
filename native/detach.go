@@ -4,12 +4,12 @@ import (
 	"os"
 	"os/exec"
 
-	"kyroterm/console"
+	"kaliumterm/console"
 )
 
 // detachedEnv marks the copy of the app that detach starts, which runs the
 // window itself.
-const detachedEnv = "KYROTERM_DETACHED"
+const detachedEnv = "KALIUMTERM_DETACHED"
 
 // detach starts the app again as a process of its own, away from the
 // terminal it was started from, so that the shell gets its prompt back at
@@ -18,7 +18,7 @@ const detachedEnv = "KYROTERM_DETACHED"
 // then this process shows the window itself.
 func detach(args []string) bool {
 	if os.Getenv(detachedEnv) != "" {
-		_ = os.Unsetenv(detachedEnv) // a KyroTerm started in one of its shells detaches too
+		_ = os.Unsetenv(detachedEnv) // a KaliumTerm started in one of its shells detaches too
 		return false
 	}
 	exe, err := os.Executable()

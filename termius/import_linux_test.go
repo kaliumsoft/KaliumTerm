@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"testing"
 
-	"kyroterm/storage"
+	"kaliumterm/storage"
 )
 
 func TestTermiusImportReadsFewCredentials(t *testing.T) {

@@ -65,13 +65,13 @@ jobs:
       matrix:
         include:
           - runner: ubuntu-latest
-            binary: kyroterm-linux-amd64
+            binary: kaliumterm-linux-amd64
           - runner: windows-latest
-            binary: kyroterm-windows-amd64.exe
+            binary: kaliumterm-windows-amd64.exe
           - runner: blacksmith-6vcpu-macos-26
-            binary: kyroterm-macos-arm64
+            binary: kaliumterm-macos-arm64
           - runner: blacksmith-6vcpu-macos-15
-            binary: kyroterm-macos-amd64
+            binary: kaliumterm-macos-amd64
             goarch: amd64 # the runner is Apple Silicon
     runs-on: ${{ matrix.runner }}
     env:
@@ -100,9 +100,9 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           mkdir -p package-input
-          magick resources/icon.png -define icon:auto-resize=256,64,48,32,16 package-input/KyroTerm.ico
-          printf '1 ICON "package-input/KyroTerm.ico"\n' > package-input/KyroTerm.rc
-          windres --target=pe-x86-64 -i package-input/KyroTerm.rc -o kyroterm_windows_amd64.syso
+          magick resources/icon.png -define icon:auto-resize=256,64,48,32,16 package-input/KaliumTerm.ico
+          printf '1 ICON "package-input/KaliumTerm.ico"\n' > package-input/KaliumTerm.rc
+          windres --target=pe-x86-64 -i package-input/KaliumTerm.rc -o kaliumterm_windows_amd64.syso
 
       - name: Build release binary
         env:
@@ -124,7 +124,7 @@ jobs:
           library=$(jq -ce --arg platform "$platform" '.libraries[] | select(.name == "libghostty-vt") | .files[$platform]' "$manifest")
           name=$(jq -er '.name' <<< "$library")
           mkdir -p package-input
-          cp LICENSE package-input/KyroTerm-LICENSE.txt
+          cp LICENSE package-input/KaliumTerm-LICENSE.txt
           curl --retry 3 -fsSL "$(jq -er '.url' <<< "$library")" -o "package-input/$name"
           checksum=$(jq -er '.sha256' <<< "$library")
           if [[ "$RUNNER_OS" == macOS ]]; then
@@ -138,21 +138,21 @@ jobs:
       - name: Package Linux installer
         if: runner.os == 'Linux'
         run: |
-          test -s dist/kyroterm-linux-amd64
-          cp dist/kyroterm-linux-amd64 package-input/kyroterm
-          cat packaging/install-linux.sh > dist/kyroterm-linux-amd64-install.sh
-          tar -czf - -C package-input kyroterm libghostty-vt.so KyroTerm-LICENSE.txt Ghostty-LICENSE.txt >> dist/kyroterm-linux-amd64-install.sh
+          test -s dist/kaliumterm-linux-amd64
+          cp dist/kaliumterm-linux-amd64 package-input/kaliumterm
+          cat packaging/install-linux.sh > dist/kaliumterm-linux-amd64-install.sh
+          tar -czf - -C package-input kaliumterm libghostty-vt.so KaliumTerm-LICENSE.txt Ghostty-LICENSE.txt >> dist/kaliumterm-linux-amd64-install.sh
 
       - name: Package Windows installer
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          Get-Content package-input/KyroTerm-LICENSE.txt, package-input/Ghostty-LICENSE.txt | Set-Content -Encoding utf8BOM package-input/Installer-LICENSE.txt
+          Get-Content package-input/KaliumTerm-LICENSE.txt, package-input/Ghostty-LICENSE.txt | Set-Content -Encoding utf8BOM package-input/Installer-LICENSE.txt
           choco install nsis --version=3.13.0 --yes --no-progress
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" packaging/windows.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (!(Test-Path dist/kyroterm-windows-amd64-setup.exe)) { throw 'Windows installer missing' }
+          if (!(Test-Path dist/kaliumterm-windows-amd64-setup.exe)) { throw 'Windows installer missing' }
 
       - name: Package macOS disk image
         if: runner.os == 'macOS'
@@ -161,17 +161,17 @@ jobs:
         run: |
           lipo "dist/$BINARY" -verify_arch "$([[ "$BINARY" == *-amd64 ]] && echo x86_64 || echo arm64)"
           staging=$(mktemp -d)
-          app="$staging/KyroTerm.app"
+          app="$staging/KaliumTerm.app"
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-          install -m 755 "dist/$BINARY" "$app/Contents/MacOS/kyroterm"
+          install -m 755 "dist/$BINARY" "$app/Contents/MacOS/kaliumterm"
           cp packaging/Info.plist "$app/Contents/Info.plist"
-          cp package-input/{libghostty-vt.dylib,KyroTerm-LICENSE.txt,Ghostty-LICENSE.txt} "$app/Contents/Resources/"
+          cp package-input/{libghostty-vt.dylib,KaliumTerm-LICENSE.txt,Ghostty-LICENSE.txt} "$app/Contents/Resources/"
           plutil -lint "$app/Contents/Info.plist"
           codesign --force --sign - "$app/Contents/Resources/libghostty-vt.dylib"
           codesign --force --sign - "$app"
           codesign --verify --deep --strict "$app"
           ln -s /Applications "$staging/Applications"
-          hdiutil create -volname KyroTerm -srcfolder "$staging" -format UDZO "dist/$BINARY.dmg"
+          hdiutil create -volname KaliumTerm -srcfolder "$staging" -format UDZO "dist/$BINARY.dmg"
           hdiutil verify "dist/$BINARY.dmg"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -213,5 +213,10 @@ jobs:
             echo
             git log --no-merges --format='- %s (%h)' "$range"
           } > notes.md
+
+          # Versions up to 0.2.1 look for their update under the old name.
+          for file in dist/kaliumterm-*; do
+            cp "$file" "dist/kyroterm-${file#dist/kaliumterm-}"
+          done
 
           gh release create "$RELEASE_TAG" dist/* --target "$GITHUB_SHA" --notes-file notes.md --generate-notes

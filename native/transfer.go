@@ -430,7 +430,7 @@ func uploadFrom(f *fileSession, local, remote string, mode uint32, count func(in
 // downloadTo saves a remote file at name with its remote permissions,
 // replacing it only once the download completed.
 func downloadTo(f *fileSession, remote, name string, count func(int) error) error {
-	file, err := os.CreateTemp(filepath.Dir(name), ".kyroterm-download-*")
+	file, err := os.CreateTemp(filepath.Dir(name), ".kaliumterm-download-*")
 	if err != nil {
 		return err
 	}

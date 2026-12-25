@@ -16,9 +16,9 @@ import (
 
 	"golang.org/x/crypto/nacl/secretbox"
 
-	"kyroterm/credential"
-	"kyroterm/putty"
-	"kyroterm/storage"
+	"kaliumterm/credential"
+	"kaliumterm/putty"
+	"kaliumterm/storage"
 )
 
 func TestTermiusImportRelationships(t *testing.T) {

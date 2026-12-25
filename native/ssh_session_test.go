@@ -25,7 +25,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"kyroterm/storage"
+	"kaliumterm/storage"
 )
 
 // testSSHServer is an SSH server that takes the password "right" or a key,

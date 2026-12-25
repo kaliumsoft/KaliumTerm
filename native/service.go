@@ -20,11 +20,11 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"kyroterm/credential"
-	tr "kyroterm/internal/sshtransport"
-	"kyroterm/putty"
-	"kyroterm/storage"
-	"kyroterm/termius"
+	"kaliumterm/credential"
+	tr "kaliumterm/internal/sshtransport"
+	"kaliumterm/putty"
+	"kaliumterm/storage"
+	"kaliumterm/termius"
 )
 
 var (
@@ -499,7 +499,7 @@ func (w *workspace) discoverKeys(ctx context.Context, o tr.Options) ([]scannedHo
 // Imports.
 
 // importSSHConfig adds the hosts of an SSH config. partial names those
-// that lost settings KyroTerm does not import.
+// that lost settings KaliumTerm does not import.
 func (w *workspace) importSSHConfig(config string) (count int, partial []string, err error) {
 	if err := w.requireStore(); err != nil {
 		return 0, nil, err

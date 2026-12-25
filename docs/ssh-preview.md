@@ -4,7 +4,7 @@ The preview remains opt-in. Existing profiles, imports, Quick Connect and unsave
 
 ## Local SFTP measurements
 
-The Linux test used one loopback OpenSSH server with internal SFTP, an encrypted Ed25519 key, and the same KyroTerm SFTP implementation. Each mode uploaded and downloaded 16 MiB of random bytes five times in rotating order. All downloads matched the input. The table shows medians.
+The Linux test used one loopback OpenSSH server with internal SFTP, an encrypted Ed25519 key, and the same KaliumTerm SFTP implementation. Each mode uploaded and downloaded 16 MiB of random bytes five times in rotating order. All downloads matched the input. The table shows medians.
 
 | Mode | Open time | Extra key prompts | Go allocations on open | Upload | Download |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -17,7 +17,7 @@ Open time includes key unlock when required and SFTP initialization. The termina
 Both built-in modes exceeded the OpenSSH throughput baseline on this machine. These results cover loopback only. To repeat on Linux with OpenSSH client and server installed, run the following command and check that the fixture ran.
 
 ```sh
-KYROTERM_MEASURE_SFTP=1 go test -v ./native -run '^TestLoginWithOpenSSH$' -count=1
+KALIUMTERM_MEASURE_SFTP=1 go test -v ./native -run '^TestLoginWithOpenSSH$' -count=1
 ```
 
 ## Before changing the default

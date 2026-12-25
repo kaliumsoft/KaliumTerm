@@ -15,8 +15,8 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 
-	tr "kyroterm/internal/sshtransport"
-	"kyroterm/storage"
+	tr "kaliumterm/internal/sshtransport"
+	"kaliumterm/storage"
 )
 
 func standardTrustFiles() ([]string, error) {
@@ -40,7 +40,7 @@ func standardTrustFiles() ([]string, error) {
 }
 
 // Check each source separately. A match must never mask another file's
-// revocation. KyroTerm's pins decide alone for a pinned host, as knownHostsArgs
+// revocation. KaliumTerm's pins decide alone for a pinned host, as knownHostsArgs
 // has ssh do; otherwise a mismatch in any file counts over a match in another.
 func verifyBuiltin(o tr.Options, remote net.Addr, key ssh.PublicKey, pins []storage.KnownHost, files []string) error {
 	address := net.JoinHostPort(strings.ToLower(o.Host), strconv.Itoa(int(o.Port)))
@@ -55,7 +55,7 @@ func verifyBuiltin(o tr.Options, remote net.Addr, key ssh.PublicKey, pins []stor
 		pinned = true
 		saved, _, options, rest, err := ssh.ParseAuthorizedKey([]byte(pin.Key))
 		if err != nil || len(options) > 0 || len(rest) > 0 {
-			return errors.New("invalid KyroTerm host key. Check Known hosts")
+			return errors.New("invalid KaliumTerm host key. Check Known hosts")
 		}
 		match = match || bytes.Equal(saved.Marshal(), key.Marshal())
 	}

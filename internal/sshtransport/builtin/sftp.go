@@ -5,7 +5,7 @@ import (
 
 	"io"
 
-	tr "kyroterm/internal/sshtransport"
+	tr "kaliumterm/internal/sshtransport"
 )
 
 var _ tr.Backend = Backend{}

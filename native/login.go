@@ -3,7 +3,7 @@ package native
 import (
 	"bytes"
 	"context"
-	"kyroterm/internal/sshtransport/openssh"
+	"kaliumterm/internal/sshtransport/openssh"
 
 	"io"
 	"maps"
@@ -22,7 +22,7 @@ type sshLogin struct {
 	done    bool // the user typed something else than an answer: login is over
 	typed   []byte
 	secrets map[string]string // passwords typed, by ssh's prompt; only in memory
-	asking  string            // the key of the prompt KyroTerm itself shows for ssh; "" without one
+	asking  string            // the key of the prompt KaliumTerm itself shows for ssh; "" without one
 	answer  chan<- *string    // takes what is typed at it, or nil for Ctrl+C
 }
 
@@ -158,7 +158,7 @@ func reusable(prompt string) bool {
 
 // noteInput remembers a password typed at ssh's own prompt, for SFTP to log
 // in with. It looks no further once the login is over. It reports whether
-// data answers a prompt of KyroTerm's own, and so is not for ssh.
+// data answers a prompt of KaliumTerm's own, and so is not for ssh.
 func (s *session) noteInput(data []byte) (answered bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"kyroterm/console"
-	"kyroterm/storage"
+	"kaliumterm/console"
+	"kaliumterm/storage"
 )
 
 // hostKeyProblem is an SSH connection that OpenSSH ended because the
@@ -185,7 +185,7 @@ func sameKnownHost(key storage.KnownHost, host string, port uint16) bool {
 	return strings.EqualFold(strings.Trim(key.Host, "[]"), host) && keyPort == port
 }
 
-// savedHostKeys reports whether KyroTerm has keys saved for host and port.
+// savedHostKeys reports whether KaliumTerm has keys saved for host and port.
 func (w *workspace) savedHostKeys(host string, port uint16) bool {
 	for _, key := range w.snapshot().KnownHosts {
 		if sameKnownHost(key, host, port) {
@@ -263,7 +263,7 @@ func keysForProblem(problem hostKeyProblem, keys []scannedHostKey) ([]scannedHos
 	return matching, nil
 }
 
-// trustHostKeys saves keys for a host in KyroTerm's known hosts. replace
+// trustHostKeys saves keys for a host in KaliumTerm's known hosts. replace
 // first removes the keys saved for that host and port.
 func (w *workspace) trustHostKeys(host string, port uint16, keys []scannedHostKey, replace bool) (storage.Data, error) {
 	if err := w.requireStore(); err != nil {

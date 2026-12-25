@@ -9,11 +9,11 @@ import (
 )
 
 // The windows draw their own title bar, as Termius's do: the header drags
-// the window, and on Linux and Windows KyroTerm's own buttons minimize,
+// the window, and on Linux and Windows KaliumTerm's own buttons minimize,
 // maximize and close it. macOS keeps its traffic lights, which the header
 // keeps clear of.
 
-// ownWindowButtons reports whether KyroTerm draws the window buttons.
+// ownWindowButtons reports whether KaliumTerm draws the window buttons.
 var ownWindowButtons = runtime.GOOS != "darwin"
 
 // framed returns the options with the system title bar hidden.

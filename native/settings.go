@@ -14,7 +14,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"kyroterm/storage"
+	"kaliumterm/storage"
 )
 
 // The Settings window, after Termius's: sections in a sidebar, and each
@@ -479,7 +479,7 @@ func terminalPreview(prefs terminalPrefs) {
 		s.FontSize(font.Size), s.TextColor(fg)).
 		DrawOver(func(p *ui.Painter, r ui.Rect) { drawCRT(p, r, palette.Name) }).Children(func() {
 		line(func() {
-			text("user@kyroterm", colors[2])
+			text("user@kaliumterm", colors[2])
 			text(":", fg)
 			text("~/projects", colors[4])
 			text("$ ls -l", fg)

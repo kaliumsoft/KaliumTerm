@@ -18,7 +18,7 @@ func ReadTermiusLocalKey() ([]byte, error) {
 	if credential.blobSize == 0 || credential.blobSize > windowsCredentialBlobLimit || credential.blob == nil {
 		return nil, ErrTermiusKeyUnavailable
 	}
-	// Termius stores base64 as raw bytes. KyroTerm's own passwords use UTF-16.
+	// Termius stores base64 as raw bytes. KaliumTerm's own passwords use UTF-16.
 	raw := unsafe.Slice((*byte)(unsafe.Pointer(credential.blob)), credential.blobSize)
 	defer clear(raw)
 	return slices.Clone(raw), nil

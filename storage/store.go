@@ -18,7 +18,7 @@ import (
 	"sync"
 	"unicode"
 
-	"kyroterm/privatefile"
+	"kaliumterm/privatefile"
 )
 
 const (
@@ -305,11 +305,11 @@ func defaultStoreDir() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(base, "kyroterm"), nil
+	return filepath.Join(base, "kaliumterm"), nil
 }
 
-// moveLegacyStoreDir renames the data folder saved before the app was renamed
-// to KyroTerm. It does nothing once dir exists and holds anything.
+// moveLegacyStoreDir renames the data folder saved under one of the app's
+// former names. It does nothing once dir exists and holds anything.
 func moveLegacyStoreDir(dir string) error {
 	if info, err := os.Lstat(dir); err == nil {
 		// Only an empty real folder may be replaced; never remove a file or link.
@@ -319,18 +319,22 @@ func moveLegacyStoreDir(dir string) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	legacy := filepath.Join(filepath.Dir(dir), "kryoterm")
-	if _, err := os.Lstat(legacy); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
+	// Newest first: the app was called KryoTerm, then KyroTerm.
+	for _, old := range []struct{ folder, app string }{{"kyroterm", "KyroTerm"}, {"kryoterm", "KryoTerm"}} {
+		legacy := filepath.Join(filepath.Dir(dir), old.folder)
+		if _, err := os.Lstat(legacy); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return err
 		}
-		return err
-	}
-	if err := os.Rename(legacy, dir); err != nil {
-		if _, statErr := os.Lstat(dir); statErr == nil {
-			return nil // another KyroTerm process moved it first
+		if err := os.Rename(legacy, dir); err != nil {
+			if _, statErr := os.Lstat(dir); statErr == nil {
+				return nil // another KaliumTerm process moved it first
+			}
+			return fmt.Errorf("move saved data from %s to %s (close %s, then start KaliumTerm again): %w", legacy, dir, old.app, err)
 		}
-		return fmt.Errorf("move saved data from %s to %s (close KryoTerm, then start KyroTerm again): %w", legacy, dir, err)
+		return nil
 	}
 	return nil
 }
@@ -389,7 +393,7 @@ func (s *Store) stale() bool {
 	return err == nil && (s.seen == nil || info.Size() != s.seen.Size() || !info.ModTime().Equal(s.seen.ModTime()))
 }
 
-// reload adopts data.json when another KyroTerm window, or an earlier
+// reload adopts data.json when another KaliumTerm window, or an earlier
 // version, saved it since this process last read or wrote it. The
 // caller holds s.mu.
 func (s *Store) reload() error {
@@ -499,7 +503,7 @@ func ReplacePrivateFile(path string, contents []byte) error {
 	if err := os.MkdirAll(parent, 0o700); err != nil {
 		return err
 	}
-	temp, err := os.CreateTemp(parent, ".kyroterm-*")
+	temp, err := os.CreateTemp(parent, ".kaliumterm-*")
 	if err != nil {
 		return err
 	}

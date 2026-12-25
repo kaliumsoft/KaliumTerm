@@ -29,17 +29,20 @@ func TestNewerRelease(t *testing.T) {
 func TestUpdateAsset(t *testing.T) {
 	home := t.TempDir()
 	prefix := filepath.Join(home, ".local")
-	linux := filepath.Join(prefix, "bin", "kyroterm")
-	windows := filepath.Join(home, "kyroterm.exe")
+	linux := filepath.Join(prefix, "bin", "kaliumterm")
+	windows := filepath.Join(home, "kaliumterm.exe")
 	check := func(platform, arch, path, want string) {
 		t.Helper()
 		if got, _ := updateAsset(platform, arch, path, home); got != want {
 			t.Errorf("got %s, want %s", got, want)
 		}
 	}
-	check("linux", "amd64", linux, "kyroterm-linux-amd64")
-	check("windows", "amd64", windows, "kyroterm-windows-amd64.exe")
-	for _, file := range []string{filepath.Join(prefix, "share/doc/kyroterm/KyroTerm-LICENSE.txt"), filepath.Join(home, "Uninstall.exe"), filepath.Join(home, "KyroTerm-LICENSE.txt")} {
+	check("linux", "amd64", linux, "kaliumterm-linux-amd64")
+	// A standalone binary keeps its former file name through an update.
+	check("linux", "amd64", filepath.Join(home, "kyroterm"), "kaliumterm-linux-amd64")
+	check("windows", "amd64", filepath.Join(home, "kyroterm.exe"), "kaliumterm-windows-amd64.exe")
+	check("windows", "amd64", windows, "kaliumterm-windows-amd64.exe")
+	for _, file := range []string{filepath.Join(prefix, "share/doc/kaliumterm/KaliumTerm-LICENSE.txt"), filepath.Join(home, "Uninstall.exe"), filepath.Join(home, "KaliumTerm-LICENSE.txt")} {
 		if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -47,10 +50,10 @@ func TestUpdateAsset(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	check("linux", "amd64", linux, "kyroterm-linux-amd64-install.sh")
-	check("windows", "amd64", windows, "kyroterm-windows-amd64-setup.exe")
-	check("darwin", "arm64", "/Applications/KyroTerm.app/Contents/MacOS/kyroterm", "kyroterm-macos-arm64.dmg")
-	check("darwin", "amd64", "/tmp/kyroterm", "kyroterm-macos-amd64")
+	check("linux", "amd64", linux, "kaliumterm-linux-amd64-install.sh")
+	check("windows", "amd64", windows, "kaliumterm-windows-amd64-setup.exe")
+	check("darwin", "arm64", "/Applications/KaliumTerm.app/Contents/MacOS/kaliumterm", "kaliumterm-macos-arm64.dmg")
+	check("darwin", "amd64", "/tmp/kaliumterm", "kaliumterm-macos-amd64")
 }
 
 func TestStageUpdate(t *testing.T) {
@@ -92,20 +95,20 @@ func updateServer(t *testing.T, tag, asset string, content []byte, digest string
 func TestFindUpdate(t *testing.T) {
 	content := []byte("new binary")
 	digest := fmt.Sprintf("sha256:%x", sha256.Sum256(content))
-	updateServer(t, "0.0.2", "kyroterm-test", content, digest)
-	release, asset, err := findUpdate(context.Background(), "kyroterm-test")
+	updateServer(t, "0.0.2", "kaliumterm-test", content, digest)
+	release, asset, err := findUpdate(context.Background(), "kaliumterm-test")
 	if err != nil || release.Tag != "0.0.2" || asset.Digest != digest {
 		t.Fatalf("newer release: %+v %+v %v", release, asset, err)
 	}
-	if _, _, err := findUpdate(context.Background(), "kyroterm-other"); !errors.Is(err, errNoAsset) {
+	if _, _, err := findUpdate(context.Background(), "kaliumterm-other"); !errors.Is(err, errNoAsset) {
 		t.Fatalf("asset for another build: %v", err)
 	}
 	appVersion = "0.0.2"
-	if _, _, err := findUpdate(context.Background(), "kyroterm-test"); !errors.Is(err, errUpToDate) {
+	if _, _, err := findUpdate(context.Background(), "kaliumterm-test"); !errors.Is(err, errUpToDate) {
 		t.Fatalf("same version: %v", err)
 	}
-	updateServer(t, "0.0.2", "kyroterm-test", content, "")
-	if _, _, err := findUpdate(context.Background(), "kyroterm-test"); !errors.Is(err, errNoAsset) {
+	updateServer(t, "0.0.2", "kaliumterm-test", content, "")
+	if _, _, err := findUpdate(context.Background(), "kaliumterm-test"); !errors.Is(err, errNoAsset) {
 		t.Fatalf("asset without a digest: %v", err)
 	}
 }
@@ -116,23 +119,23 @@ func TestInstallUpdateReplacesStandaloneBinary(t *testing.T) {
 	}
 	content := []byte("new binary")
 	good := fmt.Sprintf("sha256:%x", sha256.Sum256(content))
-	exe := filepath.Join(t.TempDir(), "kyroterm")
+	exe := filepath.Join(t.TempDir(), "kaliumterm")
 	if err := os.WriteFile(exe, []byte("old binary"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	// A download that does not match its digest leaves the executable alone.
-	updateServer(t, "0.0.2", "kyroterm-test", content, good)
-	bad := releaseAsset{Name: "kyroterm-test", Size: int64(len(content)), Digest: "sha256:" + strings.Repeat("0", 64)}
+	updateServer(t, "0.0.2", "kaliumterm-test", content, good)
+	bad := releaseAsset{Name: "kaliumterm-test", Size: int64(len(content)), Digest: "sha256:" + strings.Repeat("0", 64)}
 	if _, err := installUpdate(context.Background(), "0.0.2", bad, exe, "standalone binary"); err == nil {
 		t.Fatal("installed a download with the wrong digest")
 	}
 	if got, _ := os.ReadFile(exe); string(got) != "old binary" {
 		t.Fatalf("executable changed to %q", got)
 	}
-	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(exe), ".kyroterm-*")); len(left) != 0 {
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(exe), ".kaliumterm-*")); len(left) != 0 {
 		t.Fatalf("staged files left behind: %v", left)
 	}
-	asset := releaseAsset{Name: "kyroterm-test", Size: int64(len(content)), Digest: good}
+	asset := releaseAsset{Name: "kaliumterm-test", Size: int64(len(content)), Digest: good}
 	if _, err := installUpdate(context.Background(), "0.0.2", asset, exe, "standalone binary"); err != nil {
 		t.Fatal(err)
 	}
@@ -143,14 +146,16 @@ func TestInstallUpdateReplacesStandaloneBinary(t *testing.T) {
 
 func TestRemoveStaleUpdates(t *testing.T) {
 	dir := filepath.Dir(mustExecutable(t))
-	stale := filepath.Join(dir, ".kyroterm-test123.exe.previous")
-	if err := os.WriteFile(stale, nil, 0o644); err != nil {
-		t.Skip("test executable folder is not writable")
-	}
-	t.Cleanup(func() { os.Remove(stale) })
-	removeStaleUpdates()
-	if _, err := os.Stat(stale); !os.IsNotExist(err) {
-		t.Fatal("stale update file kept")
+	for _, name := range []string{".kaliumterm-test123.exe.previous", ".kyroterm-test123.exe.previous"} {
+		stale := filepath.Join(dir, name)
+		if err := os.WriteFile(stale, nil, 0o644); err != nil {
+			t.Skip("test executable folder is not writable")
+		}
+		t.Cleanup(func() { os.Remove(stale) })
+		removeStaleUpdates()
+		if _, err := os.Stat(stale); !os.IsNotExist(err) {
+			t.Fatal("stale update file kept: " + name)
+		}
 	}
 }
 
@@ -169,7 +174,7 @@ func TestSystemInstallerRunsOnlyTheCheckedFile(t *testing.T) {
 	dir := t.TempDir()
 	ran := filepath.Join(dir, "ran")
 	content := []byte("#!/bin/sh\necho good > '" + ran + "'\n")
-	asset := releaseAsset{Name: "kyroterm-test", Size: int64(len(content)), Digest: fmt.Sprintf("sha256:%x", sha256.Sum256(content))}
+	asset := releaseAsset{Name: "kaliumterm-test", Size: int64(len(content)), Digest: fmt.Sprintf("sha256:%x", sha256.Sum256(content))}
 	updateServer(t, "0.0.2", asset.Name, content, asset.Digest)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("RAN", ran)
@@ -182,7 +187,7 @@ func TestSystemInstallerRunsOnlyTheCheckedFile(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "pkexec"), []byte("#!/bin/sh\n"+tc.tamper+"exec \"$@\"\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		_, err := installUpdate(context.Background(), "0.0.2", asset, filepath.Join(dir, "kyroterm"), "system installer")
+		_, err := installUpdate(context.Background(), "0.0.2", asset, filepath.Join(dir, "kaliumterm"), "system installer")
 		if got, _ := os.ReadFile(ran); string(got) != tc.want || (err == nil) != (tc.want != "") {
 			t.Errorf("%s: ran %q, error %v", tc.name, got, err)
 		}
@@ -193,8 +198,9 @@ func TestRemoveStaleInstallers(t *testing.T) {
 	temp := t.TempDir()
 	t.Setenv("TMPDIR", temp)
 	t.Setenv("TMP", temp)
-	old, recent := filepath.Join(temp, "kyroterm-update-1"), filepath.Join(temp, "kyroterm-update-2")
-	for _, dir := range []string{old, recent} {
+	old, recent := filepath.Join(temp, "kaliumterm-update-1"), filepath.Join(temp, "kaliumterm-update-2")
+	former := filepath.Join(temp, "kyroterm-update-3")
+	for _, dir := range []string{old, recent, former} {
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -206,7 +212,13 @@ func TestRemoveStaleInstallers(t *testing.T) {
 	if err := os.Chtimes(old, yesterday, yesterday); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chtimes(former, yesterday, yesterday); err != nil {
+		t.Fatal(err)
+	}
 	removeStaleUpdates()
+	if _, err := os.Stat(former); !os.IsNotExist(err) {
+		t.Error("installer under the former name kept")
+	}
 	if _, err := os.Stat(old); !os.IsNotExist(err) {
 		t.Error("old installer kept")
 	}

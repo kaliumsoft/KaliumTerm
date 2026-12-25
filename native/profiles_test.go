@@ -12,8 +12,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kyroterm/putty"
-	"kyroterm/storage"
+	"kaliumterm/putty"
+	"kaliumterm/storage"
 )
 
 func TestSavedConnectionAndForward(t *testing.T) {
@@ -185,7 +185,7 @@ func TestRemoveStaleKnownHostsFiles(t *testing.T) {
 	for _, name := range []string{"TMP", "TEMP", "TMPDIR"} {
 		t.Setenv(name, dir)
 	}
-	old, fresh, other := filepath.Join(dir, "kyroterm-known-hosts-1"), filepath.Join(dir, "kyroterm-known-hosts-2"), filepath.Join(dir, "other")
+	old, fresh, other := filepath.Join(dir, "kaliumterm-known-hosts-1"), filepath.Join(dir, "kaliumterm-known-hosts-2"), filepath.Join(dir, "other")
 	for _, path := range []string{old, fresh, other} {
 		if err := os.WriteFile(path, nil, 0o600); err != nil {
 			t.Fatal(err)

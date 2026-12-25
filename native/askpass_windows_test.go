@@ -12,7 +12,7 @@ import (
 // subsystem, as released, still answers OpenSSH's askpass prompts on its
 // redirected standard output.
 func TestAskpassFromGUIExecutable(t *testing.T) {
-	exe := filepath.Join(t.TempDir(), "kyroterm-askpass.exe")
+	exe := filepath.Join(t.TempDir(), "kaliumterm-askpass.exe")
 	build := exec.Command("go", "build", "-ldflags=-H=windowsgui", "-o", exe, "..")
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, output)

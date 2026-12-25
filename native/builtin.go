@@ -14,9 +14,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"kyroterm/credential"
-	tr "kyroterm/internal/sshtransport"
-	"kyroterm/internal/sshtransport/builtin"
+	"kaliumterm/credential"
+	tr "kaliumterm/internal/sshtransport"
+	"kaliumterm/internal/sshtransport/builtin"
 )
 
 type builtinPrompt func(context.Context, string, bool) (string, bool)

@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"kyroterm/storage"
+	"kaliumterm/storage"
 )
 
 func TestDeleteWithoutSecretTool(t *testing.T) {

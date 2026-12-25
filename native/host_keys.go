@@ -2,7 +2,7 @@ package native
 
 import (
 	"context"
-	"kyroterm/storage"
+	"kaliumterm/storage"
 	"maps"
 	"strconv"
 	"strings"
@@ -19,7 +19,7 @@ type hostKeyRequest struct {
 	problem hostKeyProblem
 	options sessionOptions // what the connection was made with
 	retry   func()         // connects again once the key is saved
-	// saved is set when KyroTerm has keys saved for the host.
+	// saved is set when KaliumTerm has keys saved for the host.
 	saved bool
 }
 
@@ -91,7 +91,7 @@ func (a *nativeApp) raiseHostKey(shown func() *ui.Signal[*hostKeyRequest], r *ho
 func (a *nativeApp) hostKeyDialog(shown *ui.Signal[*hostKeyRequest]) {
 	ui.DialogFor(shown, func(r *hostKeyRequest, panel ui.Element) {
 		title := "Unknown host key for " + r.name()
-		message := "KyroTerm has no saved key for this host, so the connection was refused. " +
+		message := "KaliumTerm has no saved key for this host, so the connection was refused. " +
 			"Compare these fingerprints with the ones the server's administrator gives you before trusting them."
 		if r.problem.Changed {
 			title = "The host key for " + r.name() + " has changed"

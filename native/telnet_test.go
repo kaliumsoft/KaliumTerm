@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"kyroterm/storage"
+	"kaliumterm/storage"
 )
 
 func TestTelnetNegotiation(t *testing.T) {

@@ -56,7 +56,7 @@ func writeNativeCredential(service, id, value string) error {
 	if len(value) >= 8192 || strings.ContainsRune(value, 0) {
 		return errors.New("credential exceeds secret-tool input limits")
 	}
-	args := append([]string{"store", "--label=KyroTerm", "--"}, attributes...)
+	args := append([]string{"store", "--label=KaliumTerm", "--"}, attributes...)
 	// Match the application attribute on items made by earlier versions when replacing them.
 	_, err := secretTool(append(args, "application", "rust-keyring"), value)
 	return err

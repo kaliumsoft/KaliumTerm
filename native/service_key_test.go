@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"kyroterm/storage"
+	"kaliumterm/storage"
 )
 
 func TestReplacedKeyUpdatesPublicKey(t *testing.T) {

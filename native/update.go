@@ -20,7 +20,7 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"kyroterm/storage"
+	"kaliumterm/storage"
 )
 
 var stableTag = regexp.MustCompile(`^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
@@ -42,25 +42,25 @@ func newerRelease(tag, current string) bool {
 }
 
 func updateAsset(platform, arch, exe, home string) (name, kind string) {
-	base := "kyroterm-" + platform + "-" + arch
+	base := "kaliumterm-" + platform + "-" + arch
 	dir := filepath.Dir(exe)
 	switch platform {
 	case "darwin":
-		base = "kyroterm-macos-" + arch
+		base = "kaliumterm-macos-" + arch
 		if strings.HasSuffix(filepath.ToSlash(dir), ".app/Contents/MacOS") {
 			return base + ".dmg", "disk image"
 		}
 	case "windows":
-		if _, err := os.Stat(filepath.Join(dir, "Uninstall.exe")); err == nil && strings.EqualFold(filepath.Base(exe), "kyroterm.exe") {
-			if _, err := os.Stat(filepath.Join(dir, "KyroTerm-LICENSE.txt")); err == nil {
+		if _, err := os.Stat(filepath.Join(dir, "Uninstall.exe")); err == nil && strings.EqualFold(filepath.Base(exe), "kaliumterm.exe") {
+			if _, err := os.Stat(filepath.Join(dir, "KaliumTerm-LICENSE.txt")); err == nil {
 				return base + "-setup.exe", "Windows installer"
 			}
 		}
 		base += ".exe"
 	case "linux":
 		for _, prefix := range []string{"/usr/local", filepath.Join(home, ".local")} {
-			if exe == filepath.Join(prefix, "bin", "kyroterm") {
-				if _, err := os.Stat(filepath.Join(prefix, "share/doc/kyroterm/KyroTerm-LICENSE.txt")); err == nil {
+			if exe == filepath.Join(prefix, "bin", "kaliumterm") {
+				if _, err := os.Stat(filepath.Join(prefix, "share/doc/kaliumterm/KaliumTerm-LICENSE.txt")); err == nil {
 					if prefix == "/usr/local" {
 						return base + "-install.sh", "system installer"
 					}
@@ -83,8 +83,8 @@ type githubRelease struct {
 }
 
 var (
-	releaseAPI   = "https://api.github.com/repos/kaliumsoft/KyroTerm/releases/latest"
-	downloadBase = "https://github.com/kaliumsoft/KyroTerm/releases/download/"
+	releaseAPI   = "https://api.github.com/repos/kaliumsoft/KaliumTerm/releases/latest"
+	downloadBase = "https://github.com/kaliumsoft/KaliumTerm/releases/download/"
 	// updateClient is replaced in tests.
 	updateClient = http.DefaultClient
 
@@ -149,7 +149,7 @@ func checkUpdate(ctx context.Context, win *mygo.Window, store *storage.Store, ma
 	defer checking.Store(false)
 	say := func(msg string) {
 		if manual {
-			mygo.Dialog.Message(mygo.MessageOptions{Parent: win, Title: "KyroTerm update", Message: msg})
+			mygo.Dialog.Message(mygo.MessageOptions{Parent: win, Title: "KaliumTerm update", Message: msg})
 		}
 	}
 	if !stableTag.MatchString(appVersion) {
@@ -161,7 +161,7 @@ func checkUpdate(ctx context.Context, win *mygo.Window, store *storage.Store, ma
 		exe, err = filepath.EvalSymlinks(exe)
 	}
 	if err != nil {
-		say("Could not locate the KyroTerm executable: " + err.Error())
+		say("Could not locate the KaliumTerm executable: " + err.Error())
 		return
 	}
 	home, _ := os.UserHomeDir()
@@ -169,10 +169,10 @@ func checkUpdate(ctx context.Context, win *mygo.Window, store *storage.Store, ma
 	release, asset, err := findUpdate(ctx, name)
 	switch {
 	case errors.Is(err, errUpToDate):
-		say("KyroTerm " + appVersion + " is up to date.")
+		say("KaliumTerm " + appVersion + " is up to date.")
 		return
 	case errors.Is(err, errNoAsset):
-		say("KyroTerm " + release.Tag + " is available, but has no verified download for this build.")
+		say("KaliumTerm " + release.Tag + " is available, but has no verified download for this build.")
 		return
 	case err != nil:
 		say("Could not check for updates: " + err.Error())
@@ -184,13 +184,13 @@ func checkUpdate(ctx context.Context, win *mygo.Window, store *storage.Store, ma
 	detail := "Download and run the " + kind + "?"
 	switch kind {
 	case "standalone binary":
-		detail = "Replace " + exe + "? Restart KyroTerm when ready to use the update."
+		detail = "Replace " + exe + "? Restart KaliumTerm when ready to use the update."
 	case "disk image":
-		detail = "Download and open the disk image? Quit KyroTerm before dragging the app to Applications."
+		detail = "Download and open the disk image? Quit KaliumTerm before dragging the app to Applications."
 	case "Windows installer":
-		detail = "Download and launch setup? Close KyroTerm before continuing in setup."
+		detail = "Download and launch setup? Close KaliumTerm before continuing in setup."
 	}
-	answer, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: win, Title: "KyroTerm update", Message: "KyroTerm " + release.Tag + " is available (current " + appVersion + ").", Detail: detail, Buttons: []string{"Later", "Skip this version", "Update"}})
+	answer, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: win, Title: "KaliumTerm update", Message: "KaliumTerm " + release.Tag + " is available (current " + appVersion + ").", Detail: detail, Buttons: []string{"Later", "Skip this version", "Update"}})
 	if err != nil {
 		return
 	}
@@ -208,9 +208,9 @@ func checkUpdate(ctx context.Context, win *mygo.Window, store *storage.Store, ma
 	}
 	msg, err := installUpdate(ctx, release.Tag, asset, exe, kind)
 	if err != nil {
-		mygo.Dialog.Error("KyroTerm update failed", err.Error())
+		mygo.Dialog.Error("KaliumTerm update failed", err.Error())
 	} else if msg != "" {
-		mygo.Dialog.Message(mygo.MessageOptions{Parent: win, Title: "KyroTerm update", Message: msg})
+		mygo.Dialog.Message(mygo.MessageOptions{Parent: win, Title: "KaliumTerm update", Message: msg})
 	}
 }
 
@@ -219,8 +219,9 @@ func checkUpdate(ctx context.Context, win *mygo.Window, store *storage.Store, ma
 // also deletes installers a day old, as the Windows one ends the program
 // before it can.
 func removeStaleUpdates() {
-	dirs, _ := filepath.Glob(filepath.Join(os.TempDir(), "kyroterm-update-*"))
-	for _, dir := range dirs {
+	dirs, _ := filepath.Glob(filepath.Join(os.TempDir(), "kaliumterm-update-*"))
+	old, _ := filepath.Glob(filepath.Join(os.TempDir(), "kyroterm-update-*")) // from before the rename
+	for _, dir := range append(dirs, old...) {
 		if info, err := os.Lstat(dir); err == nil && info.IsDir() && time.Since(info.ModTime()) > 24*time.Hour {
 			_ = os.RemoveAll(dir)
 		}
@@ -232,14 +233,15 @@ func removeStaleUpdates() {
 	dir := filepath.Dir(exe)
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), ".kyroterm-") && strings.HasSuffix(e.Name(), ".previous") {
+		// KyroTerm's updater leaves its own behind, under the former name.
+		if (strings.HasPrefix(e.Name(), ".kaliumterm-") || strings.HasPrefix(e.Name(), ".kyroterm-")) && strings.HasSuffix(e.Name(), ".previous") {
 			_ = os.Remove(filepath.Join(dir, e.Name()))
 		}
 	}
 }
 
 func stageUpdate(dir string, src io.Reader, asset releaseAsset) (string, error) {
-	file, err := os.CreateTemp(dir, ".kyroterm-*"+filepath.Ext(asset.Name))
+	file, err := os.CreateTemp(dir, ".kaliumterm-*"+filepath.Ext(asset.Name))
 	if err != nil {
 		return "", err
 	}
@@ -275,7 +277,7 @@ func installUpdate(ctx context.Context, tag string, asset releaseAsset, exe, kin
 	dir := filepath.Dir(exe)
 	if kind != "standalone binary" {
 		var err error
-		dir, err = os.MkdirTemp("", "kyroterm-update-")
+		dir, err = os.MkdirTemp("", "kaliumterm-update-")
 		if err != nil {
 			return "", err
 		}
@@ -328,5 +330,5 @@ func installUpdate(ctx context.Context, tag string, asset releaseAsset, exe, kin
 			return "", nil
 		}
 	}
-	return "KyroTerm " + tag + " installed. Restart when ready.", nil
+	return "KaliumTerm " + tag + " installed. Restart when ready.", nil
 }

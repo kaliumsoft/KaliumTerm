@@ -144,8 +144,32 @@ func TestStoreKeyPathAndSessionLogLimit(t *testing.T) {
 }
 
 func TestMoveLegacyStoreDir(t *testing.T) {
+	for _, name := range []string{"kyroterm", "kryoterm"} {
+		t.Run(name, func(t *testing.T) { testMoveLegacyStoreDir(t, name) })
+	}
+}
+
+func TestMoveLegacyStoreDirPrefersKyroTerm(t *testing.T) {
 	base := t.TempDir()
-	legacy, dir := filepath.Join(base, "kryoterm"), filepath.Join(base, "kyroterm")
+	for _, name := range []string{"kyroterm", "kryoterm"} {
+		if err := os.MkdirAll(filepath.Join(base, name, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := filepath.Join(base, "kaliumterm")
+	if err := moveLegacyStoreDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{filepath.Join(dir, "kyroterm"), filepath.Join(base, "kryoterm", "kryoterm")} {
+		if _, err := os.Stat(path); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+func testMoveLegacyStoreDir(t *testing.T, name string) {
+	base := t.TempDir()
+	legacy, dir := filepath.Join(base, name), filepath.Join(base, "kaliumterm")
 	if err := moveLegacyStoreDir(dir); err != nil {
 		t.Fatalf("move with no legacy folder: %v", err)
 	}
@@ -327,7 +351,7 @@ func TestImportSSHConfigKeepsSharedSettings(t *testing.T) {
 
 func TestLegacyMigrationKeepsFileAtDestination(t *testing.T) {
 	base := t.TempDir()
-	dir := filepath.Join(base, "kyroterm")
+	dir := filepath.Join(base, "kaliumterm")
 	if err := os.WriteFile(dir, []byte("mine"), 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -273,7 +273,7 @@ func TestFileSessionShowsWhySSHFailed(t *testing.T) {
 // A lost connection can leave the old file set aside; later uploads work,
 // and a file that exists only there is kept.
 func TestUploadOverLeftoverBackup(t *testing.T) {
-	const name, backup = "/app.conf", "/app.conf.kyroterm.part.old"
+	const name, backup = "/app.conf", "/app.conf.kaliumterm.part.old"
 	for _, posix := range []bool{false, true} {
 		c, server := startFakeSFTPWith(t, &fakeSFTPServer{posix: posix, maxRead: sftpChunkSize})
 		if c.posixRename != posix {

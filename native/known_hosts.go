@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"kyroterm/console"
-	"kyroterm/storage"
+	"kaliumterm/console"
+	"kaliumterm/storage"
 )
 
 // sshPathOption writes path for an ssh option value in quotes, which
@@ -26,8 +26,8 @@ func sshPathOption(path string) string {
 }
 
 // knownHostsArgs are the ssh arguments that check the server's key against
-// KyroTerm's known hosts, in the file path ("" without any), and also the
-// user's unless KyroTerm knows the server.
+// KaliumTerm's known hosts, in the file path ("" without any), and also the
+// user's unless KaliumTerm knows the server.
 func (options sessionOptions) knownHostsArgs(path string) []string {
 	if options.saveKeyTo != "" {
 		return []string{"-o", "GlobalKnownHostsFile=none", "-o", "UserKnownHostsFile=\"" + sshPathOption(options.saveKeyTo) + "\""}

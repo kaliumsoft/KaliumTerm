@@ -10,7 +10,7 @@ import (
 	"regexp"
 	"sync"
 
-	"kyroterm/storage"
+	"kaliumterm/storage"
 )
 
 // hostOS is an operating system a host's icon can show.
