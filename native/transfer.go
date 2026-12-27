@@ -316,6 +316,13 @@ func (j *transferJob) copy(ctx context.Context, n *transferNode, dir string) (do
 		if now.Size != n.Size || now.Modified != n.Modified {
 			return false, fmt.Errorf("%s changed while it was copied, so it was not deleted", n.path)
 		}
+		got, err := j.to.lstat(target)
+		if err != nil {
+			return false, fmt.Errorf("the copy of %s could not be checked, so it was not deleted: %w", n.path, err)
+		}
+		if !got.isFile() || got.Size != now.Size {
+			return false, fmt.Errorf("the copy of %s is not the same size, so it was not deleted", n.path)
+		}
 	}
 	if err := j.from.remove(n.path, n.IsDir); err != nil {
 		return false, fmt.Errorf("copied, but could not delete %s: %w", n.path, err)

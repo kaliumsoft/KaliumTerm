@@ -175,7 +175,7 @@ func encodeInput(latin1 bool, text []byte) []byte {
 
 func (c *sessionConn) Write(p []byte) (int, error) {
 	c.mu.Lock()
-	closed := c.closed
+	closed, ended := c.closed, c.eof
 	c.mu.Unlock()
 	if closed {
 		return 0, io.ErrClosedPipe
@@ -185,6 +185,10 @@ func (c *sessionConn) Write(p []byte) (int, error) {
 	}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
+	if !ended {
+		// Queued first, so that a session slow to take it delays no other.
+		c.s.copyKeys(p)
+	}
 	text := p
 	if c.latin1 {
 		text = append(c.partial, p...)

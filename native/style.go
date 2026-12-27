@@ -258,10 +258,12 @@ func (p terminalPrefs) options(conn io.ReadWriteCloser) terminal.Options {
 	return options
 }
 
-// keepNonWebLink is the terminal's OpenLink: a Ctrl+click (Command+click on
-// macOS) opens a link in the browser only when it is an http or https URL.
-// It reports the others handled, so that a link a remote program prints,
-// as a file: or ms-settings: one, opens nothing.
+// keepNonWebLink tells the terminal's OpenLink that a Ctrl+click
+// (Command+click on macOS) opens a link in the browser only when it is an
+// http or https URL. It reports the others handled, so that a link a remote
+// program prints, as a file: or ms-settings: one, opens nothing with the
+// system. A file path or file: link may still be
+// offered for download.
 func keepNonWebLink(link string) bool {
 	u, err := url.Parse(link)
 	return err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == ""

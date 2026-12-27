@@ -41,14 +41,11 @@ func (a *nativeApp) splitCandidates() []*tab {
 func (a *nativeApp) placeSplit(id string) {
 	req := a.splitReq
 	a.splitReq = nil
-	if req == nil || a.tab(req.beside) == nil || req.beside == id {
+	if req == nil {
 		a.show(id)
 		return
 	}
-	a.active.Set(req.beside)
-	a.split.Set(id)
-	a.orientation.Set(req.orientation)
-	a.ratio.Set(50)
+	a.placeBeside(req.beside, id, req.orientation == "vertical", false)
 }
 
 // placeNew shows a session just opened: in the pending split if a split

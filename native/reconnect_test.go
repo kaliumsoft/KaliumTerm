@@ -158,8 +158,13 @@ func TestReconnectKeepsSplit(t *testing.T) {
 	}
 	tt.Frame()
 	first, second := tabs[0], tabs[1]
-	a.update(func() { a.active.Set(first.id); a.split.Set(second.id) })
+	a.update(func() {
+		a.show(first.id)
+		a.placeBeside(first.id, second.id, false, false)
+		a.show(first.id)
+	})
 	tt.Frame()
+	tree := a.tree(first.id)
 	ended := first.info.ID
 	if err := first.s.writeInput([]byte("exit\r")); err != nil {
 		t.Fatal(err)
@@ -167,8 +172,8 @@ func TestReconnectKeepsSplit(t *testing.T) {
 	waitFor(t, tt, "the end of the session", func() bool { return first.closed.Peek() })
 	a.update(func() { a.reconnect(first, func() {}) })
 	waitFor(t, tt, "the new session", func() bool { return first.info.ID != ended && !first.closed.Peek() })
-	if a.active.Peek() != first.id || a.split.Peek() != second.id || len(a.tabs.Peek()) != 2 || a.tabs.Peek()[0] != first {
-		t.Fatalf("active %q, split %q, tabs %v", a.active.Peek(), a.split.Peek(), a.tabs.Peek())
+	if a.active.Peek() != first.id || a.tree(first.id) != tree || !a.visible(second.id) || len(a.tabs.Peek()) != 2 || a.tabs.Peek()[0] != first {
+		t.Fatalf("active %q, layouts %v, tabs %v", a.active.Peek(), a.layouts.Peek(), a.tabs.Peek())
 	}
 	for _, tab := range tabs {
 		_ = w.closeSession(tab.info.ID)

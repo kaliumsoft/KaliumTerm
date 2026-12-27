@@ -42,11 +42,14 @@ type filesWindow struct {
 	hostKey *ui.Signal[*hostKeyRequest]
 
 	jobs     []*transferJob // waiting to run
+	pending  []func()       // run once the host's side has listed
+	held     []func()       // pending while a question's answer may retry
 	busy     *ui.Signal[bool]
 	queued   *ui.Signal[int]
 	progress *ui.Signal[transferProgress]
 	kind     *ui.Signal[transferKind]
 	result   *ui.Signal[string]
+	dest     string // where the running job copies or moves to
 	stopJob  context.CancelFunc
 	idle     chan struct{} // closed once the running job ended; nil without one
 }
@@ -58,6 +61,7 @@ type filePrompt struct {
 	asks           bool
 	secret         bool // what it asks for is a password
 	name           string
+	lines          []textLine // a message with paths, instead of message
 	buttons        []fileButton
 	canceled       func()
 }
@@ -72,6 +76,7 @@ type filePane struct {
 	v       *filesWindow
 	label   string
 	files   fileSystem
+	start   string // the folder listed first; "" is the home folder
 	dir     string // the folder entries are of; "" before the first listing
 	path    *ui.Signal[string]
 	entries []sftpEntry
@@ -86,20 +91,21 @@ type filePane struct {
 	generation int
 }
 
-func (a *nativeApp) openFiles(target fileTarget, title string) {
+// openFiles shows the SFTP window of target, opening it if there is none.
+func (a *nativeApp) openFiles(target fileTarget, title string) *filesWindow {
 	for _, v := range a.group.files {
 		if v.target == target {
 			if v.window != nil {
 				v.window.Show()
 				v.window.Focus()
 			}
-			return
+			return v
 		}
 	}
 	v := a.newFilesWindow(target, title)
 	a.group.files = append(a.group.files, v)
 	if a.win == nil { // no native app, as in tests: the caller shows v.view
-		return
+		return v
 	}
 	v.frame = newWindowFrame(func() *mygo.Window { return v.window })
 	v.window = mygo.NewWindow(framed(mygo.WindowOptions{
@@ -113,6 +119,7 @@ func (a *nativeApp) openFiles(target fileTarget, title string) {
 		}
 	})
 	v.window.OnClosed(func() { a.update(v.closed) })
+	return v
 }
 
 func (a *nativeApp) newFilesWindow(target fileTarget, title string) *filesWindow {
@@ -213,6 +220,11 @@ func (p *filePane) browse(dir, on string) {
 			}
 			if err != nil {
 				p.status.Set(err.Error())
+				if p == p.v.right {
+					// Only the retry of a question below runs these: after
+					// a failure, a later Refresh downloads nothing.
+					p.v.held, p.v.pending = p.v.pending, nil
+				}
 				if errors.Is(err, errSeparate) {
 					p.v.ask(&filePrompt{title: "Open a separate connection?", message: err.Error() + ". Connect again using Built-in SSH?", buttons: []fileButton{{label: "Connect separately", run: func(string) {
 						go func() {
@@ -220,7 +232,7 @@ func (p *filePane) browse(dir, on string) {
 							f.mu.Lock()
 							f.target.SessionID = ""
 							f.mu.Unlock()
-							p.v.post(func() { p.browse(dir, on) })
+							p.v.post(func() { p.retry(dir, on) })
 						}()
 					}}}})
 					return
@@ -228,11 +240,11 @@ func (p *filePane) browse(dir, on string) {
 				var key *hostKeyError
 				if errors.As(err, &key) {
 					if key.options.presentedKey != "" {
-						p.v.hostKey.Set(&hostKeyRequest{problem: key.problem, options: key.options, retry: func() { p.v.post(func() { p.browse(dir, on) }) }})
+						p.v.hostKey.Set(&hostKeyRequest{problem: key.problem, options: key.options, retry: func() { p.v.post(func() { p.retry(dir, on) }) }})
 						return
 					}
 					p.v.a.raiseHostKey(func() *ui.Signal[*hostKeyRequest] { return p.v.hostKey }, &hostKeyRequest{problem: key.problem, options: key.options,
-						retry: func() { p.v.post(func() { p.browse(dir, on) }) }},
+						retry: func() { p.v.post(func() { p.retry(dir, on) }) }},
 						key.options.probe(), func() bool { return p.v.alive && generation == p.generation })
 				}
 				return
@@ -257,8 +269,23 @@ func (p *filePane) browse(dir, on string) {
 				on = ".."
 			}
 			p.point(on)
+			if p == p.v.right {
+				pending := p.v.pending
+				p.v.pending = nil
+				for _, fn := range pending {
+					fn()
+				}
+			}
 		})
 	}()
+}
+
+// retry lists again after the question a failed listing asked was answered.
+func (p *filePane) retry(dir, on string) {
+	if p == p.v.right {
+		p.v.pending, p.v.held = append(p.v.held, p.v.pending...), nil
+	}
+	p.browse(dir, on)
 }
 
 func (p *filePane) refresh() { p.browse(p.dir, p.cursor.Peek()) }
@@ -388,23 +415,63 @@ func (p *filePane) key(k ui.KeyEvent) bool {
 	return true
 }
 
+// place names the computer a pane is on, in a sentence.
+func (p *filePane) place() string {
+	if p == p.v.left {
+		return "this computer"
+	}
+	return plainText(p.v.title)
+}
+
+// shortName cuts the middle of a name longer than n characters.
+func shortName(name string, n int) string {
+	r := []rune(name)
+	if len(r) <= n {
+		return name
+	}
+	return string(r[:n/2]) + "…" + string(r[len(r)-(n-1-n/2):])
+}
+
 // Actions.
 
 type fileAction struct {
 	key   ui.Key
 	label string
 	run   func()
+	to    bool // the label goes on to say where the other pane is
+}
+
+// toLabel is label with the computer of the pane across from p.
+func toLabel(label string, p *filePane) string {
+	return label + " to " + shortName(p.other().place(), 20)
+}
+
+func (v *filesWindow) button(action fileAction) {
+	if !action.to {
+		ui.Button(action.label).OnClick(action.run)
+		return
+	}
+	ui.Button(func() string { return toLabel(action.label, v.active.Get()) }).OnClick(action.run).
+		Tooltip(func() string {
+			to := v.active.Get().other()
+			to.rows.Get() // set by each listing, after dir
+			tip := action.label + " to " + to.place()
+			if to.dir != "" {
+				tip = action.label + " to " + plainText(to.dir) + " on " + to.place()
+			}
+			return tip
+		})
 }
 
 func (v *filesWindow) actions() []fileAction {
 	return []fileAction{
-		{ui.KeyF2, "F2 Rename", v.rename},
-		{ui.KeyF3, "F3 Info", v.info},
-		{ui.KeyF5, "F5 Copy", func() { v.transfer(transferCopy) }},
-		{ui.KeyF6, "F6 Move", func() { v.transfer(transferMove) }},
-		{ui.KeyF7, "F7 New folder", v.newFolder},
-		{ui.KeyF8, "F8 Delete", v.delete},
-		{ui.KeyF10, "F10 Close", v.close},
+		{key: ui.KeyF2, label: "F2 Rename", run: v.rename},
+		{key: ui.KeyF3, label: "F3 Info", run: v.info},
+		{key: ui.KeyF5, label: "F5 Copy", run: func() { v.transfer(transferCopy) }, to: true},
+		{key: ui.KeyF6, label: "F6 Move", run: func() { v.transfer(transferMove) }, to: true},
+		{key: ui.KeyF7, label: "F7 New folder", run: v.newFolder},
+		{key: ui.KeyF8, label: "F8 Delete", run: v.delete},
+		{key: ui.KeyF10, label: "F10 Close", run: v.close},
 	}
 }
 
@@ -466,8 +533,12 @@ func (v *filesWindow) delete() {
 		return
 	}
 	job := &transferJob{kind: transferDelete, from: p.files, fromDir: p.dir, items: items}
-	message := "Delete " + describe(items) + " from " + p.dir + " on " + p.label + "? Folders are deleted with everything in them. This cannot be undone."
-	v.ask(&filePrompt{title: "Delete", message: message, buttons: []fileButton{{label: "Delete", danger: true, run: func(string) { v.start(job) }}}})
+	count, where := "1 item", p.files.join(p.dir, items[0].Name)
+	if len(items) > 1 {
+		count, where = describe(items), p.dir
+	}
+	v.ask(&filePrompt{title: "Delete", lines: []textLine{{text: "Delete " + count + " on " + p.place() + "?"}, {plainText(where), true},
+		{text: "Folders are deleted with everything in them. This cannot be undone."}}, buttons: []fileButton{{label: "Delete", danger: true, run: func(string) { v.start(job) }}}})
 }
 
 func (v *filesWindow) transfer(kind transferKind) {
@@ -485,7 +556,24 @@ func (v *filesWindow) offer(kind transferKind, from fileSystem, dir string, item
 		verb = "Move"
 	}
 	job := &transferJob{kind: kind, from: from, to: to.files, fromDir: dir, toDir: to.dir, items: items, conflict: v.conflict}
-	v.ask(&filePrompt{title: verb, message: verb + " " + describe(items) + " to " + to.dir + " on " + to.label + "?",
+	source := to.other() // the two sides are this computer and the host
+	fromPath, toPath := from.join(dir, items[0].Name), to.files.join(to.dir, items[0].Name)
+	if len(items) > 1 {
+		fromPath, toPath = dir, to.dir
+	}
+	lines := []textLine{{text: "From " + source.place() + ":"}, {plainText(fromPath), true}}
+	if len(items) > 1 {
+		lines = append(lines, textLine{text: describe(items)})
+	}
+	lines = append(lines, textLine{text: "To " + to.place() + ":"}, textLine{plainText(toPath), true})
+	if kind == transferMove {
+		what := "It"
+		if len(items) > 1 {
+			what = "They"
+		}
+		lines = append(lines, textLine{text: what + " will be deleted from " + source.place() + " after the copy finishes."})
+	}
+	v.ask(&filePrompt{title: verb + " to " + shortName(to.place(), 40), lines: lines,
 		buttons: []fileButton{{label: verb, run: func(string) { v.start(job) }}}})
 }
 
@@ -543,8 +631,8 @@ func (p *filePane) menu(m *ui.Menu, e sftpEntry, _ int) {
 		m.Item("Open").OnClick(func() { p.open(e) })
 	}
 	if e.Name != ".." {
-		m.Item("Copy to other pane…").OnClick(func() { v.transfer(transferCopy) })
-		m.Item("Move to other pane…").OnClick(func() { v.transfer(transferMove) })
+		m.Item(toLabel("Copy", p) + "…").OnClick(func() { v.transfer(transferCopy) })
+		m.Item(toLabel("Move", p) + "…").OnClick(func() { v.transfer(transferMove) })
 		m.Separator()
 		m.Item("Rename…").OnClick(v.rename)
 		m.Item("Delete…").OnClick(v.delete)
@@ -606,7 +694,7 @@ func (v *filesWindow) conflict(ctx context.Context, name string) (conflictAnswer
 		if ctx.Err() != nil {
 			return
 		}
-		v.ask(&filePrompt{title: "File exists", message: name + " already exists.", canceled: func() { answers <- nil },
+		v.ask(&filePrompt{title: "File exists", lines: []textLine{{text: "This already exists on " + v.dest + ":"}, {plainText(name), true}}, canceled: func() { answers <- nil },
 			buttons: []fileButton{button("Skip", conflictAnswer{}), button("Skip all", conflictAnswer{all: true}),
 				button("Overwrite", conflictAnswer{overwrite: true}), button("Overwrite all", conflictAnswer{overwrite: true, all: true})}})
 	})
@@ -683,6 +771,14 @@ func (v *filesWindow) next() {
 	ctx, stop := context.WithCancel(v.ctx)
 	v.stopJob = stop
 	v.kind.Set(job.kind)
+	v.dest = ""
+	if job.to != nil {
+		v.dest = v.right.place()
+		if _, local := job.to.(localFiles); local {
+			v.dest = v.left.place()
+		}
+	}
+	dest := v.dest
 	v.progress.Set(transferProgress{})
 	v.result.Set("")
 	v.busy.Set(true)
@@ -694,7 +790,7 @@ func (v *filesWindow) next() {
 		stop()
 		close(idle)
 		v.post(func() {
-			v.result.Set(transferResult(job, err))
+			v.result.Set(transferResult(job, dest, err))
 			for _, p := range []*filePane{v.left, v.right} {
 				if p.dir != "" {
 					p.refresh()
@@ -705,8 +801,11 @@ func (v *filesWindow) next() {
 	}()
 }
 
-func transferResult(job *transferJob, err error) string {
+func transferResult(job *transferJob, dest string, err error) string {
 	done := string(job.kind)
+	if dest != "" {
+		done += " to " + dest
+	}
 	switch {
 	case errors.Is(err, context.Canceled):
 		return done + " was canceled. Finished files were kept."
@@ -774,7 +873,7 @@ func (v *filesWindow) view() {
 		v.transferBar()
 		ui.Row().Style(toolbarStyle, s.Padding(0, 8, 8, 8)).Children(func() {
 			for _, action := range actions {
-				ui.Button(action.label).OnClick(action.run)
+				v.button(action)
 			}
 			ui.Button("Refresh").OnClick(func() { v.active.Peek().refresh() })
 		})
@@ -782,7 +881,7 @@ func (v *filesWindow) view() {
 	v.promptDialog()
 	v.a.hostKeyDialog(v.hostKey)
 	v.c.Post(func() {
-		v.left.browse("", "")
+		v.left.browse(v.left.start, "")
 		v.right.browse("", "")
 		v.left.table.Rows.Focus()
 	})
@@ -804,7 +903,11 @@ func (p *filePane) view() {
 		pane.OnFileDragOver(over.Set).OnFileDrop(p.dropped)
 	}
 	pane.Children(func() {
-		ui.Text(p.label).Style(paneTitle, s.Grow(0))
+		heading := p.label
+		if p == v.right {
+			heading = "Server: " + plainText(p.label)
+		}
+		ui.Text(heading).Style(paneTitle, s.Grow(0))
 		ui.TextInput(p.path).OnSubmit(func() { p.browse(strings.TrimSpace(p.path.Peek()), "") }).Label("Folder on " + p.label)
 		table := ui.Table(p.rows, func(e sftpEntry) string { return e.Name }, fileColumns, p.cell).
 			Sort(p.order).Select(p.cursor).OnActivate(p.open).RowHeight(26).
@@ -883,7 +986,11 @@ func (v *filesWindow) transferBar() {
 					return v.result.Get()
 				}
 				p := v.progress.Get()
-				text := fmt.Sprintf("%s %s · %d/%d files", v.kind.Get(), p.Name, p.Files, p.Total)
+				what := p.Name
+				if v.dest != "" {
+					what += " to " + shortName(v.dest, 40)
+				}
+				text := fmt.Sprintf("%s %s · %d/%d files", v.kind.Get(), what, p.Files, p.Total)
 				if p.Size > 0 {
 					text += " · " + fileSize(p.Bytes) + " of " + fileSize(p.Size)
 				}
@@ -938,7 +1045,11 @@ func (v *filesWindow) promptDialog() {
 			b.run(text)
 		}
 		ui.Text(p.title).Style(titleStyle)
-		ui.Text(p.message)
+		if p.lines != nil {
+			messageLines(p.lines)
+		} else {
+			ui.Text(p.message)
+		}
 		if p.asks {
 			ui.TextInput(v.answer).Password(p.secret).OnSubmit(func() { answer(p.buttons[0]) }).Label(p.message).Focus()
 		}

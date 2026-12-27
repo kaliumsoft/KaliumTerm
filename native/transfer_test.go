@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"kaliumterm/storage"
@@ -286,7 +287,7 @@ func TestFilesWindow(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyF5)
 	tt.Frame()
-	if !tt.HasText("Copy 2 items to / on box?") {
+	if !tt.HasText("From this computer:") || !tt.HasText(dir) || !tt.HasText("2 items") || !tt.HasText("To box:") {
 		t.Fatalf("no copy question: %q", tt.Texts())
 	}
 	click("Copy")
@@ -327,7 +328,7 @@ func TestFilesWindow(t *testing.T) {
 		return at
 	}
 	tt.RightClickAt(cell("b.txt"))
-	if menu := strings.Join(tt.Menu(), ","); !strings.Contains(menu, "Copy to other pane") || strings.Contains(menu, "Open") {
+	if menu := strings.Join(tt.Menu(), ","); !strings.Contains(menu, "Copy to box…") || strings.Contains(menu, "Open") {
 		t.Fatalf("menu %q", menu)
 	}
 	if err := tt.ChooseMenuItem("File info"); err != nil {
@@ -346,7 +347,7 @@ func TestFilesWindow(t *testing.T) {
 	right := cell("Files on box")
 	tt.Drag(cell("b.txt"), right)
 	tt.Frame()
-	if !tt.HasText("Copy 2 items to / on box?") {
+	if !tt.HasText("From this computer:") || !tt.HasText(dir) || !tt.HasText("2 items") || !tt.HasText("To box:") {
 		t.Fatalf("no question after a drag: %q", tt.Texts())
 	}
 	click("Cancel")
@@ -492,5 +493,179 @@ func TestTransferWithOpenSSH(t *testing.T) {
 	}
 	if left, _ := os.ReadDir(far); len(left) != 0 {
 		t.Fatalf("left after deleting: %v", left)
+	}
+}
+
+// filesTest is a shown SFTP window on a fake server, with a temporary home.
+func filesTest(t *testing.T, title string, width float32) (*filesWindow, *ui.Tester, *fakeSFTPServer, string) {
+	t.Helper()
+	store, err := storage.OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newNativeApp(&workspace{ctx: t.Context(), sessions: make(map[string]*session), store: store}, errNoTerminal)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	writeFile(t, filepath.Join(home, "report.pdf"), "report", 0o644)
+	writeFile(t, filepath.Join(home, "two.txt"), "two", 0o644)
+	remote, server := fakeRemote(t)
+	server.files["/index.html"] = []byte("page")
+	remote.w, remote.target = a.w, fileTarget{Host: "gone"} // no second connection
+	v := a.newFilesWindow(fileTarget{Destination: "box.test"}, title)
+	v.session, v.right.files = remote, remote
+	tt := ui.NewTester(v.view, width, 700)
+	t.Cleanup(tt.Close)
+	waitFrames(t, tt, "listings", func() bool { return v.left.dir != "" && v.right.dir != "" })
+	tt.Frame()
+	return v, tt, server, home
+}
+
+func TestTransferLabels(t *testing.T) {
+	v, tt, _, _ := filesTest(t, "web-01", 1100)
+	if !tt.HasText("Server: web-01") || !tt.HasText("This computer") {
+		t.Fatalf("headings: %q", tt.Texts())
+	}
+	for _, c := range []struct {
+		pane *filePane
+		to   string
+	}{{v.left, "web-01"}, {v.right, "this computer"}, {v.left, "web-01"}} {
+		if v.active.Peek() != c.pane {
+			tt.Key(0, ui.KeyTab)
+			tt.Frame()
+			tt.Frame()
+		}
+		for _, label := range []string{"F5 Copy to " + c.to, "F6 Move to " + c.to} {
+			if _, ok := tt.Find(label); !ok {
+				t.Errorf("no button %q: %q", label, tt.Texts())
+			}
+		}
+		name := "report.pdf"
+		if c.pane == v.right {
+			name = "index.html"
+		}
+		at, ok := tt.Find(name)
+		if !ok {
+			t.Fatalf("%s is not shown", name)
+		}
+		tt.RightClickAt(at.Center())
+		menu := strings.Join(tt.Menu(), ",")
+		if !strings.Contains(menu, "Copy to "+c.to+"…") || !strings.Contains(menu, "Move to "+c.to+"…") {
+			t.Errorf("menu %q", menu)
+		}
+		if err := tt.ChooseMenuItem("File info"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if err := tt.Click("Close"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Advance(time.Second)
+		c.pane.table.Rows.Focus()
+		tt.Frame()
+	}
+	if got := shortName("a-very-long-server-name.example.internal", 20); got != "a-very-lon….internal" || len([]rune(got)) != 20 {
+		t.Errorf("shortened to %q", got)
+	}
+}
+
+func TestTransferQuestion(t *testing.T) {
+	v, tt, _, home := filesTest(t, "www-01", 1100)
+	report := filepath.Join(home, "report.pdf")
+	one := itemsOf(t, localFiles{}, home, "report.pdf")
+	two := itemsOf(t, localFiles{}, home, "report.pdf", "two.txt")
+	page := itemsOf(t, v.session, "/", "index.html")
+	for name, c := range map[string]struct {
+		kind           transferKind
+		up             bool
+		items          []sftpEntry
+		title, message string
+	}{
+		"copy up": {transferCopy, true, one, "Copy to www-01",
+			"From this computer:\n" + report + "\nTo www-01:\n/report.pdf"},
+		"copy down": {transferCopy, false, page, "Copy to this computer",
+			"From www-01:\n/index.html\nTo this computer:\n" + filepath.Join(home, "index.html")},
+		"several": {transferCopy, true, two, "Copy to www-01",
+			"From this computer:\n" + home + "\n2 items\nTo www-01:\n/"},
+		"move": {transferMove, true, one, "Move to www-01",
+			"From this computer:\n" + report + "\nTo www-01:\n/report.pdf\nIt will be deleted from this computer after the copy finishes."},
+		"move several": {transferMove, true, two, "Move to www-01",
+			"From this computer:\n" + home + "\n2 items\nTo www-01:\n/\nThey will be deleted from this computer after the copy finishes."},
+		"move down": {transferMove, false, page, "Move to this computer",
+			"From www-01:\n/index.html\nTo this computer:\n" + filepath.Join(home, "index.html") + "\nIt will be deleted from www-01 after the copy finishes."},
+	} {
+		if c.up {
+			v.offer(c.kind, v.left.files, v.left.dir, c.items, v.right)
+		} else {
+			v.offer(c.kind, v.right.files, v.right.dir, c.items, v.left)
+		}
+		p := v.prompt.Peek()
+		if p == nil || p.title != c.title || joinLines(p.lines) != c.message || p.buttons[0].label != strings.Fields(c.title)[0] {
+			t.Errorf("%s: %+v", name, p)
+		}
+		v.prompt.Set(nil)
+		tt.Frame()
+	}
+}
+
+func TestMoveKeepsSourceWhenCopyIsShort(t *testing.T) {
+	remote, server := fakeRemote(t)
+	dir := t.TempDir()
+	move := func(from, to fileSystem, fromDir, toDir, name string) {
+		t.Helper()
+		job := &transferJob{kind: transferMove, from: from, to: to, fromDir: fromDir, toDir: toDir, items: itemsOf(t, from, fromDir, name)}
+		err := job.run(t.Context())
+		if err == nil || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), "so it was not deleted") {
+			t.Fatalf("move of %s: %v", name, err)
+		}
+	}
+	writeFile(t, filepath.Join(dir, "up.txt"), "upload", 0o644)
+	server.missize["/up.txt"] = -1 // the host kept less than was sent
+	move(localFiles{}, remote, dir, "/", "up.txt")
+	if _, err := os.Stat(filepath.Join(dir, "up.txt")); err != nil {
+		t.Fatal("the source of the upload was deleted")
+	}
+
+	server.mu.Lock()
+	server.files["/down.txt"] = []byte("download")
+	server.missize["/down.txt"] = 3 // the host sends less than the file's size
+	server.mu.Unlock()
+	move(remote, localFiles{}, "/", dir, "down.txt")
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	if string(server.files["/down.txt"]) != "download" {
+		t.Fatal("the source of the download was deleted")
+	}
+}
+
+func joinLines(lines []textLine) string {
+	var out []string
+	for _, l := range lines {
+		out = append(out, l.text)
+	}
+	return strings.Join(out, "\n")
+}
+
+// Three words, each over half a line: a sentence puts one on each, a path
+// fills the lines, and neither is hyphenated.
+func TestMessageLinesWrap(t *testing.T) {
+	word := strings.Repeat("n", 20)
+	sentence, path := word+" "+word+" "+word, "/"+word+" "+word+" "+word
+	tt := ui.NewTester(func() {
+		ui.Box().Style(s.Width(300), s.Direction(s.Vertical)).Children(func() {
+			messageLines([]textLine{{text: "one"}, {text: sentence}, {path, true}})
+		})
+	}, 400, 400)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+	height := func(text string) float32 {
+		r, ok := tt.Find(text)
+		if !ok {
+			t.Fatalf("%q is not shown", text)
+		}
+		return r.H
+	}
+	if line := height("one"); height(sentence) < 2.5*line || height(path) > 2.5*line {
+		t.Fatalf("line %v, sentence %v, path %v", line, height(sentence), height(path))
 	}
 }

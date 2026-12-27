@@ -192,6 +192,9 @@ type Settings struct {
 	TelnetPasswordPrompts string `json:"telnet_password_prompts"`
 	// SkippedUpdate is the release tag the user chose not to be offered again.
 	SkippedUpdate string `json:"skipped_update"`
+	// DownloadFolder is where a clicked file path downloads to; "" is the
+	// system's Downloads folder.
+	DownloadFolder string `json:"download_folder"`
 }
 
 func DefaultSettings() Settings {

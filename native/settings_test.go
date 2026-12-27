@@ -32,6 +32,19 @@ func TestSettingsWindow(t *testing.T) {
 			t.Fatalf("click %q: %v (texts %q)", label, err, tt.Texts())
 		}
 	}
+	// reach scrolls the page down to what a taller font puts below the fold,
+	// and clicks it.
+	reach := func(label string) {
+		t.Helper()
+		for range 30 {
+			if tt.Click(label) == nil {
+				return
+			}
+			tt.Scroll(ui.Point{X: 500, Y: 300}, 0, 100)
+			tt.Frame()
+		}
+		click(label)
+	}
 	// settle waits for the settings save in flight and shows what it saved.
 	settle := func() {
 		t.Helper()
@@ -89,10 +102,7 @@ func TestSettingsWindow(t *testing.T) {
 	}
 
 	// Below the fold: scroll to it. A click on its name flips it, as on a label.
-	pane, _ := tt.Find("Terminal theme")
-	tt.Scroll(ui.Point{X: pane.X + 20, Y: pane.Y + 20}, 0, 400)
-	tt.Frame()
-	click("Ligatures")
+	reach("Ligatures")
 
 	// Font size and line height step one at a time, within their bounds.
 	click("Increase font size")
@@ -124,12 +134,12 @@ func TestSettingsWindow(t *testing.T) {
 	// Another section.
 	click("Terminal")
 	tt.Frame()
-	click("Bar")
+	reach("Bar")
 	tt.Frame()
 	if got := saved().Cursor; got != "Bar" {
 		t.Fatalf("cursor saved as %q", got)
 	}
-	click("Blinking cursor")
+	reach("Blinking cursor")
 	tt.Frame()
 	if saved().CursorBlink {
 		t.Fatal("cursor still blinks")
@@ -144,7 +154,7 @@ func TestSettingsWindow(t *testing.T) {
 	}
 	click("Terminal")
 	tt.Frame()
-	click("Open links")
+	reach("Open links")
 	tt.Frame()
 	main.Frame()
 	if saved().OpenLinks || opens() {
@@ -153,7 +163,7 @@ func TestSettingsWindow(t *testing.T) {
 
 	click("Serial")
 	tt.Frame()
-	click("Even")
+	reach("Even")
 	tt.Frame()
 	if got := saved().Serial.Parity; got != "Even" {
 		t.Fatalf("parity saved as %q", got)
@@ -165,14 +175,14 @@ func TestSettingsWindow(t *testing.T) {
 	if tt.HasText("Serial") || tt.HasText("Interface theme") {
 		t.Fatal("global settings visible in session")
 	}
-	click("CRT Amber")
+	reach("CRT Amber")
 	tt.Frame()
 	if session.prefs.Palette != "CRT Amber" || saved().ColorScheme != "Dracula" {
 		t.Fatalf("session %q global %q", session.prefs.Palette, saved().ColorScheme)
 	}
 	click("Terminal")
 	tt.Frame()
-	click("Open links")
+	reach("Open links")
 	tt.Frame()
 	if !session.prefs.OpenLinks || saved().OpenLinks {
 		t.Fatal("session link setting leaked")
@@ -191,6 +201,68 @@ func TestSettingsWindow(t *testing.T) {
 	tt.Frame()
 	if a.settings.open.Peek() {
 		t.Fatal("settings stayed open")
+	}
+}
+
+// Another section, or a session's settings, shows from the top, and a change
+// to a setting leaves the scroll where it is.
+func TestSettingsSectionsStartAtTheTop(t *testing.T) {
+	store, err := storage.OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newNativeApp(&workspace{ctx: t.Context(), sessions: make(map[string]*session), store: store}, nil)
+	tt := ui.NewTester(a.settingsView, 900, 360)
+	t.Cleanup(tt.Close)
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatalf("click %q: %v", label, err)
+		}
+		tt.Frame()
+	}
+	at := func(label string) float32 {
+		t.Helper()
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("no %q: %q", label, tt.Texts())
+		}
+		return r.Y
+	}
+	scroll := func(by float32) {
+		tt.Scroll(ui.Point{X: 500, Y: 200}, 0, by)
+		tt.Frame()
+	}
+	a.openSettings()
+	tt.Frame()
+	top := at("Interface theme")
+	scroll(400)
+	if at("Interface theme") >= top {
+		t.Fatal("the page did not scroll")
+	}
+	click("Terminal")
+	heading := at("Cursor")
+	click("Bar")
+
+	scroll(100)
+	moved := at("Cursor")
+	if moved >= heading {
+		t.Fatal("the page did not scroll")
+	}
+	click("Copy on select")
+	<-a.group.settingsSaved
+	tt.Frame()
+	if at("Cursor") != moved {
+		t.Fatalf("a change moved the page from %v to %v", moved, at("Cursor"))
+	}
+
+	// The same section of a session's settings, and back.
+	click("Appearance")
+	scroll(400)
+	a.openSettingsFor(&tab{title: ui.NewSignal("Test session"), override: ui.NewSignal[*storage.Settings](nil), prefs: a.prefs})
+	tt.Frame()
+	if y := at("Terminal theme"); y < 60 || y > 200 {
+		t.Fatalf("the session's page starts scrolled: heading at %v", y)
 	}
 }
 
@@ -250,8 +322,8 @@ func TestSplitAsksForSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if len(a.tabs.Peek()) != 2 || a.split.Peek() != "" || a.splitReq != nil {
-		t.Fatalf("cancel: %d tabs, split %q", len(a.tabs.Peek()), a.split.Peek())
+	if len(a.tabs.Peek()) != 2 || len(a.layouts.Peek()) != 0 || a.splitReq != nil {
+		t.Fatalf("cancel: %d tabs, layouts %v", len(a.tabs.Peek()), a.layouts.Peek())
 	}
 
 	// Picking the other open session puts it beside the active one.
@@ -261,7 +333,8 @@ func TestSplitAsksForSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if len(a.tabs.Peek()) != 2 || a.active.Peek() != ids[0] || a.split.Peek() != ids[1] || a.orientation.Peek() != "vertical" {
-		t.Fatalf("split: active %q split %q %q", a.active.Peek(), a.split.Peek(), a.orientation.Peek())
+	tree := a.tree(ids[0])
+	if len(a.tabs.Peek()) != 2 || a.active.Peek() != ids[1] || tree == nil || !tree.vertical || tree.first.id != ids[0] || tree.second.id != ids[1] {
+		t.Fatalf("split: active %q, tree %+v", a.active.Peek(), tree)
 	}
 }
