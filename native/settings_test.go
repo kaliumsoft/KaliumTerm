@@ -250,8 +250,8 @@ func TestSplitAsksForSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if len(a.tabs.Peek()) != 2 || a.split.Peek() != "" || a.splitReq != nil {
-		t.Fatalf("cancel: %d tabs, split %q", len(a.tabs.Peek()), a.split.Peek())
+	if len(a.tabs.Peek()) != 2 || len(a.layouts.Peek()) != 0 || a.splitReq != nil {
+		t.Fatalf("cancel: %d tabs, layouts %v", len(a.tabs.Peek()), a.layouts.Peek())
 	}
 
 	// Picking the other open session puts it beside the active one.
@@ -261,7 +261,8 @@ func TestSplitAsksForSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if len(a.tabs.Peek()) != 2 || a.active.Peek() != ids[0] || a.split.Peek() != ids[1] || a.orientation.Peek() != "vertical" {
-		t.Fatalf("split: active %q split %q %q", a.active.Peek(), a.split.Peek(), a.orientation.Peek())
+	tree := a.tree(ids[0])
+	if len(a.tabs.Peek()) != 2 || a.active.Peek() != ids[1] || tree == nil || !tree.vertical || tree.first.id != ids[0] || tree.second.id != ids[1] {
+		t.Fatalf("split: active %q, tree %+v", a.active.Peek(), tree)
 	}
 }

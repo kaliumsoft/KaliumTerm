@@ -314,7 +314,7 @@ func TestNativeViewSmoke(t *testing.T) {
 	if err := tt.RightClick("Local shell"); err != nil {
 		t.Fatal(err)
 	}
-	wantMenu := "Rename tab…,Session settings…,Duplicate session,Duplicate in new window,-,Move to new window,-,Layout,-,Close"
+	wantMenu := "Rename tab…,Session settings…,Receive keystrokes,Duplicate session,Duplicate in new window,-,Move to new window,-,Layout,-,Close"
 	if tab := a.tab(info.ID); tab.term != nil {
 		wantMenu = "Copy,Paste,Select All,-,Find in terminal,-," + wantMenu
 	}

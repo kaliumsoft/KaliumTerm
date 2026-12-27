@@ -38,6 +38,7 @@ type tab struct {
 	command          *ui.Signal[string]
 	sending          *ui.Signal[bool]
 	findOpen         *ui.Signal[bool]
+	receiving        *ui.Signal[bool] // checked to receive keystrokes typed elsewhere
 	autoCloseSeconds *ui.Signal[int]
 	autoCloseTimer   *time.Timer
 	connecting       *ui.Signal[bool]
@@ -49,8 +50,9 @@ type tab struct {
 }
 
 type layoutKey struct {
-	active, split, orientation string
-	version                    int
+	active  string
+	tree    *paneNode // the group holding active, nil when it shows alone
+	version int
 }
 
 // nativeApp is the state of the native window, which the view shows.
@@ -63,20 +65,20 @@ type nativeApp struct {
 	ctx     atomic.Pointer[ui.Context] // of the window that opened this one, until its view is made
 	loadErr error
 
-	tabs        *ui.Signal[[]*tab]
-	active      *ui.Signal[string]
-	focused     string // pane last typed in; commands and shortcuts act on it
-	split       *ui.Signal[string]
-	orientation *ui.Signal[string]
-	ratio       *ui.Signal[float32]
-	strip       tabStrip
-	version     *ui.Signal[int]
-	data        *ui.Signal[storage.Data]
-	notice      *ui.Signal[string]
-	prefs       terminalPrefs
+	tabs    *ui.Signal[[]*tab]
+	active  *ui.Signal[string]
+	focused string // pane last typed in; commands and shortcuts act on it
+	// layouts are the groups of tabs shown together; a tab is in one at most.
+	layouts *ui.Signal[[]*paneNode]
+	strip   tabStrip
+	version *ui.Signal[int]
+	data    *ui.Signal[storage.Data]
+	notice  *ui.Signal[string]
+	prefs   terminalPrefs
 
 	sessionsOpen *ui.Signal[bool]
 	aboutOpen    *ui.Signal[bool]
+	keysOpen     *ui.Signal[bool]
 	// splitOpen shows the split dialog for splitReq; splitConnecting is set
 	// while a new session for it is being opened.
 	splitOpen       *ui.Signal[bool]
@@ -97,24 +99,29 @@ type nativeApp struct {
 	settings          *settingsState
 	sftp              *sftpPicker
 	home              *homeState
+	// pickFolder shows the system's folder picker, and blocks; picking is
+	// true while it is open.
+	pickFolder func(parent *mygo.Window, from string) ([]string, error)
+	picking    bool
 }
 
 // confirmRequest asks the user to confirm an action.
 type confirmRequest struct {
 	title, message, ok string
 	destructive        bool
+	lines              []textLine // a message with paths, instead of message
+	extra              string     // a button that leaves the question open
+	onExtra            func()
 	onOK, onCancel     func()
 }
 
 func newNativeApp(w *workspace, loadErr error) *nativeApp {
 	data := w.snapshot()
 	a := &nativeApp{
-		w: w, loadErr: loadErr,
+		w: w, loadErr: loadErr, pickFolder: pickFolder,
 		tabs:         ui.NewSignalFunc([]*tab(nil), nil),
 		active:       ui.NewSignal(""),
-		split:        ui.NewSignal(""),
-		orientation:  ui.NewSignal("horizontal"),
-		ratio:        ui.NewSignal[float32](50),
+		layouts:      ui.NewSignalFunc([]*paneNode(nil), nil),
 		strip:        newTabStrip(),
 		version:      ui.NewSignal(0),
 		data:         ui.NewSignalFunc(data, nil),
@@ -123,6 +130,7 @@ func newNativeApp(w *workspace, loadErr error) *nativeApp {
 		sessionsOpen: ui.NewSignal(false),
 		aboutOpen:    ui.NewSignal(false),
 		splitOpen:    ui.NewSignal(false),
+		keysOpen:     ui.NewSignal(false),
 		renaming:     ui.NewSignal[*tab](nil),
 		closing:      ui.NewSignal[*tab](nil),
 		confirming:   ui.NewSignal[*confirmRequest](nil),
@@ -130,7 +138,7 @@ func newNativeApp(w *workspace, loadErr error) *nativeApp {
 		hostKey:      ui.NewSignal[*hostKeyRequest](nil),
 		scanKeys:     w.scanForProblem,
 	}
-	a.group = &windowGroup{windows: []*nativeApp{a}, focused: a}
+	a.group = &windowGroup{windows: []*nativeApp{a}, focused: a, receivers: ui.NewSignal(0), opened: ui.NewSignal(0)}
 	a.connect = newConnectForm()
 	a.home = newHomeState(w.hostSystemsSaved())
 	a.library = newLibraryState()
@@ -222,13 +230,15 @@ func (a *nativeApp) menu() *mygo.Menu {
 			{Label: "About KaliumTerm", Click: run(func(a *nativeApp) { a.aboutOpen.Set(true) })},
 		}},
 		{Label: "View", Submenu: []*mygo.MenuItem{
-			{Label: "Split side by side", Click: run(func(a *nativeApp) { a.splitActive("horizontal") })},
-			{Label: "Split top and bottom", Click: run(func(a *nativeApp) { a.splitActive("vertical") })},
-			{Label: "Show one pane", Click: run(func(a *nativeApp) {
+			{Label: "Split side by side", Icon: sideBySideIcon, Click: run(func(a *nativeApp) { a.splitActive("horizontal") })},
+			{Label: "Split top and bottom", Icon: topAndBottomIcon, Click: run(func(a *nativeApp) { a.splitActive("vertical") })},
+			{Label: "Show one pane", Icon: onePaneIcon, Click: run(func(a *nativeApp) {
 				if t := a.target(); t != nil {
-					a.show(t.id)
+					a.showAlone(t.id)
 				}
 			})},
+			mygo.Separator(),
+			{Label: "Send keystrokes", Click: run(func(a *nativeApp) { a.keysOpen.Set(true) })},
 		}},
 	})
 }
@@ -238,7 +248,7 @@ func (a *nativeApp) menu() *mygo.Menu {
 // target is the session commands act on: the pane last typed in while it is
 // still shown, else the active one.
 func (a *nativeApp) target() *tab {
-	if a.focused != "" && (a.focused == a.active.Peek() || a.focused == a.split.Peek()) {
+	if a.focused != "" && a.visible(a.focused) {
 		if t := a.tab(a.focused); t != nil {
 			return t
 		}
@@ -318,7 +328,7 @@ func (a *nativeApp) registerWithSettings(info sessionInfo, override *storage.Set
 		return nil
 	}
 	t := &tab{app: a, id: info.ID, info: info, title: ui.NewSignal(info.Title), s: sess, skipConfirm: info.SkipCloseConfirm,
-		closed: ui.NewSignal(false), command: ui.NewSignal(""), sending: ui.NewSignal(false), findOpen: ui.NewSignal(false)}
+		closed: ui.NewSignal(false), command: ui.NewSignal(""), sending: ui.NewSignal(false), findOpen: ui.NewSignal(false), receiving: ui.NewSignal(false)}
 	t.autoCloseSeconds = ui.NewSignal(0)
 	t.challenge = ui.NewSignal[*challenge](nil)
 	t.stage = ui.NewSignal("Connecting")
@@ -434,7 +444,22 @@ func (a *nativeApp) attachTerminal(t *tab, prefs terminalPrefs) {
 // opening on or off needs no new terminal.
 func (t *tab) terminalOptions(prefs terminalPrefs, conn io.ReadWriteCloser) terminal.Options {
 	options := prefs.options(conn)
-	options.OpenLink = func(link string) bool { return !t.prefs.OpenLinks || keepNonWebLink(link) }
+	options.OpenLink = func(link string) bool {
+		if !t.prefs.OpenLinks {
+			return true
+		}
+		if !keepNonWebLink(link) {
+			return false
+		}
+		if t.app != nil {
+			cwd := ""
+			if t.term != nil {
+				cwd = t.term.Dir() // the click is handled with the terminal unlocked
+			}
+			t.app.offerDownload(t, link, cwd)
+		}
+		return true
+	}
 	return options
 }
 
@@ -522,8 +547,12 @@ func (a *nativeApp) applyTab(t *tab, prefs terminalPrefs) {
 }
 
 func (a *nativeApp) show(id string) {
+	// A grouped tab already active: remake to give its pane the keyboard again.
+	if id == a.active.Peek() && a.focused != id && a.visible(a.focused) {
+		a.version.Update(func(v int) int { return v + 1 })
+	}
+	a.focused = id
 	a.active.Set(id)
-	a.split.Set("")
 }
 
 // requestClose closes t, asking first while its session runs.
@@ -559,6 +588,7 @@ func (a *nativeApp) closeTab(t *tab) {
 	_ = a.w.closeSession(t.info.ID)
 	t.detachTerminal()
 	a.removeTab(t)
+	a.group.shareKeys()
 }
 
 func (t *tab) detachTerminal() {
@@ -619,7 +649,7 @@ func (a *nativeApp) reconnect(t *tab, failed func()) {
 				return
 			}
 			a.replaceSession(t, info)
-			if t.id != a.active.Peek() && t.id != a.split.Peek() {
+			if !a.visible(t.id) {
 				a.show(t.id)
 			}
 		})
@@ -637,6 +667,7 @@ func (a *nativeApp) replaceSession(t *tab, info sessionInfo) {
 	}
 	t.info, t.s, t.skipConfirm = info, sess, info.SkipCloseConfirm
 	t.closed.Set(false)
+	a.group.shareKeys()
 	a.attachTerminal(t, a.tabPrefs(t))
 	a.version.Update(func(v int) int { return v + 1 })
 	a.detectSystem(sess)
@@ -777,13 +808,6 @@ func (a *nativeApp) view() {
 	ui.Watch(func() terminalPrefs { return terminalPrefsOf(a.data.Get().Settings) }, func(prefs, _ terminalPrefs) {
 		a.applyPrefs(prefs)
 	})
-	ui.Watch(a.ratio.Get, func(ratio, _ float32) {
-		if ratio < 20 {
-			a.ratio.Set(20)
-		} else if ratio > 80 {
-			a.ratio.Set(80)
-		}
-	})
 	ui.Column().Style(fillStyle, s.Background(s.Palette.Background)).OnDrop(func(d *draggedTab, _ ui.Point) { d.to = a }).Children(func() {
 		a.header()
 		ui.Show(func() bool { return a.notice.Get() != "" }, func() {
@@ -792,13 +816,15 @@ func (a *nativeApp) view() {
 				ui.Button("Dismiss").Style(s.TextColor(s.Palette.Text)).OnClick(func() { a.notice.Set("") })
 			})
 		})
+		a.keysStrip()
 		ui.Box().Style(workspaceStyle).Children(func() {
 			ui.DynamicOn(func() layoutKey {
-				return layoutKey{a.active.Get(), a.split.Get(), a.orientation.Get(), a.version.Get()}
+				return layoutKey{active: a.active.Get(), tree: a.shownTree(), version: a.version.Get()}
 			}, a.layout)
 		})
 	})
 	a.sessionsDialog()
+	a.keysDialog()
 	a.aboutDialog()
 	a.connectDialog()
 	a.splitDialog()
@@ -817,6 +843,7 @@ func (a *nativeApp) header() {
 			m.Item("New local shell").OnClick(func() { a.newLocalShell() })
 			m.Item("Connect…").OnClick(a.openConnect)
 			m.Item("Sessions").OnClick(func() { a.sessionsOpen.Set(true) })
+			m.Item("Send keystrokes").OnClick(func() { a.keysOpen.Set(true) })
 			m.Item("Library").OnClick(a.openLibrary)
 			m.Item("Settings…").OnClick(a.openSettings)
 			m.Item("About KaliumTerm").OnClick(func() { a.aboutOpen.Set(true) })
@@ -826,11 +853,9 @@ func (a *nativeApp) header() {
 		ui.Row().Style(headerDivider)
 		a.tabBar()
 		ui.Show(func() bool { return a.tab(a.active.Get()) != nil }, func() {
-			ui.ButtonBase().Label("Layout").Tooltip("Split and layout").Style(iconButton).Menu(func(m *ui.Menu) {
-				if t := a.tab(a.active.Peek()); t != nil {
-					a.layoutItems(m, t)
-				}
-			}).Children(func() { ui.Text("◫").Style(s.FontSize(18), s.LineHeight(1)) })
+			a.layoutButton()
+			ui.ButtonBase().Label("Send keystrokes").Tooltip("Send keystrokes").Style(iconButton).OnClick(func() { a.keysOpen.Set(true) }).
+				Children(func() { ui.Text("⌨").Style(s.FontSize(18), s.LineHeight(1)) })
 		})
 	}, func() { a.newLocalShell() })
 }
@@ -838,7 +863,7 @@ func (a *nativeApp) header() {
 // tabButton is a session's tab, with its close button at its leading edge,
 // shown on the active tab and while the pointer is over the tab.
 func (a *nativeApp) tabButton(t *tab) {
-	current := func() bool { return a.active.Get() == t.id || a.split.Get() == t.id }
+	current := func() bool { return a.visible(t.id) }
 	// Styled after Selected, which would otherwise fill the active tab with the accent.
 	over := ui.NewSignal(false)
 	dragTab(ui.Row().Group().Role(ui.RoleTab).Label(t.title).Selected(current).
@@ -850,6 +875,10 @@ func (a *nativeApp) tabButton(t *tab) {
 	}).ContextMenu(a.tabMenu(t)).Children(func() {
 		statusDot(t)
 		ui.Text(t.title).Style(tabTitle)
+		ui.Show(t.receiving, func() {
+			ui.Box().Role(ui.RoleImage).Label("Receives keystrokes").Tooltip("Receives keystrokes").Style(s.NoShrink(true)).
+				Children(func() { ui.Text("⌨").Style(s.FontSize(14), s.LineHeight(1), s.TextColor(s.Palette.Accent)) })
+		})
 		ui.ButtonBase().Label(func() string { return "Close " + t.title.Get() }).Tooltip("Close").Style(tabClose, s.When(current, tabCloseShown)).
 			OnClick(func() { a.requestClose(t) }).Children(func() {
 			ui.Text("×").Style(s.FontSize(14), s.LineHeight(1))
@@ -899,6 +928,10 @@ func (a *nativeApp) tabMenu(t *tab) func(m *ui.Menu) {
 		}
 		m.Item("Rename tab…").OnClick(func() { a.renaming.Set(t) })
 		m.Item("Session settings…").OnClick(func() { a.openSettingsFor(t) })
+		receive := m.Item("Receive keystrokes").Checked(t.receiving.Peek()).Disabled(!t.info.Interactive).OnClick(func() { a.toggleReceiving(t) })
+		if !t.info.Interactive {
+			receive.Tooltip(nonInteractiveReason)
+		}
 		m.Item("Duplicate session").OnClick(func() { a.duplicateSession(t, false) })
 		m.Item("Duplicate in new window").OnClick(func() { a.duplicateSession(t, true) })
 		if target, ok := a.sessionFiles(t); ok {
@@ -936,9 +969,9 @@ func (a *nativeApp) tabMenu(t *tab) func(m *ui.Menu) {
 // layoutItems are the layout choices for t, of its pane's Layout button and
 // its tab's menu.
 func (a *nativeApp) layoutItems(m *ui.Menu, t *tab) {
-	m.Item("Split side by side").OnClick(func() { a.active.Set(t.id); a.splitActive("horizontal") })
-	m.Item("Split top and bottom").OnClick(func() { a.active.Set(t.id); a.splitActive("vertical") })
-	m.Item("Show one pane").OnClick(func() { a.show(t.id) })
+	m.Item("Split side by side").Icon(sideBySideIcon).OnClick(func() { a.show(t.id); a.splitActive("horizontal") })
+	m.Item("Split top and bottom").Icon(topAndBottomIcon).OnClick(func() { a.show(t.id); a.splitActive("vertical") })
+	m.Item("Show one pane").Icon(onePaneIcon).OnClick(func() { a.showAlone(t.id) })
 }
 
 func (a *nativeApp) layout(key layoutKey) {
@@ -947,19 +980,15 @@ func (a *nativeApp) layout(key layoutKey) {
 		a.homeView()
 		return
 	}
-	second := a.tab(key.split)
-	if second == nil {
+	if key.tree == nil {
 		a.pane(first, true)
 		return
 	}
-	panes := func(t *tab, focus bool) func() { return func() { a.pane(t, focus) } }
-	var split *ui.SplitElement
-	if key.orientation == "vertical" {
-		split = ui.SplitVerticalPercent(a.ratio, panes(first, false), panes(second, true))
-	} else {
-		split = ui.SplitPercent(a.ratio, panes(first, false), panes(second, true))
+	focus := key.active
+	if key.tree.has(a.focused) {
+		focus = a.focused
 	}
-	split.Gap(8).Reset(50).Style(fillStyle)
+	a.splitView(key.tree, focus)
 }
 
 // pane shows a session: its bar, its terminal, and the command line of a
@@ -967,7 +996,9 @@ func (a *nativeApp) layout(key layoutKey) {
 func (a *nativeApp) pane(t *tab, focus bool) {
 	// The tab names the session, so the pane has no header; the pane being
 	// typed in shows the accent.
-	ui.Column().Style(paneStyle, s.FocusWithin(paneFocused)).Label(t.title).OnPressInside(func() { a.focused = t.id }).Children(func() {
+	el := ui.Column().Style(paneStyle, s.FocusWithin(paneFocused)).Label(t.title).OnPressInside(func() { a.focused = t.id })
+	a.dropPane(el, t)
+	el.Children(func() {
 		a.sessionBody(t, focus)
 	})
 }
@@ -1157,7 +1188,13 @@ func (a *nativeApp) confirmDialog() {
 		if r.message != "" {
 			ui.Text(r.message)
 		}
+		if r.lines != nil {
+			messageLines(r.lines)
+		}
 		ui.Row().Style(buttonRow).Children(func() {
+			if r.extra != "" {
+				ui.Button(r.extra).OnClick(r.onExtra)
+			}
 			ui.Button("Cancel").OnClick(func() { a.confirming.Set(nil) })
 			ok := r.ok
 			if ok == "" {

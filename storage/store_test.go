@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -363,5 +364,24 @@ func TestLegacyMigrationKeepsFileAtDestination(t *testing.T) {
 	}
 	if raw, err := os.ReadFile(dir); err != nil || string(raw) != "mine" {
 		t.Fatalf("file removed or replaced: %q, %v", raw, err)
+	}
+}
+
+func TestDownloadFolderSetting(t *testing.T) {
+	var old Settings
+	if err := json.Unmarshal([]byte(`{"font_size":16}`), &old); err != nil || old.DownloadFolder != "" || !old.OpenLinks {
+		t.Fatalf("old settings: %+v, %v", old, err)
+	}
+	dir := t.TempDir()
+	store, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Update(func(d *Data) error { d.Settings.DownloadFolder = dir; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	again, err := OpenStore(dir)
+	if err != nil || again.Snapshot().Settings.DownloadFolder != dir {
+		t.Fatalf("reopened: %v", err)
 	}
 }

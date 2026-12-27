@@ -62,6 +62,8 @@ type session struct {
 	login       *sshLogin      // of an interactive SSH session; nil for other sessions
 	sentSaved   atomic.Bool    // a saved secret answered ssh
 	firstOutput chan struct{}  // closed on the first visible output from interactive SSH
+	// peers take what is typed in this session's terminal; nil unless checked.
+	peers atomic.Pointer[[]*keyTarget]
 }
 
 type sessionInfo struct {

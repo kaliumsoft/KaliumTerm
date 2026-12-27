@@ -308,7 +308,10 @@ func (a *nativeApp) terminalSettings() {
 	paste := setting(a, func(s storage.Settings) bool { return s.RightClickPaste }, func(s *storage.Settings, on bool) { s.RightClickPaste = on })
 	settingSwitch("Right-click paste", "A right-click pastes; without copy on select it copies a selection first.", paste)
 	links := setting(a, func(s storage.Settings) bool { return s.OpenLinks }, func(s *storage.Settings, on bool) { s.OpenLinks = on })
-	settingSwitch("Open links", "Ctrl+click an http or https link to open it in the browser.", links)
+	settingSwitch("Open links", "Ctrl+click an http or https link to open it in the browser, or a file path in an SSH session to download it.", links)
+	if a.settings.target.Peek() == nil {
+		a.downloadFolderSetting()
+	}
 	clipboard := setting(a, func(s storage.Settings) bool { return s.ClipboardWrite }, func(s *storage.Settings, on bool) { s.ClipboardWrite = on })
 	settingSwitch("Programs can copy", "Let programs, such as tmux or vim over SSH, set the clipboard. Only for hosts you trust.", clipboard)
 
@@ -325,6 +328,42 @@ func (a *nativeApp) terminalSettings() {
 	settingsHeading("Sessions")
 	ask := setting(a, func(s storage.Settings) bool { return !s.SkipCloseConfirm }, func(s *storage.Settings, on bool) { s.SkipCloseConfirm = !on })
 	settingSwitch("Confirm closing", "Ask before closing a running session. Saved hosts can also skip it one by one.", ask)
+}
+
+// downloadFolderSetting is a global setting: sessions do not have their own.
+func (a *nativeApp) downloadFolderSetting() {
+	saved := func() string { return a.data.Get().Settings.DownloadFolder }
+	save := func(folder string) {
+		a.saveSettings(func(s *storage.Settings) { s.DownloadFolder = folder }, nil)
+	}
+	ui.Row().Style(settingRowStyle).Children(func() {
+		ui.Column().Style(settingText).Children(func() {
+			ui.Text("Download folder")
+			ui.Text(func() string {
+				folder, missing, err := downloadFolder(saved())
+				switch {
+				case err != nil:
+					return err.Error()
+				case missing:
+					return plainText(saved()) + " is not there. Downloads go to " + plainText(folder)
+				}
+				return plainText(folder)
+			}).Style(smallMuted, s.BreakAll(true))
+		})
+		ui.Row().Style(settingControl, s.Gap(8)).Children(func() {
+			ui.Button("Choose…").Label("Choose download folder").OnClick(func() {
+				from, _, _ := downloadFolder(saved())
+				a.chooseFolder(a.settings.window, from, save)
+			})
+			ui.Button("Use default").Disabled(func() bool { return saved() == "" }).
+				Tooltip(func() string {
+					if saved() == "" {
+						return "The system's Downloads folder is already in use."
+					}
+					return "Download to the system's Downloads folder."
+				}).OnClick(func() { save("") })
+		})
+	})
 }
 
 func (a *nativeApp) connectionSettings() {

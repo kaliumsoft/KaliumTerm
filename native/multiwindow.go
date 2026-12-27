@@ -16,6 +16,11 @@ type windowGroup struct {
 	focused *nativeApp // the window last used, which the menu acts on
 	files   []*filesWindow
 	quitOK  bool // the user confirmed quitting with sessions running
+	// keys are the checked sessions typing together, receivers how many are
+	// checked, and opened counts windows opened, which lists of all tabs watch.
+	keys      map[*tab]*keyTarget
+	receivers *ui.Signal[int]
+	opened    *ui.Signal[int]
 	// settingsSaved is the last settings save; the next waits for it, so saves land in order.
 	settingsSaved chan struct{}
 }
@@ -45,6 +50,7 @@ func (a *nativeApp) openWindow(at *mygo.Point) *nativeApp {
 	b.scanKeys, b.resolveSSHTargets = a.scanKeys, a.resolveSSHTargets
 	b.ctx.Store(a.ctx.Load())
 	b.group.windows = append(b.group.windows, b)
+	b.group.opened.Update(func(n int) int { return n + 1 })
 	if a.win != nil { // else no native app, as in tests: the caller shows b.view
 		b.openNative(at)
 	}
@@ -134,18 +140,21 @@ func (a *nativeApp) removeTab(t *tab) {
 		a.closeSettings()
 		a.settings.target.Set(nil)
 	}
+	tree := a.tree(t.id)
+	a.ungroup(t.id)
 	tabs := slices.DeleteFunc(slices.Clone(a.tabs.Peek()), func(other *tab) bool { return other == t })
 	a.tabs.Set(tabs)
-	if a.split.Peek() == t.id {
-		a.split.Set("")
+	if a.focused == t.id {
+		a.focused = ""
 	}
 	if a.active.Peek() == t.id {
-		next := a.split.Peek()
-		if next == "" && len(tabs) > 0 {
+		next := ""
+		if tree != nil {
+			next = tree.without(t.id).firstID()
+		} else if len(tabs) > 0 {
 			next = tabs[0].id
 		}
 		a.active.Set(next)
-		a.split.Set("")
 	}
 }
 
@@ -155,6 +164,11 @@ func (a *nativeApp) removeTab(t *tab) {
 // A terminal shows in one view at a time, and a view going away clears the
 // rows it showed: the old window lets go of it before the new one shows it.
 func (a *nativeApp) moveTab(t *tab, to *nativeApp, at *tab) {
+	a.moveTabThen(t, to, at, func() { to.show(t.id) })
+}
+
+// moveTabThen is moveTab, with show showing t in another window.
+func (a *nativeApp) moveTabThen(t *tab, to *nativeApp, at *tab, show func()) {
 	if a.tab(t.id) != t || t == at || !slices.Contains(to.group.windows, to) {
 		return
 	}
@@ -174,7 +188,7 @@ func (a *nativeApp) moveTab(t *tab, to *nativeApp, at *tab) {
 	to.tabs.Set(slices.Insert(slices.Clone(to.tabs.Peek()), place, t))
 	a.update(func() {
 		if to.tab(t.id) == t {
-			to.show(t.id)
+			show()
 			if to.win != nil {
 				to.win.Focus()
 			}
@@ -209,11 +223,25 @@ type draggedTab struct {
 	t  *tab
 	to *nativeApp
 	at *tab
+	// beside is the tab whose pane it was dropped on, at the side vertical
+	// and before say (dropSide).
+	beside           string
+	vertical, before bool
 }
 
 func (d *draggedTab) finish(result transfer.Result) {
 	from := d.t.app
 	switch {
+	case d.beside != "":
+		if d.beside == d.t.id { // its own pane
+			return
+		}
+		place := func() { d.to.placeBeside(d.beside, d.t.id, d.vertical, d.before) }
+		if d.to != from {
+			from.moveTabThen(d.t, d.to, nil, place)
+		} else if from.tab(d.t.id) == d.t {
+			place()
+		}
 	case d.to != nil:
 		from.moveTab(d.t, d.to, d.at)
 	case result.Canceled && !result.Escaped && result.Err == nil:

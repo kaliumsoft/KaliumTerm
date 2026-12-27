@@ -26,6 +26,7 @@ type fakeSFTPServer struct {
 	handles map[string]string
 	dirs    map[string]bool // folders, besides "/"
 	links   map[string]bool // names listed as symbolic links
+	missize map[string]int  // added to a file's reported size
 	read    map[string]bool // folder handles already read
 	posix   bool            // offers posix-rename@openssh.com
 	sent    int             // file bytes returned by reads
@@ -42,6 +43,7 @@ func startFakeSFTPWith(t *testing.T, f *fakeSFTPServer) (*sftpClient, *fakeSFTPS
 	client, server := net.Pipe()
 	f.files, f.modes, f.handles = map[string][]byte{}, map[string]uint32{}, map[string]string{}
 	f.dirs, f.links, f.read = map[string]bool{}, map[string]bool{}, map[string]bool{}
+	f.missize = map[string]int{}
 	go f.serve(server)
 	t.Cleanup(func() { client.Close() })
 	c, err := newSFTPClient(client)
@@ -143,7 +145,7 @@ func (f *fakeSFTPServer) handle(kind byte, d *sftpDecoder) (byte, []byte) {
 			add(name, modeDir|0o755, 0)
 		}
 		for name, data := range f.files {
-			add(name, modeFile|f.modes[name], len(data))
+			add(name, modeFile|f.modes[name], len(data)+f.missize[name])
 		}
 		for name := range f.links {
 			add(name, modeLink|0o777, 0)
@@ -172,7 +174,7 @@ func (f *fakeSFTPServer) handle(kind byte, d *sftpDecoder) (byte, []byte) {
 			return status(2)
 		}
 		out := binary.BigEndian.AppendUint32(nil, 5) // size and permissions
-		out = binary.BigEndian.AppendUint64(out, uint64(len(data)))
+		out = binary.BigEndian.AppendUint64(out, uint64(len(data)+f.missize[name]))
 		return sftpAttrs, binary.BigEndian.AppendUint32(out, 0o100000|f.modes[name])
 	case sftpSetStat:
 		name := string(d.blob())
