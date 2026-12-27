@@ -215,8 +215,9 @@ func (a *nativeApp) settingsView() {
 						ui.SidebarItem(section, nil, section)
 					}
 				}).Label("Settings sections").Style(settingsSidebar)
-				ui.ScrollView().Style(settingsPane).Children(func() {
-					ui.DynamicOn(st.section.Get, func(section string) {
+				// A ScrollView per section: each shows from the top.
+				ui.DynamicOn(st.section.Get, func(section string) {
+					ui.ScrollView().Style(settingsPane).Children(func() {
 						ui.Column().Style(settingsPage).Children(func() {
 							switch section {
 							case "Terminal":
