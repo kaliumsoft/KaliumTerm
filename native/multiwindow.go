@@ -91,12 +91,16 @@ func (a *nativeApp) closeBlocked() bool {
 	}
 	offers := a.folderOffers(a.tabs.Peek(), a.group.unsaved...)
 	running := slices.ContainsFunc(a.tabs.Peek(), (*tab).needsConfirm)
-	if !running && len(offers) == 0 {
+	if !running && !a.downloading() && len(offers) == 0 {
 		return false
 	}
 	ask := &confirmRequest{title: "Close this window?", ok: "Close window", destructive: running}
 	if running {
 		ask.message = "Sessions are still running. Closing the window ends them."
+	}
+	if a.downloading() {
+		ask.message = "Files are downloading. Closing this window stops them and ends its sessions."
+		ask.destructive = true
 	}
 	save := a.folderCheck(ask, offers)
 	ask.onOK = func() {
@@ -126,6 +130,9 @@ func (a *nativeApp) closeWindow() {
 // closed ends the sessions of a closed window, and hands its SFTP windows to
 // another. Closing the last window leaves that to the quit.
 func (a *nativeApp) closed() {
+	for _, d := range a.downloads.Peek() {
+		d.cancel()
+	}
 	g := a.group
 	if len(g.windows) < 2 || !slices.Contains(g.windows, a) {
 		return

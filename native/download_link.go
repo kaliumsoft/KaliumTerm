@@ -191,12 +191,7 @@ func (a *nativeApp) offerDownload(t *tab, link, cwd string) {
 				target.SessionID = t.info.ID
 			}
 			a.rememberFolder(t, folder, picked)
-			v := a.openFiles(target, title)
-			v.left.start = folder
-			if v.c != nil { // else its first frame lists it
-				v.left.browse(folder, "")
-			}
-			v.whenListed(func() { v.download(name, cwd, folder) })
+			a.startDownload(target, title, name, cwd, folder)
 		}
 		a.ask(r)
 	}

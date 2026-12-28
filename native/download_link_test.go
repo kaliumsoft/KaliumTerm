@@ -1,6 +1,7 @@
 package native
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -48,6 +49,7 @@ func newLinkTest(t *testing.T, options sessionOptions) *linkTest {
 	// A listing still running when the test ends finds the server closed:
 	// connecting again then fails, on a host that does not exist.
 	l.remote.w, l.remote.target = a.w, fileTarget{Host: "gone"}
+	a.newDownloadSession = func(context.Context, fileTarget) *fileSession { return l.remote }
 	l.main = ui.NewTester(a.view, 1100, 700)
 	t.Cleanup(l.main.Close)
 	l.main.Frame()
@@ -72,9 +74,7 @@ func (l *linkTest) window() (*filesWindow, *ui.Tester) {
 		l.t.Fatal(err)
 	}
 	l.main.Frame()
-	if len(l.a.group.files) != 1 {
-		l.t.Fatal("no SFTP window")
-	}
+	waitFrames(l.t, l.main, "folder window", func() bool { return len(l.a.group.files) == 1 })
 	v := l.a.group.files[0]
 	v.session, v.right.files = l.remote, l.remote
 	tt := ui.NewTester(v.view, 1100, 700)
@@ -221,13 +221,14 @@ func TestDownloadLinkFile(t *testing.T) {
 			l.server.files["/app.bin"] = []byte("home") // the fake's home is /
 			l.tab.app.offerDownload(l.tab, c.link, c.cwd)
 			l.main.Frame()
-			v, tt := l.window()
+			d := l.download()
+			tt := l.main
 			to := filepath.Join(l.home, "Downloads")
 			waitFrames(t, tt, "download", func() bool {
-				return v.result.Peek() != "" && !v.busy.Peek() && v.left.dir == to
+				return !d.busy.Peek()
 			})
 			if got, err := os.ReadFile(filepath.Join(to, "app.bin")); string(got) != c.want {
-				t.Fatalf("downloaded %q, want %q: %v %s", got, c.want, err, v.result.Peek())
+				t.Fatalf("downloaded %q, want %q: %v %s", got, c.want, err, d.status.Peek())
 			}
 			noPartialFiles(t, to, l.server)
 		})
@@ -238,38 +239,17 @@ func TestDownloadLinkExisting(t *testing.T) {
 	l := newLinkTest(t, linkSession)
 	l.server.files["/app.bin"] = []byte("new")
 	local := filepath.Join(l.home, "Downloads", "app.bin")
-	writeFile(t, local, "old", 0o644)
-	l.click("/app.bin")
-	v, tt := l.window()
-	waitFrames(t, tt, "question", func() bool { return v.prompt.Peek() != nil })
-	if v.prompt.Peek().title != "File exists" {
-		t.Fatalf("asked %+v", v.prompt.Peek())
-	}
+	writeFile(t, local, "old", 0644)
+	l.accept("/app.bin")
+	waitFrames(t, l.main, "download", func() bool { return !l.a.downloads.Peek()[0].busy.Peek() })
 	if got, _ := os.ReadFile(local); string(got) != "old" {
-		t.Fatal("overwritten before the answer")
+		t.Fatal("overwrote existing file")
 	}
-	if err := tt.Click("Skip"); err != nil {
-		t.Fatal(err)
+	if got, _ := os.ReadFile(filepath.Join(l.home, "Downloads", "app (1).bin")); string(got) != "new" {
+		t.Fatal("missing new copy")
 	}
-	waitFrames(t, tt, "skip", func() bool { return !v.busy.Peek() })
-	if got, _ := os.ReadFile(local); string(got) != "old" {
-		t.Fatal("overwritten")
-	}
-
-	// A second download reuses the window.
-	l.server.mu.Lock()
-	l.server.files["/more.txt"] = []byte("more")
-	l.server.mu.Unlock()
-	l.click("/more.txt")
-	if err := l.main.Click("Download"); err != nil {
-		t.Fatal(err)
-	}
-	waitFrames(t, tt, "second download", func() bool {
-		got, _ := os.ReadFile(filepath.Join(l.home, "Downloads", "more.txt"))
-		return string(got) == "more"
-	})
-	if len(l.a.group.files) != 1 {
-		t.Fatal("a second window opened")
+	if len(l.a.group.files) != 0 {
+		t.Fatal("opened SFTP for a file")
 	}
 }
 
@@ -287,10 +267,12 @@ func TestDownloadLinkFolderAndMissing(t *testing.T) {
 	if err := l.main.Click("Download"); err != nil {
 		t.Fatal(err)
 	}
-	waitFrames(t, tt, "error", func() bool { return v.prompt.Peek() != nil })
-	if !strings.Contains(joinLines(v.prompt.Peek().lines), "/srv/none.txt") {
-		t.Fatalf("error says %q", joinLines(v.prompt.Peek().lines))
+	d := l.a.downloads.Peek()[0]
+	waitFrames(t, l.main, "error", func() bool { return !d.busy.Peek() })
+	if d.path != "" || !strings.Contains(d.status.Peek(), "No such") {
+		t.Fatal(d.status.Peek())
 	}
+
 }
 
 // accept clicks link and accepts the question.
@@ -305,31 +287,24 @@ func (l *linkTest) accept(link string) {
 
 func TestDownloadLinkFailedLogin(t *testing.T) {
 	l := newLinkTest(t, linkSession)
-	l.server.files["/a.txt"], l.server.files["/b.txt"] = []byte("a"), []byte("b")
+	l.server.files["/a.txt"] = []byte("a")
 	conn := l.remote.conn
-	l.remote.conn = nil // connecting fails, on the host that does not exist
-	l.click("/a.txt")
-	v, tt := l.window()
-	waitFrames(t, tt, "failure", func() bool {
-		status := v.right.status.Peek()
-		return status != "" && status != "Loading…"
-	})
-
+	l.remote.conn = nil
+	l.accept("/a.txt")
+	d := l.a.downloads.Peek()[0]
+	waitFrames(t, l.main, "failure", func() bool { return !d.busy.Peek() })
+	if d.path != "" {
+		t.Fatal("failed download published")
+	}
 	l.remote.mu.Lock()
 	l.remote.conn = conn
 	l.remote.mu.Unlock()
-	v.right.browse("", "") // Refresh, after the user gave up
-	waitFrames(t, tt, "listing", func() bool { return v.right.dir == "/" })
-	if v.busy.Peek() || v.result.Peek() != "" || len(v.pending) != 0 {
-		t.Fatal("a later listing downloaded")
+	if err := l.main.Click("Retry"); err != nil {
+		t.Fatal(err)
 	}
-
-	// A new click downloads only what it names.
-	l.accept("/b.txt")
-	to := filepath.Join(l.home, "Downloads")
-	waitFrames(t, tt, "download", func() bool { return v.result.Peek() != "" && !v.busy.Peek() })
-	if _, err := os.Stat(filepath.Join(to, "a.txt")); !os.IsNotExist(err) {
-		t.Fatalf("the abandoned file arrived: %v", err)
+	waitFrames(t, l.main, "retry", func() bool { return !d.busy.Peek() })
+	if d.path == "" {
+		t.Fatal(d.status.Peek())
 	}
 }
 
@@ -338,15 +313,12 @@ func TestDownloadLinkTwiceWhileWaiting(t *testing.T) {
 	l.server.files["/a.txt"], l.server.files["/b.txt"] = []byte("a"), []byte("b")
 	l.accept("/a.txt")
 	l.accept("/b.txt") // before the window has listed anything
-	v := l.a.group.files[0]
-	v.session, v.right.files = l.remote, l.remote
-	tt := ui.NewTester(v.view, 1100, 700)
-	t.Cleanup(tt.Close)
+	tt := l.main
 	to := filepath.Join(l.home, "Downloads")
 	waitFrames(t, tt, "both", func() bool {
 		a, _ := os.ReadFile(filepath.Join(to, "a.txt"))
 		b, _ := os.ReadFile(filepath.Join(to, "b.txt"))
-		return string(a) == "a" && string(b) == "b" && !v.busy.Peek()
+		return string(a) == "a" && string(b) == "b" && !l.a.downloading()
 	})
 }
 
@@ -565,8 +537,8 @@ func TestDownloadLinkSavedFolder(t *testing.T) {
 	if !strings.HasSuffix(l.question(), "To this computer:\n"+saved) {
 		t.Fatalf("question: %q", l.question())
 	}
-	v, tt := l.window()
-	waitFrames(t, tt, "download", func() bool { return v.result.Peek() != "" && !v.busy.Peek() && v.left.dir == saved })
+	d := l.download()
+	waitFrames(t, l.main, "download", func() bool { return !d.busy.Peek() })
 	if got, err := os.ReadFile(filepath.Join(saved, "a.txt")); string(got) != "a" {
 		t.Fatalf("downloaded %q, %v", got, err)
 	}
@@ -630,8 +602,8 @@ func TestDownloadLinkChangeFolder(t *testing.T) {
 	if !strings.HasSuffix(l.question(), "\n"+other) || !l.main.HasText(other) {
 		t.Fatalf("question: %q, shown %q", l.question(), l.main.Texts())
 	}
-	v, tt := l.window()
-	waitFrames(t, tt, "download", func() bool { return v.result.Peek() != "" && !v.busy.Peek() && v.left.dir == other })
+	d := l.download()
+	waitFrames(t, l.main, "download", func() bool { return !d.busy.Peek() })
 	if got, err := os.ReadFile(filepath.Join(other, "a.txt")); string(got) != "a" {
 		t.Fatalf("downloaded %q, %v", got, err)
 	}
@@ -680,4 +652,13 @@ func TestDownloadFolderSetting(t *testing.T) {
 	if stored() != "" || !tt.HasText(downloads) {
 		t.Fatalf("default again: %q, %q", stored(), tt.Texts())
 	}
+}
+
+func (l *linkTest) download() *linkDownload {
+	l.t.Helper()
+	if err := l.main.Click("Download"); err != nil {
+		l.t.Fatal(err)
+	}
+	l.main.Frame()
+	return l.a.downloads.Peek()[len(l.a.downloads.Peek())-1]
 }

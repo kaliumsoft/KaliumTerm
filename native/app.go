@@ -62,13 +62,15 @@ type layoutKey struct {
 
 // nativeApp is the state of the native window, which the view shows.
 type nativeApp struct {
-	w       *workspace
-	group   *windowGroup
-	closeOK bool // the user confirmed closing the window with sessions running
-	win     *mygo.Window
-	frame   *windowFrame
-	ctx     atomic.Pointer[ui.Context] // of the window that opened this one, until its view is made
-	loadErr error
+	downloads          *ui.Signal[[]*linkDownload]
+	newDownloadSession func(context.Context, fileTarget) *fileSession
+	w                  *workspace
+	group              *windowGroup
+	closeOK            bool // the user confirmed closing the window with sessions running
+	win                *mygo.Window
+	frame              *windowFrame
+	ctx                atomic.Pointer[ui.Context] // of the window that opened this one, until its view is made
+	loadErr            error
 
 	tabs    *ui.Signal[[]*tab]
 	active  *ui.Signal[string]
@@ -131,6 +133,7 @@ func newNativeApp(w *workspace, loadErr error) *nativeApp {
 	data := w.snapshot()
 	a := &nativeApp{
 		w: w, loadErr: loadErr, pickFolder: pickFolder,
+		downloads: ui.NewSignalFunc([]*linkDownload(nil), nil), newDownloadSession: w.newFileSession,
 		tabs:         ui.NewSignalFunc([]*tab(nil), nil),
 		active:       ui.NewSignal(""),
 		layouts:      ui.NewSignalFunc([]*paneNode(nil), nil),
@@ -611,7 +614,7 @@ func (a *nativeApp) quitBlocked(sessionEnding bool) bool {
 	offers := a.folderOffers(a.group.tabs(), a.group.unsaved...)
 	ask := &confirmRequest{title: "Quit KaliumTerm?", ok: "Quit", destructive: true}
 	message := "Sessions are still running. Quitting ends them."
-	if slices.ContainsFunc(a.group.files, func(v *filesWindow) bool { return v.busy.Peek() }) {
+	if slices.ContainsFunc(a.group.windows, func(b *nativeApp) bool { return b.downloading() }) || slices.ContainsFunc(a.group.files, func(v *filesWindow) bool { return v.busy.Peek() }) {
 		message = "Files are still being transferred. Quitting stops the transfers and ends all sessions."
 	} else if !slices.ContainsFunc(a.group.tabs(), (*tab).needsConfirm) {
 		if len(offers) == 0 {
@@ -875,6 +878,7 @@ func (a *nativeApp) view() {
 				return key
 			}, a.layout)
 		})
+		a.downloadBar()
 	})
 	a.sessionsDialog()
 	a.keysDialog()
