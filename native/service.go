@@ -2,7 +2,6 @@ package native
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"encoding/pem"
@@ -160,7 +159,7 @@ func (w *workspace) saveCollection(collection string, raw []byte) (storage.Data,
 	return data, err
 }
 
-var errPasswordKept = errors.New("host saved, but the password saved for its old address could not be removed and may be sent to the new one: remove it with Password")
+var errPasswordKept = errors.New("host saved. The old password remains in the keyring but will no longer be used for this host")
 
 // deleteRecord deletes a record and the secrets saved for it.
 // When the record is gone but a secret remains, it returns the new data
@@ -175,6 +174,10 @@ func (w *workspace) deleteRecord(collection, id string) (storage.Data, error) {
 
 var errSecretKept = errors.New("record deleted, but a saved key file or credential could not be removed")
 
+func equalID(a, b *string) bool {
+	return a == b || a != nil && b != nil && *a == *b
+}
+
 // editCollection saves (body) or removes (id) a record. cleanupFailed
 // reports a saved credential of a deleted record, or of a host's old address,
 // that could not be removed.
@@ -184,27 +187,46 @@ func (w *workspace) editCollection(remove bool, collection, id string, body []by
 		return storage.Data{}, false, err
 	}
 	decode := func(dst any) error { return decodeJSON(body, dst) }
-	var moved []string // hosts that now connect elsewhere
+	secretID := id
+	var moved string
 	err = w.store.Update(func(data *storage.Data) error {
-		moved = nil
-		before := slices.Clone(data.Hosts)
-		defer func() {
-			if remove || collection != "hosts" {
-				return
-			}
-			for _, h := range data.Hosts {
-				if i := slices.IndexFunc(before, func(o storage.Host) bool { return o.ID == h.ID }); i >= 0 &&
-					(!strings.EqualFold(before[i].Address, h.Address) || before[i].Port != h.Port || before[i].Protocol != h.Protocol) {
-					moved = append(moved, h.ID)
-				}
-			}
-		}()
 		if remove {
 			data.DropReferences(id)
 		}
 		switch collection {
 		case "hosts":
-			return saveRecord(remove, id, decode, &data.Hosts, func(v *storage.Host) *string { return &v.ID })
+			var host storage.Host
+			if !remove {
+				if err := decode(&host); err != nil {
+					return err
+				}
+				host.PasswordID = "" // never take a keyring reference from the editor
+				id = host.ID
+			}
+			for i, old := range data.Hosts {
+				if old.ID != id {
+					continue
+				}
+				if remove {
+					secretID = old.CredentialID()
+					data.Hosts = slices.Delete(data.Hosts, i, i+1)
+					return nil
+				}
+				host.PasswordID = old.PasswordID
+				if !strings.EqualFold(old.Address, host.Address) || old.Port != host.Port ||
+					old.Protocol != host.Protocol || old.Username != host.Username ||
+					!equalID(old.IdentityID, host.IdentityID) {
+					moved = old.CredentialID()
+					host.PasswordID = storage.NewRecordID()
+				}
+				data.Hosts[i] = host
+				return nil
+			}
+			if remove {
+				return fmt.Errorf("record not found")
+			}
+			data.Hosts = append(data.Hosts, host)
+			return nil
 		case "identities":
 			return saveRecord(remove, id, decode, &data.Identities, func(v *storage.Identity) *string { return &v.ID })
 		case "keys":
@@ -236,8 +258,8 @@ func (w *workspace) editCollection(remove bool, collection, id string, body []by
 		return storage.Data{}, false, err
 	}
 	// A saved password belongs to the destination it was typed for.
-	for _, id := range moved {
-		if err := credential.Set(id, ""); err != nil {
+	if moved != "" {
+		if err := credential.Set(moved, ""); err != nil {
 			cleanupFailed = true
 		}
 	}
@@ -251,7 +273,7 @@ func (w *workspace) editCollection(remove bool, collection, id string, body []by
 			}
 			fallthrough
 		case "hosts", "identities":
-			if err := credential.Set(id, ""); err != nil {
+			if err := credential.Set(secretID, ""); err != nil {
 				// The profile deletion is already committed. Keep the saved snapshot usable.
 				cleanupFailed = true
 			}
@@ -288,63 +310,51 @@ func (w *workspace) setHostGroup(chosen map[string]bool, group string) (storage.
 	return w.store.Snapshot(), nil
 }
 
-// authorizeCredential reports whether id names a saved host, identity or
-// key, the only records with secrets.
-func (w *workspace) authorizeCredential(id string) error {
+// credentialID resolves the keyring entry for a saved host, identity or key.
+func (w *workspace) credentialID(id string) (string, error) {
 	if err := w.requireStore(); err != nil {
-		return err
+		return "", err
 	}
 	data := w.store.Snapshot()
 	for _, item := range data.Hosts {
 		if item.ID == id {
-			return nil
+			return item.CredentialID(), nil
 		}
 	}
 	for _, item := range data.Identities {
 		if item.ID == id {
-			return nil
+			return id, nil
 		}
 	}
 	for _, item := range data.Keys {
 		if item.ID == id {
-			return nil
+			return id, nil
 		}
 	}
-	return fmt.Errorf("record not found")
+	return "", fmt.Errorf("record not found")
 }
 
 // saveCredential saves the password or passphrase of a record, or removes
 // it when secret is empty.
 func (w *workspace) saveCredential(id, secret string) error {
-	if err := w.authorizeCredential(id); err != nil {
+	secretID, err := w.credentialID(id)
+	if err != nil {
 		return err
 	}
 	if len(secret) > 4096 {
 		return fmt.Errorf("the secret exceeds 4 KiB")
 	}
 	w.credentialVersion.Add(1)
-	if err := credential.Set(id, secret); err != nil {
+	if err := credential.Set(secretID, secret); err != nil {
 		return err
 	}
 	return nil
 }
 
-func (w *workspace) findKey(id string) error {
-	if err := w.requireStore(); err != nil {
-		return err
-	}
-	for _, key := range w.store.Snapshot().Keys {
-		if key.ID == id {
-			return nil
-		}
-	}
-	return fmt.Errorf("key not found")
-}
-
 // importPrivateKey saves the private key file of a key record, and its public
 // key in the record.
 func (w *workspace) importPrivateKey(id string, raw []byte) error {
-	if err := w.findKey(id); err != nil {
+	if err := w.requireStore(); err != nil {
 		return err
 	}
 	if len(raw) > 1<<20 {
@@ -354,26 +364,7 @@ func (w *workspace) importPrivateKey(id string, raw []byte) error {
 	if err != nil {
 		return err
 	}
-	path, err := w.store.KeyPath(id)
-	if err != nil {
-		return err
-	}
-	_, statErr := os.Stat(path)
-	if err := w.store.WriteKey(id, raw); err != nil {
-		return err
-	}
-	if public == "" && statErr != nil {
-		return nil // a first private key: the public key typed in the record may be its own
-	}
-	return w.store.Update(func(data *storage.Data) error {
-		for i := range data.Keys {
-			if key := &data.Keys[i]; key.ID == id {
-				key.Kind, _, _ = strings.Cut(public, " ")
-				key.Kind, key.Public = cmp.Or(key.Kind, "Locked key"), public
-			}
-		}
-		return nil
-	})
+	return w.store.ReplaceKey(id, raw, public)
 }
 
 // Encrypted OpenSSH keys expose the public key before unlocking. Legacy

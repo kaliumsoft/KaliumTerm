@@ -352,19 +352,25 @@ func (a *nativeApp) downloadFolderSetting() {
 			}).Style(smallMuted, s.BreakAll(true))
 		})
 		ui.Row().Style(settingControl, s.Gap(8)).Children(func() {
-			ui.Button("Choose…").Label("Choose download folder").OnClick(func() {
+			folderButtons(saved, func() {
 				from, _, _ := downloadFolder(saved())
 				a.chooseFolder(a.settings.window, from, save)
-			})
-			ui.Button("Use default").Disabled(func() bool { return saved() == "" }).
-				Tooltip(func() string {
-					if saved() == "" {
-						return "The system's Downloads folder is already in use."
-					}
-					return "Download to the system's Downloads folder."
-				}).OnClick(func() { save("") })
+			}, func() { save("") }, "The system's Downloads folder is already in use.", "Download to the system's Downloads folder.")
 		})
 	})
+}
+
+// folderButtons choose a download folder, or go back to the default one,
+// which the second is disabled for while unused.
+func folderButtons(saved func() string, choose, useDefault func(), unused, back string) {
+	ui.Button("Choose…").Label("Choose download folder").OnClick(choose)
+	ui.Button("Use default").Disabled(func() bool { return saved() == "" }).
+		Tooltip(func() string {
+			if saved() == "" {
+				return unused
+			}
+			return back
+		}).OnClick(useDefault)
 }
 
 func (a *nativeApp) connectionSettings() {

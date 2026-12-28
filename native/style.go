@@ -365,9 +365,19 @@ var (
 	tabArrowButton = s.Width(tabArrowWidth)
 	tabMenuAnchor  = s.Of(s.Width(s.Fill), s.Height(0), s.Invisible(true))
 	tabActive      = s.Of(s.Background(s.Palette.Surface), s.BorderColor(s.Palette.Accent), s.TextColor(s.Palette.Text))
-	statusDotStyle = s.Of(s.Width(8), s.Height(8), s.Radius(4), s.NoShrink(true), s.Background(s.Palette.Success))
-	tabTitle       = s.Of(s.SingleLine(true), s.MinWidth(0), s.Grow(1))
-	tabClose       = s.Of(s.Width(18), s.Height(18), s.Radius(5), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+	// The tabs of a split are one slab, rounded at its ends, with a faint
+	// line along it, stronger while the split is on screen.
+	groupFill        = s.Palette.TextMuted.Alpha(0.06) // fainter than the lit tab's surface
+	groupLine        = s.Palette.TextMuted.Alpha(0.3)
+	shownGroupLine   = s.Palette.TextMuted.Alpha(0.7)
+	tabInGroup       = s.Of(s.Background(groupFill), s.BorderColor(groupLine), s.Hover(s.Background(s.Palette.SurfaceHover)))
+	tabAfterAnother  = s.Of(s.Radius(0, 8, 0, 0))
+	tabBeforeAnother = s.Of(s.Radius(8, 0, 0, 0))
+	tabBetween       = s.Of(s.Radius(0))
+	tabGrouped       = s.Of(s.BorderColor(shownGroupLine))
+	statusDotStyle   = s.Of(s.Width(8), s.Height(8), s.Radius(4), s.NoShrink(true), s.Background(s.Palette.Success))
+	tabTitle         = s.Of(s.SingleLine(true), s.MinWidth(0), s.Grow(1))
+	tabClose         = s.Of(s.Width(18), s.Height(18), s.Radius(5), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 		s.Opacity(0), s.GroupHover(s.Opacity(1)), s.Hover(s.Background(s.Palette.SurfaceHover)), s.Cursor(s.CursorPointer))
 	tabCloseShown = s.Opacity(1)
 	noticeStyle   = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Padding(8, 14),

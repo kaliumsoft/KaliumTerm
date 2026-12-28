@@ -38,6 +38,10 @@ func newTabStrip() tabStrip {
 func (a *nativeApp) tabBar() {
 	bar := ui.Row().Style(tabBarStyle)
 	a.strip.size = bar.Size()
+	bar.OnDrop(func(d *draggedTab, p ui.Point) {
+		_, overflow := a.tabView()
+		d.to, d.strip, d.atStart = a, true, overflow && p.X < bar.Bounds().X+tabArrowWidth
+	})
 	bar.OnScroll(a.wheelTabs).Children(func() {
 		a.tabArrow(tabsLeft)
 		ui.Row().Style(tabStripStyle).Label("Sessions").Role(ui.RoleTabList).TrackScroll(a.strip.scroll).Scrollbars(false).Children(func() {
@@ -49,14 +53,15 @@ func (a *nativeApp) tabBar() {
 	})
 
 	type shown struct {
-		id              string
-		found, overflow bool
-		width           float32
+		id       string
+		at       int // moves as tabs are reordered
+		overflow bool
+		width    float32
 	}
 	ui.Watch(func() shown {
-		id := a.active.Get()
+		id := a.keyboardID()
 		_, overflow := a.tabView()
-		return shown{id, slices.ContainsFunc(a.tabs.Get(), func(t *tab) bool { return t.id == id }), overflow, a.strip.size.Get().Width}
+		return shown{id, slices.IndexFunc(a.tabs.Get(), func(t *tab) bool { return t.id == id }), overflow, a.strip.size.Get().Width}
 	}, func(now, _ shown) { a.revealTab(now.id) })
 }
 
@@ -156,8 +161,7 @@ func (a *nativeApp) tabArrow(side tabSide) {
 		for _, t := range a.hiddenTabs(side) {
 			m.Item(t.title.Get()).ID(t.id).OnClick(func() {
 				if a.tab(t.id) == t { // not closed or moved since
-					a.show(t.id)
-					a.revealTab(t.id) // the active one may be hidden
+					a.pick(t.id)
 				}
 			})
 		}

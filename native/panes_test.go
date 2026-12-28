@@ -101,7 +101,7 @@ func (d *dropTester) at(id string, x, y float32) ui.Point {
 			r = n.Bounds
 		}
 	}
-	if r.H < 100 {
+	if r.H < 50 {
 		d.t.Fatalf("no pane %q", id)
 	}
 	return ui.Point{X: r.X + r.W*x, Y: r.Y + r.H*y}
@@ -280,13 +280,16 @@ func TestDropOnPaneOfAnotherWindow(t *testing.T) {
 	if b.tab("two") != moved || moved.app != b || tabNames(a) != "one three" || b.target() != moved {
 		t.Fatalf("tabs %q and %q", tabNames(a), tabNames(b))
 	}
+	// From another window the middle of a grouped pane splits it too.
+	other.drop(a, "three", other.at("four", 0.6, 0.5))
+	d.Frame()
+	other.Frame()
+	wantShape(t, b, "three", "(two/(four|three))")
 	// A window left without tabs closes.
 	other.drop(a, "one", other.at("four", 0.1, 0.5))
 	d.Frame()
 	other.Frame()
-	wantShape(t, b, "one", "(two/(one|four))")
-	other.drop(a, "three", other.at("four", 0.9, 0.5))
-	d.Frame()
+	wantShape(t, b, "one", "(two/((one|four)|three))")
 	other.Frame()
 	if len(a.group.windows) != 1 || a.group.windows[0] != b {
 		t.Fatal("the emptied window did not close")
@@ -367,4 +370,209 @@ func TestLayoutButtonFollowsSplit(t *testing.T) {
 	if glyph() != plain {
 		t.Fatal("one pane is not a plain frame again")
 	}
+}
+
+// sizes are the widths and heights of the panes of ids, as laid out.
+func (d *dropTester) sizes(ids ...string) (out []ui.Point) {
+	d.t.Helper()
+	for _, id := range ids {
+		from, to := d.at(id, 0, 0), d.at(id, 1, 1)
+		out = append(out, ui.Point{X: to.X - from.X, Y: to.Y - from.Y})
+	}
+	return out
+}
+
+// choose picks item in the header's Layout menu.
+func (d *dropTester) choose(item string) {
+	d.t.Helper()
+	if err := d.Click("Layout"); err != nil {
+		d.t.Fatal(err)
+	}
+	if err := d.ChooseMenuItem(item); err != nil {
+		d.t.Fatalf("%v: %q", err, d.Menu())
+	}
+	d.Frame()
+}
+
+func TestRearrangeTwoPanes(t *testing.T) {
+	a, d := dropApp(t, "one", "two")
+	a.update(func() {
+		for _, t := range a.tabs.Peek() {
+			t.info.Interactive = false // its command line takes the keyboard
+		}
+		a.placeBeside("one", "two", false, false)
+		a.show("one")
+	})
+	d.Frame()
+	// The keyboard is in the pane that is not the active one.
+	if err := d.Click("Command for two"); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ item, want string }{
+		{"Arrange top and bottom", "(one/two)"},
+		{"Arrange side by side", "(one|two)"},
+	} {
+		d.choose(c.item)
+		wantShape(t, a, "one", c.want)
+		if a.splitOpen.Peek() || a.splitReq != nil || tabNames(a) != "one two" {
+			t.Fatalf("%s asked for a session: %q", c.item, tabNames(a))
+		}
+		if a.target().id != "two" || !d.Focused("Command for two") {
+			t.Fatalf("%s moved the keyboard from its pane to %q", c.item, a.target().id)
+		}
+	}
+	// The same direction again keeps the sizes dragged.
+	tree := a.tree("one")
+	tree.ratio.Set(70)
+	d.Frame()
+	d.choose("Arrange side by side")
+	a.update(func() { a.splitActive("horizontal") }) // as the View menu
+	d.Frame()
+	if a.tree("one") != tree || tree.ratio.Peek() != 70 || a.splitOpen.Peek() {
+		t.Fatal("the dragged size was lost")
+	}
+}
+
+func TestRearrangeManyPanes(t *testing.T) {
+	names := []string{"p0", "p1", "p2", "p3", "p4", "p5"}
+	for _, count := range []int{3, 6} {
+		a, d := dropApp(t, names...)
+		ids := names[:count]
+		a.update(func() {
+			// Lopsided: every new pane splits the last one.
+			for i := 1; i < count; i++ {
+				a.placeBeside(ids[i-1], ids[i], i%2 == 0, false)
+			}
+		})
+		d.Frame()
+		for _, vertical := range []bool{false, true} {
+			a.update(func() { a.splitActive(map[bool]string{false: "horizontal", true: "vertical"}[vertical]) })
+			d.Frame()
+			tree := a.tree(ids[0])
+			if !tree.runs(vertical) || !slices.Equal(tree.ids(), ids) || a.active.Peek() != ids[count-1] || a.splitOpen.Peek() {
+				t.Fatalf("%d panes: %s", count, shape(tree))
+			}
+			sizes := d.sizes(ids...)
+			for _, size := range sizes {
+				// The gaps between the panes make them unequal by a few DIPs.
+				if dx, dy := size.X-sizes[0].X, size.Y-sizes[0].Y; max(dx, -dx) > 8 || max(dy, -dy) > 8 {
+					t.Fatalf("%d panes, vertical %v: sizes %v", count, vertical, sizes)
+				}
+			}
+		}
+	}
+}
+
+func TestLayoutMenuOfTabs(t *testing.T) {
+	a, d := dropApp(t, "one", "two", "three")
+	// A tab showing alone is asked what goes beside it.
+	d.choose("Split side by side")
+	if !a.splitOpen.Peek() || a.splitReq == nil || a.splitReq.beside != "one" {
+		t.Fatal("a lone tab was not asked")
+	}
+	a.update(func() {
+		a.splitOpen.Set(false)
+		a.placeBeside("one", "two", false, false)
+		a.show("three")
+	})
+	d.Frame()
+	d.Advance(time.Second) // the dialog fades out
+	// From the menu of a tab whose group is not showing.
+	if err := d.RightClick("one"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.ChooseMenuItem("Layout", "Arrange top and bottom"); err != nil {
+		t.Fatalf("%v: %q", err, d.Menu())
+	}
+	d.Frame()
+	wantShape(t, a, "one", "(one/two)")
+	if a.splitOpen.Peek() || a.splitReq != nil || a.target().id != "one" || tabNames(a) != "one two three" {
+		t.Fatal("the group was not rearranged and shown")
+	}
+}
+
+func TestDropInMiddleSwaps(t *testing.T) {
+	a, d := dropApp(t, "one", "two", "three", "four")
+	d.drop(a, "two", d.at("one", 0.9, 0.5))
+	a.tree("one").ratio.Set(60)
+	d.drop(a, "one", d.at("two", 0.5, 0.5))
+	wantShape(t, a, "one", "(two|one)")
+	if a.tree("one").ratio.Peek() != 60 || a.target().id != "one" {
+		t.Fatal("the swap changed the sizes, or left the keyboard behind")
+	}
+	d.drop(a, "three", d.at("one", 0.5, 0.9))
+	a.tree("one").second.ratio.Set(30)
+	d.Frame()
+	wantShape(t, a, "three", "(two|(one/three))")
+	// The corner of the middle, across two splits.
+	d.drop(a, "two", d.at("three", 0.3, 0.7))
+	wantShape(t, a, "two", "(three|(one/two))")
+	tree := a.tree("two")
+	if tree.ratio.Peek() != 60 || tree.second.ratio.Peek() != 30 || a.target().id != "two" || tabNames(a) != "three one two four" {
+		t.Fatalf("ratios %v %v, tabs %q", tree.ratio.Peek(), tree.second.ratio.Peek(), tabNames(a))
+	}
+	// Its own pane.
+	d.drop(a, "two", d.at("two", 0.5, 0.5))
+	if a.tree("two") != tree {
+		t.Fatal("a drop on its own pane changed the group")
+	}
+	// Near an edge it moves; a tab from outside splits in the middle too.
+	d.drop(a, "two", d.at("three", 0.1, 0.5))
+	wantShape(t, a, "two", "((two|three)|one)")
+	d.drop(a, "four", d.at("one", 0.6, 0.5))
+	wantShape(t, a, "four", "((two|three)|(one|four))")
+}
+
+func TestSwapPreview(t *testing.T) {
+	a, d := dropApp(t, "one", "two")
+	d.drop(a, "two", d.at("one", 0.9, 0.5))
+	left, right := d.at("one", 0.1, 0.8), d.at("one", 0.9, 0.8)
+	pixel := func(p ui.Point) string { return fmt.Sprint(d.Image().At(int(p.X), int(p.Y))) }
+	plain := pixel(left)
+	d.over(a, "two", d.at("one", 0.5, 0.5))
+	if pixel(left) == plain || pixel(right) == plain {
+		t.Fatal("a swap does not highlight the whole pane")
+	}
+	d.MoveTo(d.at("one", 0.1, 0.5))
+	d.Frame()
+	if pixel(left) == plain || pixel(right) != plain {
+		t.Fatal("a split does not highlight half the pane")
+	}
+}
+
+// Where no tab or pane takes it, the window does: the system shows that the
+// drop is possible, and no new window opens.
+func TestDropTabOnTheWindowItself(t *testing.T) {
+	a, d := dropApp(t, "one", "two", "three")
+	d.drop(a, "two", d.at("one", 0.9, 0.5))
+	l, r := d.at("one", 1, 0.5), d.at("two", 0, 0.5)
+	gap, header := ui.Point{X: (l.X + r.X) / 2, Y: l.Y}, ui.Point{X: 40, Y: 30}
+	for _, p := range []ui.Point{gap, header} {
+		d.drop(a, "three", p)
+		if d.drag.to != a || d.drag.at != nil || d.drag.strip || d.drag.beside != "" {
+			t.Fatalf("%v: dropped as %+v", p, *d.drag)
+		}
+		if shape(a.tree("one")) != "(one|two)" || names(a) != "one,two,three" || len(a.group.windows) != 1 {
+			t.Fatalf("%v: tabs %s in %d windows", p, names(a), len(a.group.windows))
+		}
+	}
+	// From another window the tab moves here, without a split.
+	for _, p := range []ui.Point{gap, header} {
+		b := a.openWindow(nil)
+		a.moveTab(a.tab("three"), b, nil)
+		d.Frame()
+		d.drop(b, "three", p)
+		d.Frame()
+		if names(a) != "one,two,three" || a.tree("three") != nil || len(b.tabs.Peek()) != 0 {
+			t.Fatalf("%v: tabs %s, %d left behind", p, names(a), len(b.tabs.Peek()))
+		}
+	}
+}
+
+func names(a *nativeApp) string {
+	var out []string
+	for _, t := range a.tabs.Peek() {
+		out = append(out, t.id)
+	}
+	return strings.Join(out, ",")
 }

@@ -264,7 +264,7 @@ func (f *fileSession) list(remote string) (current string, entries []sftpEntry, 
 }
 
 // download copies a file to dst and returns its permission bits.
-func (f *fileSession) download(remote string, dst io.Writer) (mode uint32, err error) {
+func (f *fileSession) download(remote string, dst io.Writer, count func(int) error) (mode uint32, err error) {
 	err = f.run(remote, func(c *sftpClient) error {
 		entry, err := c.Stat(remote)
 		if err != nil {
@@ -274,7 +274,12 @@ func (f *fileSession) download(remote string, dst io.Writer) (mode uint32, err e
 			return errSelectFile
 		}
 		mode = entry.Mode & 0o777
-		return c.Download(remote, dst)
+		var received uint64
+		err = c.Download(remote, countingWriter{dst, func(n int) error { received += uint64(n); return count(n) }})
+		if err == nil && entry.sizeKnown && received != entry.Size {
+			return fmt.Errorf("size mismatch: received %d bytes, expected %d. Destination unchanged", received, entry.Size)
+		}
+		return err
 	})
 	return mode, err
 }

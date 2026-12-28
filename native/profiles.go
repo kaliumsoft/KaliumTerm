@@ -78,7 +78,7 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 		if host.TermType != "" {
 			options.termType = host.TermType
 		}
-		options.credentials[0] = host.ID
+		options.credentials[0] = host.CredentialID()
 		if options.Protocol == "" {
 			options.Protocol = "ssh"
 		}
@@ -406,7 +406,7 @@ func (w *workspace) jumpChain(data storage.Data, origin storage.Host, id string)
 // sshLoginOptions are the destination, key and saved credentials of an SSH
 // host, with what it leaves to its identity.
 func (w *workspace) sshLoginOptions(data storage.Data, host storage.Host) (sessionOptions, error) {
-	options := sessionOptions{Port: host.Port, workspaceKeys: data.KnownHosts, credentials: [3]string{host.ID}}
+	options := sessionOptions{Port: host.Port, workspaceKeys: data.KnownHosts, credentials: [3]string{host.CredentialID()}}
 	username, keyID := host.Username, host.KeyID
 	if host.IdentityID != nil {
 		for _, identity := range data.Identities {

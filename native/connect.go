@@ -69,7 +69,7 @@ func (a *nativeApp) connectionScreen(t *tab) {
 					ui.Button("Stop reconnecting").OnClick(t.stopReconnecting)
 				}, func() {
 					ui.Row().Style(s.Gap(8), s.Wrap(true), s.GapY(8), s.Justify(s.Center)).Children(func() {
-						ui.Button("Cancel connection").OnClick(func() { a.closeTab(t) })
+						ui.Button("Cancel connection").OnClick(func() { a.closeAndOffer(t) })
 						ui.Button("Show terminal").OnClick(func() { t.connecting.Set(false) })
 					})
 				})

@@ -23,6 +23,10 @@ type windowGroup struct {
 	opened    *ui.Signal[int]
 	// settingsSaved is the last settings save; the next waits for it, so saves land in order.
 	settingsSaved chan struct{}
+	// unsaved are the download folders of closed tabs not yet answered, and
+	// folderUses counts the downloads to a tab's folder, to tell the last.
+	unsaved    []*folderOffer
+	folderUses int
 }
 
 // tabs are those of every window.
@@ -82,17 +86,30 @@ func (a *nativeApp) closeBlocked() bool {
 	if len(a.group.windows) < 2 {
 		return a.quitBlocked(false)
 	}
-	if a.group.quitOK || a.closeOK || !slices.ContainsFunc(a.tabs.Peek(), (*tab).needsConfirm) {
+	if a.group.quitOK || a.closeOK {
 		return false
 	}
-	a.ask(&confirmRequest{title: "Close this window?", message: "Sessions are still running. Closing the window ends them.", ok: "Close window", destructive: true,
-		onOK: func() {
-			if len(a.group.windows) < 2 && a.quitBlocked(false) { // the others closed meanwhile: this quits
-				return
-			}
-			a.closeOK = true
-			a.closeWindow()
-		}})
+	offers := a.folderOffers(a.tabs.Peek(), a.group.unsaved...)
+	running := slices.ContainsFunc(a.tabs.Peek(), (*tab).needsConfirm)
+	if !running && len(offers) == 0 {
+		return false
+	}
+	ask := &confirmRequest{title: "Close this window?", ok: "Close window", destructive: running}
+	if running {
+		ask.message = "Sessions are still running. Closing the window ends them."
+	}
+	save := a.folderCheck(ask, offers)
+	ask.onOK = func() {
+		if !save() {
+			return
+		}
+		if len(a.group.windows) < 2 && a.quitBlocked(false) { // the others closed meanwhile: this quits
+			return
+		}
+		a.closeOK = true
+		a.closeWindow()
+	}
+	a.ask(ask)
 	return true
 }
 
@@ -144,8 +161,8 @@ func (a *nativeApp) removeTab(t *tab) {
 	a.ungroup(t.id)
 	tabs := slices.DeleteFunc(slices.Clone(a.tabs.Peek()), func(other *tab) bool { return other == t })
 	a.tabs.Set(tabs)
-	if a.focused == t.id {
-		a.focused = ""
+	if a.focused.Peek() == t.id {
+		a.focused.Set("")
 	}
 	if a.active.Peek() == t.id {
 		next := ""
@@ -159,26 +176,39 @@ func (a *nativeApp) removeTab(t *tab) {
 }
 
 // moveTab moves t to the window to, in the place of the tab at, or to the end
-// without one. A window left without tabs closes.
+// without one. A window left without tabs closes. In its own window, a tab
+// dropped on one of its group swaps their panes; dropped on another tab, it
+// leaves its group. No group is split by a tab dropped on it: the tab goes
+// before it, or after it.
 //
 // A terminal shows in one view at a time, and a view going away clears the
 // rows it showed: the old window lets go of it before the new one shows it.
 func (a *nativeApp) moveTab(t *tab, to *nativeApp, at *tab) {
-	a.moveTabThen(t, to, at, func() { to.show(t.id) })
+	a.moveTabThen(t, to, at, false, func() { to.show(t.id) })
 }
 
-// moveTabThen is moveTab, with show showing t in another window.
-func (a *nativeApp) moveTabThen(t *tab, to *nativeApp, at *tab, show func()) {
+// moveTabThen is moveTab, after a group of at if after, and with show showing
+// t in another window.
+func (a *nativeApp) moveTabThen(t *tab, to *nativeApp, at *tab, after bool, show func()) {
 	if a.tab(t.id) != t || t == at || !slices.Contains(to.group.windows, to) {
 		return
 	}
-	place := slices.Index(to.tabs.Peek(), at)
+	if at != nil && to.tab(at.id) != at {
+		at = nil
+	}
 	if to == a {
-		if place >= 0 {
-			tabs := slices.DeleteFunc(slices.Clone(a.tabs.Peek()), func(other *tab) bool { return other == t })
-			a.tabs.Set(slices.Insert(tabs, place, t))
+		if at != nil {
+			a.reorder(t, at, after)
 		}
 		return
+	}
+	place := -1
+	if at != nil {
+		block := to.block(at)
+		place = slices.Index(to.tabs.Peek(), block[0])
+		if after && len(block) > 1 {
+			place += len(block)
+		}
 	}
 	a.removeTab(t)
 	t.app = to
@@ -197,6 +227,58 @@ func (a *nativeApp) moveTabThen(t *tab, to *nativeApp, at *tab, show func()) {
 			a.closeWindow()
 		}
 	})
+}
+
+// takeOut takes the pane of t out of its group, for t to show alone. A group
+// on screen stays, with the keyboard in one of the panes left.
+func (a *nativeApp) takeOut(t *tab) {
+	tree := a.tree(t.id)
+	if tree == nil {
+		return
+	}
+	showing, keyboard := a.visible(t.id), a.keyboardID()
+	a.ungroup(t.id)
+	if showing {
+		if keyboard == t.id {
+			keyboard = tree.without(t.id).firstID()
+		}
+		a.show(keyboard)
+	}
+}
+
+// reorder moves t to the place of the tab at.
+func (a *nativeApp) reorder(t, at *tab, after bool) {
+	tree := a.tree(t.id)
+	if tree != nil && tree.has(at.id) {
+		a.swapPanes(t.id, at.id)
+		return
+	}
+	a.takeOut(t)
+	target, tabs := a.block(at), a.tabs.Peek()
+	if tree == nil && len(target) == 1 { // t takes the place of at
+		after = slices.Index(tabs, t) < slices.Index(tabs, at)
+	}
+	tabs = slices.DeleteFunc(slices.Clone(tabs), func(other *tab) bool { return other == t })
+	place := slices.Index(tabs, target[0])
+	if after {
+		place += len(target)
+	}
+	a.tabs.Set(slices.Insert(tabs, place, t))
+}
+
+// leaveGroup takes t out of its group, to the start of the title bar or its
+// end. A tab that shows alone stays.
+func (a *nativeApp) leaveGroup(t *tab, start bool) {
+	if a.tree(t.id) == nil {
+		return
+	}
+	a.takeOut(t)
+	tabs := slices.DeleteFunc(slices.Clone(a.tabs.Peek()), func(other *tab) bool { return other == t })
+	place := len(tabs)
+	if start {
+		place = 0
+	}
+	a.tabs.Set(slices.Insert(tabs, place, t))
 }
 
 // detachTab moves t to a window of its own. The only tab of a window has one already.
@@ -223,10 +305,15 @@ type draggedTab struct {
 	t  *tab
 	to *nativeApp
 	at *tab
+	// after says it was dropped nearer the end of the group of at.
+	after bool
+	// strip says it was dropped on the empty part of the title bar, atStart
+	// before the tabs.
+	strip, atStart bool
 	// beside is the tab whose pane it was dropped on, at the side vertical
-	// and before say (dropSide).
-	beside           string
-	vertical, before bool
+	// and before say (dropSide), or in its place if swap.
+	beside                 string
+	vertical, before, swap bool
 }
 
 func (d *draggedTab) finish(result transfer.Result) {
@@ -236,14 +323,22 @@ func (d *draggedTab) finish(result transfer.Result) {
 		if d.beside == d.t.id { // its own pane
 			return
 		}
+		if d.swap { // a tab of its group, so of the same window
+			d.to.swapPanes(d.t.id, d.beside)
+			return
+		}
 		place := func() { d.to.placeBeside(d.beside, d.t.id, d.vertical, d.before) }
 		if d.to != from {
-			from.moveTabThen(d.t, d.to, nil, place)
+			from.moveTabThen(d.t, d.to, nil, false, place)
 		} else if from.tab(d.t.id) == d.t {
 			place()
 		}
+	case d.strip && d.to == from:
+		if from.tab(d.t.id) == d.t {
+			from.leaveGroup(d.t, d.atStart)
+		}
 	case d.to != nil:
-		from.moveTab(d.t, d.to, d.at)
+		from.moveTabThen(d.t, d.to, d.at, d.after, func() { d.to.show(d.t.id) })
 	case result.Canceled && !result.Escaped && result.Err == nil:
 		from.detachTab(d.t, windowPlace(result.Point))
 	}

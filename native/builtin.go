@@ -47,7 +47,11 @@ func (w *workspace) builtinBackend(ask, challenge builtinPrompt) builtin.Backend
 	return builtin.Backend{
 		KnownKeys: func(o tr.Options) []string {
 			files, _ := standardTrustFiles() // Verify reports the error
-			return knownKeyTypes(o, w.snapshot().KnownHosts, files)
+			var types []string
+			for _, key := range knownPublicKeys(o, w.snapshot().KnownHosts, files) {
+				types = append(types, key.Type())
+			}
+			return types
 		},
 		Verify: func(ctx context.Context, o tr.Options, remote net.Addr, key ssh.PublicKey) error {
 			files, err := standardTrustFiles()

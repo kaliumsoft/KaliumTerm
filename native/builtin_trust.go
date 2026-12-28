@@ -85,10 +85,10 @@ func verifyBuiltin(o tr.Options, remote net.Addr, key ssh.PublicKey, pins []stor
 	return &hostKeyError{problem: problem, error: fmt.Errorf("verify host key for %s (%s %s)", address, problem.KeyType, problem.Fingerprint), options: sessionOptions{presentedKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))}}
 }
 
-// knownKeyTypes are the types of the keys verifyBuiltin compares a server's
+// knownPublicKeys returns the keys verifyBuiltin compares a server's
 // with: those of the pins of a pinned host, otherwise those in files.
-func knownKeyTypes(o tr.Options, pins []storage.KnownHost, files []string) []string {
-	var types []string
+func knownPublicKeys(o tr.Options, pins []storage.KnownHost, files []string) []ssh.PublicKey {
+	var keys []ssh.PublicKey
 	var pinned bool
 	for _, pin := range pins {
 		if !sameKnownHost(pin, o.Host, o.Port) {
@@ -96,11 +96,11 @@ func knownKeyTypes(o tr.Options, pins []storage.KnownHost, files []string) []str
 		}
 		pinned = true
 		if key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(pin.Key)); err == nil {
-			types = append(types, key.Type())
+			keys = append(keys, key)
 		}
 	}
 	if pinned {
-		return types
+		return keys
 	}
 	// knownhosts has no lookup: check a key no host has, and read what it wants.
 	nobody, err := ssh.NewPublicKey(ed25519.PublicKey(make([]byte, ed25519.PublicKeySize)))
@@ -116,9 +116,9 @@ func knownKeyTypes(o tr.Options, pins []storage.KnownHost, files []string) []str
 		var known *knownhosts.KeyError
 		if errors.As(check(address, &net.TCPAddr{}, nobody), &known) {
 			for _, want := range known.Want {
-				types = append(types, want.Key.Type())
+				keys = append(keys, want.Key)
 			}
 		}
 	}
-	return types
+	return keys
 }

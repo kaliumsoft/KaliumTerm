@@ -12,11 +12,16 @@ type splitRequest struct {
 }
 
 // splitActive splits the active session's pane. It asks what goes beside
-// it: another open session, a new local shell or a new connection.
+// it: another open session, a new local shell or a new connection. A pane
+// already in a group asks nothing: the group is arranged that way.
 func (a *nativeApp) splitActive(orientation string) {
 	if t := a.target(); t == nil {
 		// Nothing to split; one session will show alone.
 		a.splitReq = nil
+	} else if tree := a.tree(t.id); tree != nil {
+		a.splitReq = nil
+		a.arrange(tree, orientation == "vertical")
+		return
 	} else {
 		a.splitReq = &splitRequest{beside: t.id, orientation: orientation}
 	}

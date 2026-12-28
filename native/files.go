@@ -991,7 +991,9 @@ func (v *filesWindow) transferBar() {
 					what += " to " + shortName(v.dest, 40)
 				}
 				text := fmt.Sprintf("%s %s · %d/%d files", v.kind.Get(), what, p.Files, p.Total)
-				if p.Size > 0 {
+				if p.PendingDirs > 0 {
+					text = fmt.Sprintf("%s %s · %d files · %s", v.kind.Get(), what, p.Files, fileSize(p.Bytes))
+				} else if p.Size > 0 {
 					text += " · " + fileSize(p.Bytes) + " of " + fileSize(p.Size)
 				}
 				if n := v.queued.Get(); n > 0 {
@@ -1003,6 +1005,8 @@ func (v *filesWindow) transferBar() {
 				ui.ProgressBar(func() float64 {
 					p := v.progress.Get()
 					switch {
+					case p.PendingDirs > 0:
+						return -1
 					case p.Size > 0:
 						return min(float64(p.Bytes)/float64(p.Size), 1)
 					case p.Total > 0:

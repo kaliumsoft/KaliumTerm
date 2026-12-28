@@ -56,6 +56,7 @@ func (s *SerialOptions) UnmarshalJSON(raw []byte) error {
 }
 
 type Host struct {
+	PasswordID       string  `json:"password_id,omitempty"` // empty uses the original host ID
 	SSHAgent         bool    `json:"ssh_agent,omitempty"`
 	SSHEngine        string  `json:"ssh_engine,omitempty"`
 	ID               string  `json:"id"`
@@ -77,6 +78,9 @@ type Host struct {
 	Baud uint32 `json:"baud,omitempty"`
 	// Shell is the program a Local host runs; empty for the system's.
 	Shell string `json:"shell,omitempty"`
+	// DownloadFolder is where an SSH host's files download to; "" is the
+	// folder of the settings.
+	DownloadFolder string `json:"download_folder,omitempty"`
 }
 
 func (h *Host) UnmarshalJSON(raw []byte) error {
@@ -94,6 +98,8 @@ func (h *Host) UnmarshalJSON(raw []byte) error {
 	*h = Host(host)
 	return nil
 }
+
+func (h Host) CredentialID() string { return cmp.Or(h.PasswordID, h.ID) }
 
 func (h Host) Title() string {
 	if h.Label != "" {
@@ -358,20 +364,8 @@ func OpenStore(dir string) (*Store, error) {
 		return nil, err
 	}
 	store := &Store{dir: dir, data: DefaultData()}
-	path := filepath.Join(dir, "data.json")
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return store, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read saved data: %w", err)
-	}
-	if err := json.Unmarshal(raw, &store.data); err != nil {
-		return nil, fmt.Errorf("read saved data at %s: %w", path, err)
-	}
-	store.raw, store.seen = raw, nil
-	if info, err := os.Stat(path); err == nil {
-		store.seen = info
+	if err := store.reload(); err != nil {
+		return nil, err
 	}
 	return store, nil
 }
@@ -393,7 +387,7 @@ func (s *Store) Snapshot() Data {
 // wrote it. The caller holds s.mu.
 func (s *Store) stale() bool {
 	info, err := os.Stat(filepath.Join(s.dir, "data.json"))
-	return err == nil && (s.seen == nil || info.Size() != s.seen.Size() || !info.ModTime().Equal(s.seen.ModTime()))
+	return err == nil && (s.seen == nil || !os.SameFile(info, s.seen) || info.Size() != s.seen.Size() || !info.ModTime().Equal(s.seen.ModTime()))
 }
 
 // reload adopts data.json when another KaliumTerm window, or an earlier
@@ -402,7 +396,7 @@ func (s *Store) stale() bool {
 func (s *Store) reload() error {
 	path := filepath.Join(s.dir, "data.json")
 	info, err := os.Stat(path)
-	if errors.Is(err, os.ErrNotExist) || (err == nil && s.seen != nil && info.Size() == s.seen.Size() && info.ModTime().Equal(s.seen.ModTime())) {
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
@@ -412,7 +406,7 @@ func (s *Store) reload() error {
 	if err != nil {
 		return fmt.Errorf("read saved data at %s: %w", path, err)
 	}
-	if bytes.Equal(disk, s.raw) {
+	if s.raw != nil && bytes.Equal(disk, s.raw) {
 		s.seen = info
 		return nil
 	}
@@ -445,11 +439,28 @@ func (d *Data) DropReferences(id string) {
 
 // Update commits a complete snapshot before publishing it to readers.
 func (s *Store) Update(edit func(*Data) error) error {
+	return s.withWriteLock(func() error { return s.update(edit) })
+}
+
+func (s *Store) withWriteLock(fn func() error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// Edit what another process saved, not this process's older copy.
-	// shortcut: a save by another process between this read and the rename
-	// below is still lost; take a file lock if that window ever matters.
+	if err := os.MkdirAll(s.dir, 0700); err != nil {
+		return err
+	}
+	// The lock must survive replacement of data.json.
+	lock, err := os.OpenFile(filepath.Join(s.dir, "data.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := lockFile(lock); err != nil {
+		return fmt.Errorf("lock saved data: %w", err)
+	}
+	return fn()
+}
+
+func (s *Store) update(edit func(*Data) error) error {
 	if err := s.reload(); err != nil {
 		return err
 	}
@@ -499,6 +510,59 @@ func (s *Store) WriteKey(id string, pem []byte) error {
 		return err
 	}
 	return ReplacePrivateFile(path, pem)
+}
+
+// ReplaceKey keeps the old file until the new public key is committed.
+func (s *Store) ReplaceKey(id string, raw []byte, public string) error {
+	path, err := s.KeyPath(id)
+	if err != nil {
+		return err
+	}
+	return s.withWriteLock(func() error {
+		return replaceKeyFile(path, raw, func(replacing bool) error {
+			return s.update(func(data *Data) error {
+				for i := range data.Keys {
+					key := &data.Keys[i]
+					if key.ID != id {
+						continue
+					}
+					if public != "" || replacing {
+						kind, _, _ := strings.Cut(public, " ")
+						key.Kind, key.Public = cmp.Or(kind, "Locked key"), public
+					}
+					return nil
+				}
+				return errors.New("key not found")
+			})
+		})
+	})
+}
+
+func replaceKeyFile(path string, raw []byte, save func(bool) error) error {
+	backup := path + "." + NewRecordID() + ".bak"
+	err := os.Link(path, backup)
+	replacing := err == nil
+	if !replacing && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("back up private key: %w", err)
+	}
+	err = ReplacePrivateFile(path, raw)
+	if err == nil {
+		if err = save(replacing); err != nil {
+			if !replacing {
+				return errors.Join(err, os.Remove(path))
+			}
+			if restore := os.Rename(backup, path); restore != nil {
+				return errors.Join(err, fmt.Errorf("restore failed, previous key kept at %s: %w", backup, restore))
+			}
+			return err
+		}
+	}
+	if replacing {
+		if cleanup := os.Remove(backup); cleanup != nil {
+			return errors.Join(err, fmt.Errorf("remove private key backup: %w", cleanup))
+		}
+	}
+	return err
 }
 
 func ReplacePrivateFile(path string, contents []byte) error {
