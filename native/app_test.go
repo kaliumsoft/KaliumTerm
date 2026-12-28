@@ -3,6 +3,7 @@ package native
 import (
 	"context"
 	"encoding/json"
+	"image/png"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -155,6 +156,38 @@ func TestTitleBarDoubleClickRunsAction(t *testing.T) {
 	}
 }
 
+func TestLibraryFeatureNavigation(t *testing.T) {
+	store, err := storage.OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &workspace{ctx: t.Context(), sessions: make(map[string]*session), store: store}
+	a := newNativeApp(w, nil)
+	tt := ui.NewTester(a.view, 1100, 700)
+	t.Cleanup(tt.Close)
+	if err := tt.Click("Library"); err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"Hosts · 0", "Identities · 0", "Keys · 0", "Snippets · 0", "Port forwarding · 0", "Known hosts · 0", "Session logs · 0", "Settings", "Import"} {
+		if !tt.HasText(text) {
+			t.Errorf("library lacks %q: %q", text, tt.Texts())
+		}
+	}
+	if dir := os.Getenv("KALIUMTERM_SHOT"); dir != "" {
+		f, err := os.Create(filepath.Join(dir, "library-redesign.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, tt.Image()); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestNativeViewSmoke(t *testing.T) {
 	store, err := storage.OpenStore(t.TempDir())
 	if err != nil {
@@ -229,9 +262,15 @@ func TestNativeViewSmoke(t *testing.T) {
 
 	// The library, its editor, and a saved host.
 	click("Library")
-	if !tt.HasText("No records") || !tt.HasText("View") {
+	if !tt.HasText("No records") || !tt.HasText("Hosts · 0") || !tt.HasText("Port forwarding · 0") ||
+		!tt.HasText("Identities · 0") || !tt.HasText("Import") {
 		t.Fatalf("library: %q", tt.Texts())
 	}
+	click("Import")
+	if !tt.HasText("Import SSH config") || !tt.HasText("Import PuTTY sessions") || !tt.HasText("Import Termius data") {
+		t.Fatalf("library imports: %q", tt.Texts())
+	}
+	click("Hosts · 0")
 	click("Add")
 	if !tt.HasText("Jump host") || !tt.HasText("Skip close confirmation") {
 		t.Fatalf("host editor: %q", tt.Texts())

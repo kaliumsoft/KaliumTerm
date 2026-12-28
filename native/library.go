@@ -336,10 +336,34 @@ func (a *nativeApp) libraryDialog() {
 	ui.Watch(l.collection.Get, func(_, _ string) { l.filter.Set("") })
 	ui.Dialog(l.open, func(panel ui.Element) {
 		panel.Label("Library").Style(dialogWide)
-		ui.Text("Library").Style(titleStyle)
+		ui.Column().Style(s.Gap(2)).Children(func() {
+			ui.Text("Library").Style(titleStyle)
+			ui.Text("Connections, credentials, tools and session history.").Style(mutedText)
+		})
+		ui.Dynamic(func() {
+			data := a.data.Get()
+			counts := map[string]int{
+				"Hosts": len(data.Hosts), "Identities": len(data.Identities), "Keys": len(data.Keys),
+				"Snippets": len(data.Snippets), "Port forwarding": len(data.Rules),
+				"Known hosts": len(data.KnownHosts), "Session logs": len(data.Logs),
+			}
+			ui.Untrack(func() struct{} {
+				ui.Row().Style(s.Wrap(true), s.Gap(6), s.GapY(6)).Children(func() {
+					for _, spec := range libraryCollections {
+						title := spec.title
+						label := title
+						if count, ok := counts[title]; ok {
+							label = fmt.Sprintf("%s · %d", title, count)
+						}
+						ui.Button(label).Label("Show " + title).OnClick(func() { l.collection.Set(title) }).
+							Style(s.When(func() bool { return l.collection.Get() == title }, s.TextColor(s.Palette.Accent)))
+					}
+				})
+				return struct{}{}
+			})
+		})
 		ui.Row().Style(toolbarStyle).Children(func() {
-			ui.Text("View")
-			ui.Select(l.collection, collectionTitles()).Label("View").Style(s.Width(180))
+			ui.Text(func() string { return collectionByTitle(l.collection.Get()).title }).Style(s.FontWeight(s.Semibold))
 			ui.Show(func() bool { k := collectionByTitle(l.collection.Get()).key; return k != "imports" && k != "settings" }, func() {
 				ui.TextInput(l.filter).Placeholder("Filter").Label("Filter records").Style(s.Grow(1), s.MinWidth(120))
 			})
@@ -353,6 +377,7 @@ func (a *nativeApp) libraryDialog() {
 		ui.Show(func() bool { return l.message.Get() != "" }, func() {
 			ui.Text(l.message).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Accent))
 		})
+		ui.Text(func() string { return libraryCollectionDescription(collectionByTitle(l.collection.Get()).key) }).Style(mutedText)
 		ui.ScrollView().Style(listBox).Children(func() {
 			ui.Column().Style(s.Gap(0)).Children(func() {
 				ui.Dynamic(func() {
@@ -370,6 +395,31 @@ func (a *nativeApp) libraryDialog() {
 			ui.Button("Close").Label("Close library").OnClick(func() { l.open.Set(false) })
 		})
 	})
+}
+
+func libraryCollectionDescription(key string) string {
+	switch key {
+	case "hosts":
+		return "Connect to saved SSH, Telnet and serial hosts. Select Add host to save a connection."
+	case "identities":
+		return "Reusable usernames and SSH keys for saved hosts."
+	case "keys":
+		return "Private and public SSH keys. Generate a key here or import one from a host editor."
+	case "snippets":
+		return "Reusable startup commands for SSH sessions."
+	case "rules":
+		return "Local, remote and dynamic SSH port forwards."
+	case "known_hosts":
+		return "SSH server keys KaliumTerm has verified and saved."
+	case "logs":
+		return "Recent connection history and outcomes."
+	case "settings":
+		return "Terminal appearance, behavior and connection defaults."
+	case "imports":
+		return "Bring in SSH config, PuTTY sessions or Termius data."
+	default:
+		return ""
+	}
 }
 
 func (a *nativeApp) libraryRecords(key, search string, data storage.Data) {
