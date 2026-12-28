@@ -105,8 +105,10 @@ func TestDownloadLinkAsks(t *testing.T) {
 		{"../x", true},
 		{"a/b", true},
 		{"name.ext", true},
+		{"Makefile", true},
 		{"main.go:12:3", true},
 		{"/srv/out/", true},
+		{"reports", true},
 		{"https://example.com/a", false},
 		{"file:///etc/passwd", true},
 		{"file:///etc/passwd:3", true},
@@ -232,6 +234,23 @@ func TestDownloadLinkFile(t *testing.T) {
 			}
 			noPartialFiles(t, to, l.server)
 		})
+	}
+}
+
+func TestDownloadLinkExtensionlessFile(t *testing.T) {
+	l := newLinkTest(t, linkSession)
+	l.server.files["/Makefile"] = []byte("all:")
+	l.click("Makefile")
+	if l.a.confirming.Peek() == nil {
+		t.Fatal("no download question")
+	}
+	d := l.download()
+	waitFrames(t, l.main, "download", func() bool { return !d.busy.Peek() })
+	if d.path == "" {
+		t.Fatal(d.status.Peek())
+	}
+	if got, _ := os.ReadFile(d.path); string(got) != "all:" {
+		t.Fatal("wrong contents")
 	}
 }
 

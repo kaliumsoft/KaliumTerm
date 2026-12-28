@@ -31,6 +31,11 @@ var (
 
 // remotePath reports whether a link the terminal would not open can be a
 // file on the host: not a URL, a Windows path or a UNC path.
+func bareRemoteName(link string) bool {
+	name := linkPlace.ReplaceAllString(link, "")
+	return name != "" && !strings.ContainsAny(name, "/\\") && !strings.Contains(name, ".")
+}
+
 func remotePath(link string) bool {
 	name := linkPlace.ReplaceAllString(link, "")
 	return name != "" && !linkScheme.MatchString(name) &&

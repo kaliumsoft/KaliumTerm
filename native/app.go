@@ -478,6 +478,14 @@ func (t *tab) terminalOptions(prefs terminalPrefs, conn io.ReadWriteCloser) term
 		if !keepNonWebLink(link) {
 			return false
 		}
+		if t.app != nil && remotePath(link) && bareRemoteName(link) {
+			cwd := ""
+			if t.term != nil {
+				cwd = t.term.Dir()
+			}
+			t.app.offerDownload(t, link, cwd)
+			return true
+		}
 		if t.app != nil {
 			cwd := ""
 			if t.term != nil {
