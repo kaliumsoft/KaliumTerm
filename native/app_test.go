@@ -168,23 +168,36 @@ func TestLibraryFeatureNavigation(t *testing.T) {
 	if err := tt.Click("Library"); err != nil {
 		t.Fatal(err)
 	}
-	for _, text := range []string{"Hosts · 0", "Identities · 0", "Keys · 0", "Snippets · 0", "Port forwarding · 0", "Known hosts · 0", "Session logs · 0", "Settings", "Import"} {
+	for _, text := range []string{"Hosts", "Identities", "Keys", "Snippets", "Port forwarding", "Known hosts", "Session logs", "Settings", "Import"} {
 		if !tt.HasText(text) {
 			t.Errorf("library lacks %q: %q", text, tt.Texts())
 		}
 	}
 	if dir := os.Getenv("KALIUMTERM_SHOT"); dir != "" {
-		f, err := os.Create(filepath.Join(dir, "library-redesign.png"))
-		if err != nil {
-			t.Fatal(err)
+		save := func(name string) {
+			f, err := os.Create(filepath.Join(dir, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := png.Encode(f, tt.Image()); err != nil {
+				f.Close()
+				t.Fatal(err)
+			}
+			if err := f.Close(); err != nil {
+				t.Fatal(err)
+			}
 		}
-		if err := png.Encode(f, tt.Image()); err != nil {
-			f.Close()
-			t.Fatal(err)
-		}
-		if err := f.Close(); err != nil {
-			t.Fatal(err)
-		}
+		save("library-empty.png")
+		a.update(func() {
+			a.data.Set(storage.Data{Hosts: []storage.Host{
+				{ID: "one", Label: "Web server", Address: "web.example.com", Protocol: storage.ProtocolSSH, Username: "deploy", Group: "Production"},
+				{ID: "two", Label: "Build server", Address: "build.example.com", Protocol: storage.ProtocolSSH, Username: "ci", Group: "Development"},
+				{ID: "three", Label: "Switch console", Address: "/dev/ttyUSB0", Protocol: "Serial", Group: "Lab"},
+				{ID: "four", Label: "Local shell", Protocol: "Local"},
+			}})
+		})
+		tt.Frame()
+		save("library-redesign.png")
 	}
 }
 
@@ -262,16 +275,16 @@ func TestNativeViewSmoke(t *testing.T) {
 
 	// The library, its editor, and a saved host.
 	click("Library")
-	if !tt.HasText("No records") || !tt.HasText("Hosts · 0") || !tt.HasText("Port forwarding · 0") ||
-		!tt.HasText("Identities · 0") || !tt.HasText("Import") {
+	if !tt.HasText("Import connections…") || !tt.HasText("Hosts") || !tt.HasText("Port forwarding") ||
+		!tt.HasText("Identities") || !tt.HasText("Import") {
 		t.Fatalf("library: %q", tt.Texts())
 	}
 	click("Import")
 	if !tt.HasText("Import SSH config") || !tt.HasText("Import PuTTY sessions") || !tt.HasText("Import Termius data") {
 		t.Fatalf("library imports: %q", tt.Texts())
 	}
-	click("Hosts · 0")
-	click("Add")
+	click("Hosts")
+	click("Add host")
 	if !tt.HasText("Jump host") || !tt.HasText("Skip close confirmation") {
 		t.Fatalf("host editor: %q", tt.Texts())
 	}
@@ -282,7 +295,7 @@ func TestNativeViewSmoke(t *testing.T) {
 	if hosts := store.Snapshot().Hosts; len(hosts) != 1 || hosts[0].Address != "box.test" || hosts[0].Port != 22 || hosts[0].Protocol != storage.ProtocolSSH {
 		t.Fatalf("saved hosts %+v (texts %q)", hosts, tt.Texts())
 	}
-	// The Library shows hosts as cards, their actions in the card's menu.
+	// The host menu keeps all actions available.
 	tt.SetSystemMenus(true)
 	click("Options for box.test")
 	if menu := strings.Join(tt.Menu(), ","); !strings.HasPrefix(menu, "Connect,SFTP,Verify keys,Password,Edit,Delete,-,Icon") {
