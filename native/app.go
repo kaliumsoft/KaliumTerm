@@ -298,7 +298,7 @@ func (a *nativeApp) start(options sessionOptions, done func(info sessionInfo, er
 func (a *nativeApp) startWithSettings(options sessionOptions, override *storage.Settings, done func(sessionInfo, error)) {
 	a.markUsed(options.HostID)
 	go func() {
-		info, err := a.w.createSession(options)
+		info, err := a.w.openSession(a.w.ctx, options, false, a.showNewForward)
 		a.update(func() {
 			if err == nil && a.live() != a { // closed meanwhile
 				_ = a.w.closeSession(info.ID)
@@ -751,7 +751,7 @@ func (a *nativeApp) reconnect(t *tab, failed func()) {
 	a.cancelAutoClose(t)
 	id := t.info.ID
 	go func() {
-		info, err := a.w.reconnectSession(a.w.ctx, id)
+		info, err := a.w.reconnectSession(a.w.ctx, id, a.showNewForward)
 		a.update(func() {
 			a := t.app
 			if a.tab(t.id) != t || t.info.ID != id { // closed, or reconnected already
@@ -815,7 +815,7 @@ func (a *nativeApp) retryConnection(t *tab) {
 				return
 			case <-time.After(reconnectPause):
 			}
-			info, err := a.w.reconnectSession(ctx, id)
+			info, err := a.w.reconnectSession(ctx, id, a.showNewForward)
 			if err != nil {
 				var failure *sshtransport.Error
 				if errors.As(err, &failure) && !sshtransport.Retryable(err) {

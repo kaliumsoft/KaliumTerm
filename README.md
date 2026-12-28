@@ -66,7 +66,7 @@ Run the executable to open the KaliumTerm window. Started from a terminal, it re
 - **A ≡ menu** with New local shell, Connect…, Sessions (a list of open sessions in this window) and Library.
 - **Library and SFTP buttons.** **SFTP** lists your saved SSH hosts and connected SSH sessions, with a search box. Click one to open its files in a window with two panes: this computer on the left, the host on the right. **Quick connect** browses any other server: type `user@host` or an SSH config alias, and a port if needed.
 - **SFTP window.** Start it from the SFTP button, or from the menu of a session tab once that session is connected. SFTP logs in on its own connection. It uses the password you typed in the session, which KaliumTerm keeps only in memory, or the saved one, and otherwise asks. One-time codes are always asked for. **Tab** switches panes, **Enter** opens a folder and **Backspace** goes up. Mark items with **Insert** or Ctrl+click (Command on macOS), or a range with Shift+click. **F2** renames, **F3** shows file info, **F5** copies and **F6** moves to the other side (this computer on the left, the server on the right), **F7** makes a folder, **F8** deletes, **F10** closes, and Ctrl+R lists again. Each has a button too, and right-clicking an entry shows the same actions. The Copy and Move buttons and menu items name where the files go, and before anything is transferred KaliumTerm shows the full source and destination paths. A moved file is deleted only after its copy has the same size. Drag entries from one pane to the other to copy them, or drop files from your file manager on the host's pane. Folders are copied, moved and deleted with their contents. Symbolic links are never followed: copying skips them. Transfers queue, and you can keep browsing or use your terminals meanwhile.
-- **A + button** after the tabs. It opens **Library** on Hosts. Choose a saved host or **Quick connect…** for SSH, Telnet, Serial or SFTP.
+- **A + button** after the tabs. It opens **Library** on Hosts. Choose a saved host or **Quick connect…** for SSH, Telnet, 3270, Serial or SFTP.
 - **A menu bar with shortcuts:**
   - New local shell: Ctrl+Shift+T
   - Connect…: Ctrl+Shift+N
@@ -93,6 +93,14 @@ Closing a running session asks first. **Don't ask again** stops the question: fo
 
 An SSH host can have its own **Download folder**, for the files you download from its terminal; set or clear it in the host editor. If you picked another folder with **Change folder…** during a session, closing the session, its window or KaliumTerm offers to save it for the host. Nothing is saved unless you say so, and nothing is asked when the system shuts down or you log out.
 
+### Connect to a 3270 host
+
+Choose **3270** in **Quick connect** or **Library → Hosts → Add host**. Enter the hostname and port separately. For a local TK5 system listening on port 3270, enter `localhost` and `3270`. A blank port defaults to `992` with TLS. Other ports use plain TN3270.
+
+To connect through SSH, save a **Local** rule under **Library → Port forwarding**. For example, forward `127.0.0.1:13270` to `localhost:3270` on the SSH server. Select that rule under **Start local port forward first** and enter `127.0.0.1` and `13270` in the 3270 connection form.
+
+KaliumTerm starts the forward in its own tab or reuses it if already running. It waits for the listener, then connects to the address and port you entered. If the forward fails, the connection stops. The forward stays open until you stop it.
+
 ### Unknown or changed host keys
 
 SSH checks host keys strictly. If the host key changes, the dialog shows the server’s new fingerprint alongside previously saved fingerprints when available. Choose **Review host key** on the failed tab to reopen the dialog.
@@ -115,7 +123,7 @@ The serial and local terminal transports use the operating system directly. Linu
 
 ## Library
 
-The Library shows hosts as cards, like the home screen. Click a card to connect; its **⋯** button or a right-click lists its other actions.
+Search the host list and choose **Connect** or **Edit** on a row. SSH hosts also offer **SFTP**. Right-click a row for more actions.
 
 The Library manages saved hosts, keys, identities, port forwards, snippets, known hosts, settings and session logs. Use **Verify keys** on a saved SSH host to scan its public keys. Compare the fingerprints before trusting them.
 

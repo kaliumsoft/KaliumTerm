@@ -68,16 +68,20 @@ type collectionSpec struct {
 const systemEngine = "System OpenSSH"
 const previewEngine = "Built-in SSH (Preview)"
 
+var forwardField = forProtocols(fieldOf("forward_id", "Start local port forward first", "@rules", nil), storage.Protocol3270)
+
 var libraryCollections = []collectionSpec{
 	{"hosts", "Hosts", []fieldSpec{
-		field("label", "Label"), choice("protocol", "Protocol", storage.ProtocolSSH, storage.ProtocolTelnet, storage.ProtocolSerial, storage.ProtocolLocal),
+		field("label", "Label"), choice("protocol", "Protocol", storage.ProtocolSSH, storage.ProtocolTelnet, storage.Protocol3270, storage.ProtocolSerial, storage.ProtocolLocal),
 		forProtocols(choice("ssh_engine", "SSH engine", systemEngine, previewEngine), storage.ProtocolSSH),
 		forProtocols(fieldOf("ssh_agent", "Use SSH agent instead of the selected key", "checkbox", false), storage.ProtocolSSH),
-		forProtocols(field("address", "Address"), storage.ProtocolSSH, storage.ProtocolTelnet),
+		forProtocols(field("address", "Address"), storage.ProtocolSSH, storage.ProtocolTelnet, storage.Protocol3270),
 		forProtocols(suggest(field("address", "Device"), func(storage.Data) []string { return serial.Devices() }), storage.ProtocolSerial),
 		forProtocols(suggest(fieldOf("baud", "Baud rate (blank for the Serial settings’)", "number", nil), func(storage.Data) []string { return baudChoices }), storage.ProtocolSerial),
 		forProtocols(suggest(field("shell", "Shell (blank for the system’s)"), func(storage.Data) []string { return localShellChoices() }), storage.ProtocolLocal),
 		forProtocols(fieldOf("port", "Port", "number", 22), storage.ProtocolSSH, storage.ProtocolTelnet),
+		forProtocols(fieldOf("port", "Port (992 uses TLS)", "number", storage.Default3270Port), storage.Protocol3270),
+		forwardField,
 		forProtocols(field("username", "Username"), storage.ProtocolSSH, storage.ProtocolTelnet),
 		suggest(field("group", "Group"), storage.Data.Groups), field("tags", "Tags"),
 		forProtocols(fieldOf("key_id", "Key", "@keys", nil), storage.ProtocolSSH),
@@ -85,7 +89,8 @@ var libraryCollections = []collectionSpec{
 		forProtocols(fieldOf("jump_id", "Jump host", "@hosts", nil), storage.ProtocolSSH),
 		forProtocols(fieldOf("startup_snippet", "Startup snippet", "@snippets", nil), storage.ProtocolSSH),
 		forProtocols(fieldOf("download_folder", "Download folder", "folder", nil), storage.ProtocolSSH),
-		suggest(field("term_type", "Terminal type"), func(storage.Data) []string { return termTypeChoices }), fieldOf("latin1", "Latin-1", "checkbox", nil),
+		forProtocols(suggest(field("term_type", "Terminal type"), func(storage.Data) []string { return termTypeChoices }), storage.ProtocolSSH, storage.ProtocolTelnet, storage.ProtocolSerial, storage.ProtocolLocal),
+		forProtocols(fieldOf("latin1", "Latin-1", "checkbox", nil), storage.ProtocolSSH, storage.ProtocolTelnet, storage.ProtocolSerial, storage.ProtocolLocal),
 		fieldOf("skip_close_confirm", "Skip close confirmation", "checkbox", nil),
 	}},
 	{"identities", "Identities", []fieldSpec{
@@ -308,6 +313,10 @@ func (a *nativeApp) connectFromLibrary(options sessionOptions) error {
 	a.start(options, func(info sessionInfo, err error) {
 		a.forwardsChanged()
 		if err != nil {
+			if !a.library.open.Peek() {
+				a.report(err)
+				return
+			}
 			a.library.message.Set(err.Error())
 			return
 		}
@@ -400,7 +409,7 @@ func (a *nativeApp) libraryDialog() {
 func libraryCollectionDescription(key string) string {
 	switch key {
 	case "hosts":
-		return "Save SSH, Telnet, serial and local sessions here."
+		return "Save SSH, Telnet, 3270, serial and local sessions here."
 	case "identities":
 		return "Reusable usernames and SSH keys for saved hosts."
 	case "keys":
@@ -903,7 +912,7 @@ func (a *nativeApp) editorDialog() {
 // newEditorField holds a field's value, from the record's.
 func newEditorField(r *editorRequest, spec fieldSpec) editorField {
 	current := lookupField(r.values, spec.key)
-	if current == nil {
+	if current == nil || (spec.key == "port" && !spec.shown(text(r.values["protocol"]))) {
 		current = spec.fallback
 	}
 	f := editorField{spec: spec}
@@ -987,8 +996,15 @@ func (a *nativeApp) referenceSelect(selected *ui.Signal[string], spec fieldSpec,
 	type option struct{ id, name string }
 	options := []option{{"", "None"}}
 	for _, r := range records(a.data.Peek(), spec.kind[1:]) {
+		if spec.kind == "@rules" && !strings.EqualFold(text(r["kind"]), "local") {
+			continue
+		}
 		if id := text(r["id"]); id != self {
-			options = append(options, option{id, recordName(r)})
+			name := recordName(r)
+			if spec.kind == "@rules" && text(r["label"]) == "" {
+				name = ruleRoute(a.data.Peek(), id)
+			}
+			options = append(options, option{id, name})
 		}
 	}
 	nameOf := func(id string) string {

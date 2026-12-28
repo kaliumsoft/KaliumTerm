@@ -24,10 +24,12 @@ import (
 const (
 	ProtocolSSH       = "Ssh"
 	ProtocolTelnet    = "Telnet"
+	Protocol3270      = "3270"
 	ProtocolSerial    = "Serial"
 	ProtocolLocal     = "Local"
 	DefaultSSHPort    = 22
 	DefaultTelnetPort = 23
+	Default3270Port   = 992
 	MaxSessionLogs    = 500
 )
 
@@ -56,6 +58,7 @@ func (s *SerialOptions) UnmarshalJSON(raw []byte) error {
 }
 
 type Host struct {
+	ForwardID        string  `json:"forward_id,omitempty"`
 	PasswordID       string  `json:"password_id,omitempty"` // empty uses the original host ID
 	SSHAgent         bool    `json:"ssh_agent,omitempty"`
 	SSHEngine        string  `json:"ssh_engine,omitempty"`

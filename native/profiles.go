@@ -86,6 +86,8 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 			return fmt.Errorf("forwarding requires an SSH host")
 		}
 		switch options.Protocol {
+		case storage.Protocol3270:
+			options.ForwardID = host.ForwardID
 		case "telnet":
 			options.telnetUser = host.Username
 		case "serial":
@@ -196,6 +198,14 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 		}
 		if options.Address == "" || strings.ContainsAny(options.Address, " \r\n\t") {
 			return fmt.Errorf("enter a Telnet hostname or IP address")
+		}
+	case storage.Protocol3270:
+		options.latin1 = false
+		if options.Port == 0 {
+			options.Port = storage.Default3270Port
+		}
+		if options.Address == "" || strings.ContainsAny(options.Address, " \r\n\t") {
+			return fmt.Errorf("enter a TN3270 hostname or IP address")
 		}
 	case "serial":
 		if options.Baud == 0 {

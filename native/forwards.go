@@ -1,6 +1,7 @@
 package native
 
 import (
+	"context"
 	"errors"
 	"regexp"
 	"slices"
@@ -49,6 +50,56 @@ func (w *workspace) running(ruleID string) *session {
 		}
 	}
 	return nil
+}
+
+// A forward has its own tab and lifetime so SSH prompts work and other sessions can reuse it.
+func (w *workspace) ensureLocalForward(ctx context.Context, id string, show func(sessionInfo)) error {
+	if !slices.ContainsFunc(w.snapshot().Rules, func(r storage.Rule) bool { return r.ID == id && strings.EqualFold(r.Kind, "local") }) {
+		return errors.New("saved local forwarding rule not found")
+	}
+	w.mu.Lock()
+	s := w.running(id)
+	w.mu.Unlock()
+	if s == nil {
+		info, err := w.openSession(ctx, sessionOptions{RuleID: id}, false, nil)
+		if err != nil {
+			return err
+		}
+		s = w.lookup(info.ID)
+		if show != nil {
+			show(info)
+		}
+	}
+	if s == nil {
+		return errors.New("forward closed")
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-s.done:
+	case <-s.ready:
+		select {
+		case <-s.done:
+		default:
+			return nil
+		}
+	}
+	_, reason, _ := w.forwardStatus(id)
+	if reason == "" {
+		reason = "forward closed before it was ready"
+	}
+	return errors.New(reason)
+}
+
+func (a *nativeApp) showNewForward(info sessionInfo) {
+	a.update(func() {
+		a := a.live()
+		a.connect.open.Set(false)
+		a.library.open.Set(false)
+		if a.registerWithSettings(info, nil) != nil {
+			a.show(info.ID)
+		}
+	})
 }
 
 // claimForward keeps a rule from being started twice, from any window.

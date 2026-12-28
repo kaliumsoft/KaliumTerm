@@ -2,6 +2,7 @@ package native
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -69,6 +70,53 @@ func TestLibraryHostRoundTrip(t *testing.T) {
 	}
 	if _, _, err := w.editCollection(true, "hosts", data.Hosts[0].ID, nil); err != nil || len(store.Snapshot().Hosts) != 0 {
 		t.Fatalf("delete failed: %v", err)
+	}
+}
+
+func TestSaved3270Host(t *testing.T) {
+	store, err := storage.OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &workspace{store: store}
+	var fields []editorField
+	for _, spec := range collectionByKey("hosts").fields {
+		f := newEditorField(&editorRequest{}, spec)
+		switch spec.key {
+		case "protocol":
+			if !slices.Contains(spec.options, "3270") {
+				t.Fatal("3270 missing from host protocols")
+			}
+			f.text.Set("3270")
+		case "forward_id":
+			f.text.Set("tk5")
+		case "address":
+			f.text.Set("localhost")
+		case "port":
+			if spec.shown("3270") {
+				if f.text.Peek() != "992" {
+					t.Fatal("expected TLS port by default")
+				}
+				f.text.Set("3270")
+			}
+		}
+		fields = append(fields, f)
+	}
+	host, err := readEditor(nil, fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := w.saveCollection("hosts", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := sessionOptions{HostID: data.Hosts[0].ID}
+	if err := w.prepareSession(&options); err != nil || options.Protocol != "3270" || options.Address != "localhost" || options.Port != 3270 || options.ForwardID != "tk5" {
+		t.Fatalf("3270 host: %v %+v", err, options)
 	}
 }
 
