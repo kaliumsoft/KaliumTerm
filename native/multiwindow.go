@@ -20,6 +20,7 @@ type windowGroup struct {
 	// checked, and opened counts windows opened, which lists of all tabs watch.
 	keys      map[*tab]*keyTarget
 	receivers *ui.Signal[int]
+	forwards  *ui.Signal[int] // counts changes to what forwarding rules run
 	opened    *ui.Signal[int]
 	// settingsSaved is the last settings save; the next waits for it, so saves land in order.
 	settingsSaved chan struct{}
@@ -166,6 +167,7 @@ func (a *nativeApp) removeTab(t *tab) {
 	}
 	tree := a.tree(t.id)
 	a.ungroup(t.id)
+	a.forwardsChanged()
 	tabs := slices.DeleteFunc(slices.Clone(a.tabs.Peek()), func(other *tab) bool { return other == t })
 	a.tabs.Set(tabs)
 	if a.focused.Peek() == t.id {

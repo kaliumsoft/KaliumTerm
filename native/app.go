@@ -155,7 +155,7 @@ func newNativeApp(w *workspace, loadErr error) *nativeApp {
 		hostKey:      ui.NewSignal[*hostKeyRequest](nil),
 		scanKeys:     w.scanForProblem,
 	}
-	a.group = &windowGroup{windows: []*nativeApp{a}, focused: a, receivers: ui.NewSignal(0), opened: ui.NewSignal(0)}
+	a.group = &windowGroup{windows: []*nativeApp{a}, focused: a, receivers: ui.NewSignal(0), opened: ui.NewSignal(0), forwards: ui.NewSignal(0)}
 	a.connect = newConnectForm()
 	a.home = newHomeState(w.hostSystemsSaved())
 	a.library = newLibraryState()
@@ -370,6 +370,16 @@ func (a *nativeApp) watchSession(t *tab) {
 	if sess.done == nil {
 		return
 	}
+	if sess.ready != nil {
+		a.forwardsChanged()
+		go func() {
+			select {
+			case <-sess.ready:
+				a.update(a.forwardsChanged)
+			case <-sess.done:
+			}
+		}()
+	}
 	waiting := false
 	if sess.firstOutput != nil {
 		select {
@@ -419,6 +429,9 @@ func (a *nativeApp) watchSession(t *tab) {
 			a := t.app
 			// The session's log entry is saved now; show it.
 			a.data.Set(a.w.snapshot())
+			if sess.ready != nil {
+				defer a.forwardsChanged() // after any retry has started
+			}
 			if a.tab(t.id) != t {
 				return
 			}
@@ -471,6 +484,7 @@ func (a *nativeApp) attachTerminal(t *tab, prefs terminalPrefs) {
 // opening on or off needs no new terminal.
 func (t *tab) terminalOptions(prefs terminalPrefs, conn io.ReadWriteCloser) terminal.Options {
 	options := prefs.options(conn)
+	options.LinkAt = extensionlessLineLink
 	options.OpenLink = func(link string) bool {
 		if !t.prefs.OpenLinks {
 			return true
@@ -496,6 +510,45 @@ func (t *tab) terminalOptions(prefs terminalPrefs, conn io.ReadWriteCloser) term
 		return true
 	}
 	return options
+}
+
+// listedName is the name on a row that holds nothing but one without a
+// slash or a dot, or "".
+func listedName(text string) string {
+	fields := strings.Fields(text)
+	if len(fields) != 1 {
+		return ""
+	}
+	if name := strings.TrimSuffix(fields[0], "/"); bareRemoteName(name) {
+		return name
+	}
+	return ""
+}
+
+// extensionlessLineLink lets a click on a one-name-per-line listing reach
+// OpenLink for names the terminal's built-in path detector skips. It is asked
+// before that detector and cannot see hyperlinks, so a lone word, which may
+// be one, is left alone: only a name with another above or below it counts.
+func extensionlessLineLink(screen terminal.LinkScreen, col, row int) (terminal.Link, bool) {
+	text, cols := screen.RowText(row)
+	name := listedName(text)
+	above, _ := screen.RowText(row - 1)
+	below, _ := screen.RowText(row + 1)
+	if name == "" || listedName(above) == "" && listedName(below) == "" ||
+		screen.Wraps(row) || screen.Wraps(row-1) {
+		return terminal.Link{}, false
+	}
+	start := len([]rune(text[:strings.Index(text, name)]))
+	end := start + len([]rune(name))
+	if start >= len(cols) || end == 0 {
+		return terminal.Link{}, false
+	}
+	col0, col1 := cols[start], cols[end-1]+1
+	if col < col0 || col >= col1 {
+		return terminal.Link{}, false
+	}
+	return terminal.Link{Text: name, Path: true,
+		Spans: []terminal.LinkSpan{{Row: row, Col0: col0, Col1: col1}}}, true
 }
 
 // remake makes t's terminal again with prefs that only a new terminal takes,
@@ -645,6 +698,9 @@ func (a *nativeApp) quitBlocked(sessionEnding bool) bool {
 
 func (a *nativeApp) closeTab(t *tab) {
 	a.cancelAutoClose(t)
+	if t.retrying.Peek() {
+		a.w.forgetForward(t.s.reconnect.RuleID) // stopped, not failed
+	}
 	t.stopReconnecting()
 	_ = a.w.closeSession(t.info.ID)
 	t.detachTerminal()
@@ -743,6 +799,7 @@ func (t *tab) stopReconnecting() {
 		t.stopRetry()
 		t.stopRetry = nil
 		t.retrying.Set(false)
+		t.app.forwardsChanged()
 	}
 }
 

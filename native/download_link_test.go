@@ -448,7 +448,8 @@ func TestDownloadLinkClick(t *testing.T) {
 		"- Linux: /home/me/out/app-linux-amd64\r\n" +
 		"\x1b]8;;file://web-01/home/me/my%20report.pdf\x1b\\report\x1b]8;;\x1b\\\r\n" +
 		long + "\r\n" + // rows 3 and 4
-		hard + "\r\ntail/part.bin\r\n"
+		hard + "\r\ntail/part.bin\r\n" +
+		"Makefile\r\nLICENSE\r\n" // rows 7 and 8, a listing
 	click := func(mods ui.Modifiers, col, row int) string {
 		t.Helper()
 		a.confirming.Set(nil)
@@ -480,6 +481,8 @@ func TestDownloadLinkClick(t *testing.T) {
 			{2, 2, "/home/me/my report.pdf"},
 			{2, 3, long},
 			{2, 4, long},
+			{2, 7, "Makefile"},
+			{2, 8, "LICENSE"},
 		} {
 			if got := click(ui.Cmd, c.col, c.row); got != c.want {
 				t.Errorf("%s: Ctrl+click at %d,%d asks %q, want %q", mode, c.col, c.row, got, c.want)
