@@ -129,14 +129,6 @@ func collectionByKey(key string) collectionSpec {
 	return libraryCollections[0]
 }
 
-func collectionTitles() []string {
-	titles := make([]string, len(libraryCollections))
-	for i, c := range libraryCollections {
-		titles[i] = c.title
-	}
-	return titles
-}
-
 // record is a saved record as JSON gives it, which the editor edits as the
 // web Library edited its objects.
 type record = map[string]any
@@ -335,41 +327,99 @@ func (a *nativeApp) libraryDialog() {
 	l := a.library
 	ui.Watch(l.collection.Get, func(_, _ string) { l.filter.Set("") })
 	ui.Dialog(l.open, func(panel ui.Element) {
-		panel.Label("Library").Style(dialogWide)
-		ui.Text("Library").Style(titleStyle)
+		panel.Label("Library").Style(s.Width(920), s.MaxWidth(920), s.Height(544), s.Gap(16))
 		ui.Row().Style(toolbarStyle).Children(func() {
-			ui.Text("View")
-			ui.Select(l.collection, collectionTitles()).Label("View").Style(s.Width(180))
-			ui.Show(func() bool { k := collectionByTitle(l.collection.Get()).key; return k != "imports" && k != "settings" }, func() {
-				ui.TextInput(l.filter).Placeholder("Filter").Label("Filter records").Style(s.Grow(1), s.MinWidth(120))
-			})
-			ui.Show(func() bool {
-				k := collectionByTitle(l.collection.Get()).key
-				return k != "imports" && k != "logs" && k != "settings"
-			}, func() {
-				ui.Button("Add").OnClick(func() { a.editRecord(collectionByTitle(l.collection.Peek()).key, nil) })
-			})
-		})
-		ui.Show(func() bool { return l.message.Get() != "" }, func() {
-			ui.Text(l.message).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Accent))
-		})
-		ui.ScrollView().Style(listBox).Children(func() {
-			ui.Column().Style(s.Gap(0)).Children(func() {
-				ui.Dynamic(func() {
-					key := collectionByTitle(l.collection.Get()).key
-					search := strings.ToLower(strings.TrimSpace(l.filter.Get()))
-					data := a.data.Get()
-					a.group.forwards.Get()
-					a.home.systems.Get()
-					ui.Untrack(func() struct{} { a.libraryRecords(key, search, data); return struct{}{} })
-				})
-			})
-		})
-		ui.Row().Style(buttonRow).Children(func() {
+			ui.Text("Library").Style(titleStyle, s.Grow(1))
 			ui.Button("Quick connect…").OnClick(func() { l.open.Set(false); a.openConnectAs("SSH") })
 			ui.Button("Close").Label("Close library").OnClick(func() { l.open.Set(false) })
 		})
+		ui.Row().Style(settingsBody, s.Padding(0), s.Gap(24)).Children(func() {
+			ui.Sidebar(l.collection, func() {
+				item := func(key string, count func(storage.Data) int) {
+					title := collectionByKey(key).title
+					row := ui.SidebarItem(title, nil, title)
+					if count != nil {
+						row.Children(func() { ui.Text(func() string { return strconv.Itoa(count(a.data.Get())) }).Style(smallMuted) })
+					}
+				}
+				ui.SidebarSection("Connections", nil, func() {
+					item("hosts", func(d storage.Data) int { return len(d.Hosts) })
+					item("rules", func(d storage.Data) int { return len(d.Rules) })
+					item("snippets", func(d storage.Data) int { return len(d.Snippets) })
+				})
+				ui.SidebarSection("SSH access", nil, func() {
+					item("identities", func(d storage.Data) int { return len(d.Identities) })
+					item("keys", func(d storage.Data) int { return len(d.Keys) })
+					item("known_hosts", func(d storage.Data) int { return len(d.KnownHosts) })
+				})
+				ui.SidebarSection("Workspace", nil, func() {
+					item("logs", func(d storage.Data) int { return len(d.Logs) })
+					item("imports", nil)
+					item("settings", nil)
+				})
+			}).Label("Library sections").Style(s.Width(196), s.NoShrink(true))
+			ui.DynamicOn(l.collection.Get, func(title string) {
+				key := collectionByTitle(title).key
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(12)).Children(func() {
+					ui.Row().Style(toolbarStyle).Children(func() {
+						ui.Text(title).Style(titleStyle, s.Grow(1))
+						add := map[string]string{"hosts": "Add host", "keys": "Add public key", "identities": "Add identity", "snippets": "Add snippet", "rules": "Add rule", "known_hosts": "Add server key"}[key]
+						if add != "" {
+							ui.PrimaryButton(add).OnClick(func() { a.editRecord(key, nil) })
+						}
+					})
+					ui.Text(libraryCollectionDescription(key)).Style(mutedText)
+					ui.Show(func() bool { return l.message.Get() != "" }, func() { ui.Text(l.message).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Accent)) })
+					if key != "imports" && key != "settings" {
+						ui.Show(func() bool { return key != "hosts" || len(a.data.Get().Hosts) > 0 || l.filter.Get() != "" }, func() {
+							ui.Row().Style(toolbarStyle).Children(func() {
+								ui.TextInput(l.filter).Placeholder("Search "+strings.ToLower(title)).Label("Filter records").Style(s.Grow(1), s.MinWidth(120))
+								if key == "hosts" {
+									ui.Checkbox(a.showGroups(), "Show groups")
+								}
+							})
+						})
+					}
+					ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+						ui.Column().Style(s.Gap(4)).Children(func() {
+							ui.Dynamic(func() {
+								search := strings.ToLower(strings.TrimSpace(l.filter.Get()))
+								data := a.data.Get()
+								a.group.forwards.Get()
+								a.home.systems.Get()
+								ui.Untrack(func() struct{} { a.libraryRecords(key, search, data); return struct{}{} })
+							})
+						})
+					})
+				})
+			})
+		})
 	})
+}
+
+func libraryCollectionDescription(key string) string {
+	switch key {
+	case "hosts":
+		return "Save SSH, Telnet, serial and local sessions here."
+	case "identities":
+		return "Reusable usernames and SSH keys for saved hosts."
+	case "keys":
+		return "Generate a key pair or add a public key, then attach its private key."
+	case "snippets":
+		return "Run saved commands in the active terminal or when an SSH session starts."
+	case "rules":
+		return "Local, remote and dynamic SSH port forwards."
+	case "known_hosts":
+		return "Review trusted server keys used to check SSH connections."
+	case "logs":
+		return "Recent connection history and outcomes."
+	case "settings":
+		return "Terminal appearance, behavior and connection defaults."
+	case "imports":
+		return "Bring in SSH config, PuTTY sessions or Termius data."
+	default:
+		return ""
+	}
 }
 
 func (a *nativeApp) libraryRecords(key, search string, data storage.Data) {
@@ -480,17 +530,34 @@ func (a *nativeApp) libraryRecords(key, search string, data storage.Data) {
 		}
 	})
 	if shown == 0 {
-		ui.Text("No records").Style(mutedText, s.Padding(8, 0))
+		a.emptyLibraryList(key, search)
 	}
 }
 
-// libraryHosts shows the hosts matching search as cards, as on the home
-// screen: a click connects and a card's menu holds the rest. With Show
-// groups on, the cards are under their groups.
-func (a *nativeApp) libraryHosts(list []record, search string, data storage.Data) {
-	ui.Row().Style(toolbarStyle, s.Padding(8, 0)).Children(func() {
-		ui.Checkbox(a.showGroups(), "Show groups")
+func (a *nativeApp) emptyLibraryList(key, search string) {
+	ui.Column().Style(s.Gap(10), s.Padding(24, 0)).Children(func() {
+		if search != "" {
+			ui.Text("No matches in " + strings.ToLower(collectionByKey(key).title)).Style(mutedText)
+			ui.Row().Children(func() { ui.Button("Clear search").OnClick(func() { a.library.filter.Set("") }) })
+			return
+		}
+		if key != "hosts" {
+			ui.Text("No " + strings.ToLower(collectionByKey(key).title) + " yet").Style(mutedText)
+			return
+		}
+		ui.Text("Already have connections?").Style(s.FontWeight(s.Semibold))
+		ui.Text("Bring in your SSH config, PuTTY sessions or Termius data.").Style(mutedText)
+		ui.Row().Children(func() { ui.Button("Import connections…").OnClick(func() { a.library.collection.Set("Import") }) })
+		ui.Text("Connect without saving").Style(s.FontWeight(s.Semibold), s.Padding(16, 0, 0, 0))
+		ui.Row().Style(toolbarStyle).Children(func() {
+			for _, protocol := range connectProtocols {
+				ui.Button(protocol).OnClick(func() { a.library.open.Set(false); a.openConnectAs(protocol) })
+			}
+		})
 	})
+}
+
+func (a *nativeApp) libraryHosts(list []record, search string, data storage.Data) {
 	byID := make(map[string]storage.Host, len(data.Hosts))
 	for _, host := range data.Hosts {
 		byID[host.ID] = host
@@ -499,44 +566,66 @@ func (a *nativeApp) libraryHosts(list []record, search string, data storage.Data
 	recordOf := map[string]record{}
 	for _, r := range list {
 		host, ok := byID[text(r["id"])]
-		if !ok || !strings.Contains(strings.ToLower(recordName(r)+" "+recordDetails(r)), search) {
+		if !ok || !strings.Contains(strings.ToLower(recordName(r)+" "+recordDetails(r)+" "+host.Username+" "+host.Protocol), search) {
 			continue
 		}
 		hosts = append(hosts, host)
 		recordOf[host.ID] = r
 	}
 	if len(hosts) == 0 {
-		ui.Text("No records").Style(mutedText, s.Padding(8, 0))
+		a.emptyLibraryList("hosts", search)
 		return
 	}
-	cards := func(hosts []storage.Host) {
-		ui.Row().Style(homeCards).Children(func() {
-			for _, host := range hosts {
-				r := recordOf[host.ID]
-				actions := a.recordActions("hosts", r, recordName(r), host.ID)
-				a.hostCard(host, "", a.libraryAction(actions[0].run), func(m *ui.Menu) {
-					for _, action := range actions {
-						m.Item(action.label).OnClick(a.libraryAction(action.run))
-					}
-					m.Separator()
-					a.iconMenu(m, host.ID)
-				})
+	rows := func(hosts []storage.Host) {
+		for _, host := range hosts {
+			r := recordOf[host.ID]
+			name := host.Title()
+			actions := a.recordActions("hosts", r, name, host.ID)
+			menu := func(m *ui.Menu) {
+				for _, action := range actions {
+					m.Item(action.label).OnClick(a.libraryAction(action.run))
+				}
+				m.Separator()
+				a.iconMenu(m, host.ID)
 			}
-		})
+			ui.Row().Style(recordStyle).ContextMenu(menu).Children(func() {
+				a.osTile(host.ID, 32)
+				ui.Column().Style(recordText).Children(func() {
+					ui.Text(name).Style(s.FontWeight(s.Semibold), s.SingleLine(true)).TooltipTruncated()
+					detail := host.Protocol
+					if detail == storage.ProtocolSSH {
+						detail = "SSH"
+					}
+					if target := hostTarget(host); target != "" && target != name {
+						detail += " · " + target
+					}
+					if host.Group != "" && !data.Settings.ShowGroups {
+						detail += " · " + host.Group
+					}
+					ui.Text(detail).Style(smallMuted, s.SingleLine(true)).TooltipTruncated()
+				})
+				for _, action := range actions {
+					if action.label == "Connect" || action.label == "SFTP" || action.label == "Edit" {
+						ui.Button(action.label).Label(action.label + " " + name).OnClick(a.libraryAction(action.run))
+					}
+				}
+				ui.Button("More").Label("Options for " + name).Menu(menu)
+			})
+		}
 	}
 	if !data.Settings.ShowGroups {
-		cards(hosts)
+		rows(hosts)
 		return
 	}
 	names, members := hostGroups(hosts)
 	for _, name := range names {
 		groupHeading(name, len(members[name]))
-		cards(members[name])
+		rows(members[name])
 	}
 }
 
 // recordAction is an action on a Library record, shown as a row's button
-// or as an item of a host card's menu.
+// or as an item of a host menu.
 type recordAction struct {
 	label    string
 	run      func() error
