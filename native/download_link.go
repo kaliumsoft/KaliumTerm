@@ -99,14 +99,20 @@ func isFolder(name string) bool {
 	return err == nil && info.IsDir()
 }
 
-// downloadFolder is the saved folder, else the default one; missing reports a
-// saved folder that is not there, as on an unplugged drive.
-func downloadFolder(saved string) (folder string, missing bool, err error) {
-	if saved != "" && isFolder(saved) {
-		return saved, false, nil
+// downloadFolder is the first of the chosen folders that is there, else the
+// default one; missing reports one passed over, as on an unplugged drive.
+func downloadFolder(chosen ...string) (folder string, missing bool, err error) {
+	for _, saved := range chosen {
+		if saved == "" {
+			continue
+		}
+		if isFolder(saved) {
+			return saved, missing, nil
+		}
+		missing = true
 	}
 	folder, err = defaultDownloadFolder()
-	return folder, saved != "", err
+	return folder, missing, err
 }
 
 func pickFolder(parent *mygo.Window, from string) ([]string, error) {
@@ -152,7 +158,9 @@ func (a *nativeApp) offerDownload(t *tab, link, cwd string) {
 		a.notice.Set("Connect the session to download files.")
 		return
 	}
-	folder, missing, err := downloadFolder(a.data.Get().Settings.DownloadFolder) // never a session's own settings
+	saved, _ := a.savedHost(t.s.reconnect.HostID)
+	// The session's, the host's, then the global setting: never a session's own settings.
+	folder, missing, err := downloadFolder(t.downloadFolder, saved.DownloadFolder, a.data.Get().Settings.DownloadFolder)
 	if err != nil {
 		a.report(err)
 		return
@@ -163,18 +171,18 @@ func (a *nativeApp) offerDownload(t *tab, link, cwd string) {
 		lines = append(lines, textLine{text: "The link names the host " + plainText(host) + "; the file comes from this session's server."})
 	}
 	// show asks, or asks again with another folder, for this download only.
-	var show func(folder string, missing bool)
-	show = func(folder string, missing bool) {
+	var show func(folder string, missing, picked bool)
+	show = func(folder string, missing, picked bool) {
 		asked := append(slices.Clip(lines), textLine{text: "To this computer:"}, textLine{plainText(folder), true})
 		if missing {
-			asked = append(asked, textLine{text: "The download folder set in Settings is not there, so the default is used."})
+			asked = append(asked, textLine{text: "A download folder chosen before is not there, so this one is used."})
 		}
 		r := &confirmRequest{title: "Download this file?", lines: asked, ok: "Download", extra: "Change folder…"}
 		r.onExtra = func() {
-			a.chooseFolder(a.win, folder, func(picked string) {
+			a.chooseFolder(a.win, folder, func(chosen string) {
 				// Not after the question was answered, or the session ended.
 				if _, connected := t.s.loggedIn(); connected && a.confirming.Peek() == r {
-					show(picked, false)
+					show(chosen, false, true)
 				}
 			})
 		}
@@ -182,6 +190,7 @@ func (a *nativeApp) offerDownload(t *tab, link, cwd string) {
 			if t.s.prepared.nativeSSH != nil {
 				target.SessionID = t.info.ID
 			}
+			a.rememberFolder(t, folder, picked)
 			v := a.openFiles(target, title)
 			v.left.start = folder
 			if v.c != nil { // else its first frame lists it
@@ -191,7 +200,7 @@ func (a *nativeApp) offerDownload(t *tab, link, cwd string) {
 		}
 		a.ask(r)
 	}
-	show(folder, missing)
+	show(folder, missing, false)
 }
 
 // whenListed runs fn once the host's side has listed, so that logging in and

@@ -87,6 +87,61 @@ func (n *paneNode) count() int {
 	return n.first.count() + n.second.count()
 }
 
+// swapped returns n with the tabs x and y in each other's pane.
+func (n *paneNode) swapped(x, y string) *paneNode {
+	if n.first != nil {
+		return n.with(n.first.swapped(x, y), n.second.swapped(x, y))
+	}
+	switch n.id {
+	case x:
+		return &paneNode{id: y}
+	case y:
+		return &paneNode{id: x}
+	}
+	return n
+}
+
+func (n *paneNode) ids() []string {
+	if n.first == nil {
+		return []string{n.id}
+	}
+	return append(n.first.ids(), n.second.ids()...)
+}
+
+// runs reports whether every split of n is vertical, or every one is not.
+func (n *paneNode) runs(vertical bool) bool {
+	return n.first == nil || n.vertical == vertical && n.first.runs(vertical) && n.second.runs(vertical)
+}
+
+// evenPanes shows ids in one row, or one column if vertical, all the same
+// size. The tree is balanced, which keeps every ratio within what splitView
+// allows.
+func evenPanes(ids []string, vertical bool) *paneNode {
+	if len(ids) == 1 {
+		return &paneNode{id: ids[0]}
+	}
+	half := len(ids) / 2
+	return &paneNode{vertical: vertical, ratio: ui.NewSignal(100 * float32(half) / float32(len(ids))),
+		first: evenPanes(ids[:half], vertical), second: evenPanes(ids[half:], vertical)}
+}
+
+// arrange puts the panes of tree in one row, or one column if vertical. A
+// group already so keeps its sizes.
+func (a *nativeApp) arrange(tree *paneNode, vertical bool) {
+	if !tree.runs(vertical) {
+		a.setTree(tree, evenPanes(tree.ids(), vertical))
+	}
+}
+
+// swapPanes swaps the panes of the tabs id and other of a group, and leaves
+// id active and typed in.
+func (a *nativeApp) swapPanes(id, other string) {
+	if tree := a.tree(id); tree != nil && tree.has(other) {
+		a.setTree(tree, tree.swapped(id, other))
+		a.show(id)
+	}
+}
+
 // shownTree is the group the window shows, nil when one tab shows alone. It is
 // tracked, unlike tree.
 func (a *nativeApp) shownTree() *paneNode {
@@ -123,6 +178,78 @@ func (a *nativeApp) setTree(old, next *paneNode) {
 		trees = append(trees, next)
 	}
 	a.layouts.Set(trees)
+	a.gather(old, next)
+}
+
+// gather keeps the tabs of each group side by side in the title bar, in pane
+// order, where the first of them is. Those that left the group old for next
+// go right after it.
+func (a *nativeApp) gather(old, next *paneNode) {
+	tabs := slices.Clone(a.tabs.Peek())
+	if old != nil && next != nil && next.first != nil {
+		left := func(t *tab) bool { return old.has(t.id) && !next.has(t.id) }
+		if i := slices.IndexFunc(tabs, left); i >= 0 {
+			var gone []*tab
+			for _, t := range tabs {
+				if left(t) {
+					gone = append(gone, t)
+				}
+			}
+			tabs = slices.DeleteFunc(tabs, left)
+			end := 0
+			for i, t := range tabs {
+				if next.has(t.id) {
+					end = i + 1
+				}
+			}
+			tabs = slices.Insert(tabs, end, gone...)
+		}
+	}
+	gathered := make([]*tab, 0, len(tabs))
+	for _, t := range tabs {
+		if !slices.Contains(gathered, t) {
+			gathered = append(gathered, a.block(t)...)
+		}
+	}
+	if !slices.Equal(gathered, a.tabs.Peek()) {
+		a.tabs.Set(gathered)
+	}
+}
+
+// block is what moves in the title bar with t: the tabs of its group in pane
+// order, else t alone.
+func (a *nativeApp) block(t *tab) []*tab {
+	tree := a.tree(t.id)
+	if tree == nil {
+		return []*tab{t}
+	}
+	var out []*tab
+	for _, id := range tree.ids() {
+		if other := a.tab(id); other != nil {
+			out = append(out, other)
+		}
+	}
+	return out
+}
+
+// groupPlace reports whether the tab id is in a group, and first or last of
+// it. It is tracked.
+func (a *nativeApp) groupPlace(id string) (in, first, last bool) {
+	for _, n := range a.layouts.Get() {
+		if n.has(id) {
+			ids := n.ids()
+			return true, ids[0] == id, ids[len(ids)-1] == id
+		}
+	}
+	return false, false, false
+}
+
+// pastMiddle reports whether p, on el, the tab button of t, is nearer the
+// end of t's group than its start.
+func (a *nativeApp) pastMiddle(el ui.Element, t *tab, p ui.Point) bool {
+	r := el.Bounds()
+	block := a.block(t)
+	return float32(slices.Index(block, t))+(p.X-r.X)/r.W > float32(len(block))/2
 }
 
 // ungroup takes the pane of the tab id out of its group.
@@ -153,16 +280,15 @@ func (a *nativeApp) placeBeside(beside, id string, vertical, before bool) {
 	if tree == nil {
 		tree = &paneNode{id: beside}
 	}
-	a.focused = id
 	a.setTree(old, tree.splitAt(beside, id, vertical, before))
-	a.active.Set(id)
+	a.show(id)
 }
 
-// splitView lays out the panes of n, giving the keyboard to that of focus.
-func (a *nativeApp) splitView(n *paneNode, focus string) {
+// splitView lays out the panes of n.
+func (a *nativeApp) splitView(n *paneNode) {
 	if n.first == nil {
 		if t := a.tab(n.id); t != nil {
-			a.pane(t, n.id == focus)
+			a.pane(t)
 		}
 		return
 	}
@@ -173,8 +299,8 @@ func (a *nativeApp) splitView(n *paneNode, focus string) {
 			n.ratio.Set(80)
 		}
 	})
-	first := func() { a.splitView(n.first, focus) }
-	second := func() { a.splitView(n.second, focus) }
+	first := func() { a.splitView(n.first) }
+	second := func() { a.splitView(n.second) }
 	var split *ui.SplitElement
 	if n.vertical {
 		split = ui.SplitVerticalPercent(n.ratio, first, second)
@@ -194,10 +320,23 @@ func dropSide(r ui.Rect, at ui.Point) (vertical, before bool) {
 	return false, x < 0.5
 }
 
-// dropPane makes el, the pane of t, take a dragged tab beside it, and shows
-// the half the tab would take.
+// inMiddle reports whether at is in the central half of r, both ways.
+func inMiddle(r ui.Rect, at ui.Point) bool {
+	x, y := (at.X-r.X)/r.W, (at.Y-r.Y)/r.H
+	return x >= 0.25 && x <= 0.75 && y >= 0.25 && y <= 0.75
+}
+
+// swaps reports whether the tab id dropped at p on el, the pane of t, swaps
+// their panes: the middle does, for a tab of the same group.
+func (a *nativeApp) swaps(el ui.Element, t *tab, id string, p ui.Point) bool {
+	tree := a.tree(t.id)
+	return tree != nil && tree.has(id) && inMiddle(el.Bounds(), p)
+}
+
+// dropPane makes el, the pane of t, take a dragged tab beside it or in its
+// place, and shows what the tab would take.
 func (a *nativeApp) dropPane(el ui.Element, t *tab) {
-	type spot struct{ shown, vertical, before bool }
+	type spot struct{ shown, swap, vertical, before bool }
 	var at spot
 	mark := func(next spot) {
 		if next != at {
@@ -210,7 +349,7 @@ func (a *nativeApp) dropPane(el ui.Element, t *tab) {
 			return
 		}
 		vertical, before := dropSide(el.Bounds(), p)
-		mark(spot{true, vertical, before})
+		mark(spot{true, a.swaps(el, t, d.t.id, p), vertical, before})
 	}).OnDragOver(func(_ *draggedTab, over bool) {
 		if !over {
 			mark(spot{})
@@ -218,16 +357,19 @@ func (a *nativeApp) dropPane(el ui.Element, t *tab) {
 	}).OnDrop(func(d *draggedTab, p ui.Point) {
 		d.to, d.beside = a, t.id
 		d.vertical, d.before = dropSide(el.Bounds(), p)
+		d.swap = a.swaps(el, t, d.t.id, p)
 	}).DrawOver(func(p *ui.Painter, r ui.Rect) {
 		if !at.shown {
 			return
 		}
-		if at.vertical {
+		switch {
+		case at.swap: // all of it
+		case at.vertical:
 			r.H /= 2
 			if !at.before {
 				r.Y += r.H
 			}
-		} else {
+		default:
 			r.W /= 2
 			if !at.before {
 				r.X += r.W
@@ -321,12 +463,12 @@ func (a *nativeApp) layoutButton() {
 		}
 		return "Split and layout"
 	}).Style(iconButton).Menu(func(m *ui.Menu) {
-		if t := a.tab(a.active.Peek()); t != nil {
+		if t := a.target(); t != nil {
 			a.layoutItems(m, t)
 		}
 	}).Children(func() {
 		ui.Icon(func() *ui.SVG {
-			lines, fill := layoutGlyph(a.shownTree(), a.active.Get(), 18, 16)
+			lines, fill := layoutGlyph(a.shownTree(), a.keyboardID(), 18, 16)
 			return glyphSVG(18, 16, lines, fill)
 		}).Style(s.Width(18), s.Height(16), s.NoShrink(true))
 	})

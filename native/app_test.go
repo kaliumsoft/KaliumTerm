@@ -623,3 +623,65 @@ func TestPuttyImportShowsHostsWithBadKey(t *testing.T) {
 		t.Fatalf("message: %q", message)
 	}
 }
+
+func TestChangedHostKeyReconnect(t *testing.T) {
+	for _, engine := range []string{"builtin", "openssh"} {
+		t.Run(engine, func(t *testing.T) {
+			server := startSSHServer(t, "127.0.0.1", "password")
+			host := server.saved("box")
+			if engine == "builtin" {
+				host.SSHEngine = engine
+			}
+			old := server.known()
+			old.Key = startSSHServer(t, server.host, "password").key
+			w := sshWorkspace(t, map[string]string{"box": "right"}, storage.Data{
+				Hosts: []storage.Host{host}, KnownHosts: []storage.KnownHost{old},
+			})
+			a := newNativeApp(w, errNoTerminal)
+			tt := ui.NewTester(a.view, 1100, 700)
+			defer tt.Close()
+			sess, output := openTestSession(t, w, host.ID)
+			ended(t, sess, output)
+
+			var tab *tab
+			a.update(func() {
+				tab = a.registerWithSettings(sess.info, nil)
+				a.show(tab.id)
+			})
+			tt.Frame()
+			waitFor(t, tt, "changed key", func() bool { return tt.HasText("Replace and connect") })
+			if err := tt.Click("Don't connect"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Frame()
+			if got := w.snapshot().KnownHosts; len(got) != 1 || got[0] != old || tab.s != sess {
+				t.Fatal("declining changed trust or reconnected")
+			}
+			if err := tt.Click("Review host key"); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, tt, "replacement", func() bool {
+				button, ok := tt.AccessByRole(ui.RoleButton, "Replace and connect")
+				return ok && !button.Disabled
+			})
+			for _, key := range []string{old.Key, server.key} {
+				fingerprint := parseHostKeys(host.Address, host.Port, host.Address+" "+key)[0].Fingerprint
+				if !strings.Contains(strings.Join(tt.Texts(), " "), fingerprint) {
+					t.Fatalf("missing %s: %q", fingerprint, tt.Texts())
+				}
+			}
+			if err := tt.Click("Replace and connect"); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, tt, "reconnected shell", func() bool {
+				_, ok := tab.s.loggedIn()
+				return tab.s != sess && ok
+			})
+			tab.s.cancel()
+			<-tab.s.done
+			if got := w.snapshot().KnownHosts; len(got) != 1 || got[0] != server.known() {
+				t.Fatalf("saved keys: %+v", got)
+			}
+		})
+	}
+}

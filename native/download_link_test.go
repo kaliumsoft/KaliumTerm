@@ -574,7 +574,7 @@ func TestDownloadLinkSavedFolder(t *testing.T) {
 	gone := filepath.Join(l.home, "unplugged")
 	l.save(gone)
 	l.click("/a.txt")
-	want := "To this computer:\n" + filepath.Join(l.home, "Downloads") + "\nThe download folder set in Settings is not there, so the default is used."
+	want := "To this computer:\n" + filepath.Join(l.home, "Downloads") + "\nA download folder chosen before is not there, so this one is used."
 	if !strings.HasSuffix(l.question(), want) {
 		t.Fatalf("question: %q", l.question())
 	}
@@ -636,10 +636,10 @@ func TestDownloadLinkChangeFolder(t *testing.T) {
 		t.Fatalf("downloaded %q, %v", got, err)
 	}
 
-	// For that download only.
+	// The session remembers it, and the settings do not.
 	l.click("/a.txt")
-	if !strings.HasSuffix(l.question(), "\n"+downloads) || l.a.data.Peek().Settings.DownloadFolder != "" {
-		t.Fatalf("the choice stayed: %q", l.question())
+	if !strings.HasSuffix(l.question(), "\n"+other) || l.a.data.Peek().Settings.DownloadFolder != "" {
+		t.Fatalf("the choice: %q", l.question())
 	}
 }
 

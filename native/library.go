@@ -84,6 +84,7 @@ var libraryCollections = []collectionSpec{
 		forProtocols(fieldOf("identity_id", "Identity", "@identities", nil), storage.ProtocolSSH),
 		forProtocols(fieldOf("jump_id", "Jump host", "@hosts", nil), storage.ProtocolSSH),
 		forProtocols(fieldOf("startup_snippet", "Startup snippet", "@snippets", nil), storage.ProtocolSSH),
+		forProtocols(fieldOf("download_folder", "Download folder", "folder", nil), storage.ProtocolSSH),
 		suggest(field("term_type", "Terminal type"), func(storage.Data) []string { return termTypeChoices }), fieldOf("latin1", "Latin-1", "checkbox", nil),
 		fieldOf("skip_close_confirm", "Skip close confirmation", "checkbox", nil),
 	}},
@@ -814,6 +815,8 @@ func (a *nativeApp) editorControl(r *editorRequest, f editorField) {
 	ui.Column().Style(fieldStyle).Children(func() {
 		ui.Text(spec.label)
 		switch {
+		case spec.kind == "folder":
+			a.folderField(f.text)
 		case spec.kind == "select":
 			ui.Select(f.text, spec.options).Label(spec.label)
 			if spec.key == "ssh_engine" {
@@ -837,6 +840,22 @@ func (a *nativeApp) editorControl(r *editorRequest, f editorField) {
 		default:
 			ui.TextInput(f.text).Password(spec.kind == "password").Label(spec.label)
 		}
+	})
+}
+
+// folderField shows and chooses a host's download folder.
+func (a *nativeApp) folderField(folder *ui.Signal[string]) {
+	ui.Text(func() string {
+		if folder.Get() == "" {
+			return "Not set: the folder in Settings, or the system's Downloads."
+		}
+		return plainText(folder.Get())
+	}).Style(smallMuted, s.BreakAll(true))
+	ui.Row().Style(s.Gap(8)).Children(func() {
+		folderButtons(folder.Get, func() {
+			from, _, _ := downloadFolder(folder.Peek(), a.data.Peek().Settings.DownloadFolder)
+			a.chooseFolder(a.win, from, folder.Set)
+		}, func() { folder.Set("") }, "This host has no folder of its own.", "Download to the folder in Settings.")
 	})
 }
 

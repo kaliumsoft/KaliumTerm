@@ -51,12 +51,13 @@ const (
 )
 
 type sftpEntry struct {
-	Name     string `json:"name"`
-	Size     uint64 `json:"size"`
-	Mode     uint32 `json:"mode"`
-	Modified uint32 `json:"modified"`
-	IsDir    bool   `json:"is_dir"`
-	Owner    string `json:"-"` // as the server numbers it; empty for local files
+	sizeKnown bool
+	Name      string `json:"name"`
+	Size      uint64 `json:"size"`
+	Mode      uint32 `json:"mode"`
+	Modified  uint32 `json:"modified"`
+	IsDir     bool   `json:"is_dir"`
+	Owner     string `json:"-"` // as the server numbers it; empty for local files
 }
 
 type sftpClient struct {
@@ -324,6 +325,7 @@ func decodeSFTPAttrs(d *sftpDecoder, name string) sftpEntry {
 	flags := d.uint32()
 	if flags&1 != 0 {
 		entry.Size = d.uint64()
+		entry.sizeKnown = true
 	}
 	if flags&2 != 0 {
 		uid, gid := d.uint32(), d.uint32()

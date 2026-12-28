@@ -477,16 +477,29 @@ func TestTransferWithOpenSSH(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Moving a folder onto itself over SSH must not delete its files.
-	if err := os.Chtimes(filepath.Join(far, "tree", "big"), time.Unix(1, 0), time.Unix(1, 0)); err != nil {
+	// Same file, accessed through both sides, with the current SFTP timestamp.
+	for _, upload := range []bool{false, true} {
+		var from, to fileSystem = remote, localFiles{}
+		if upload {
+			from, to = to, from
+		}
+		dir := filepath.Join(far, "tree")
+		writeFile(t, filepath.Join(dir, "big"), big, 0644)
+		job := &transferJob{kind: transferMove, from: from, to: to, fromDir: dir, toDir: dir,
+			conflict: overwrite, items: itemsOf(t, from, dir, "big")}
+		if err := job.run(t.Context()); err == nil || !strings.Contains(err.Error(), "same folder") {
+			t.Fatalf("same-file move (upload %v): %v", upload, err)
+		}
+		if got, _ := os.ReadFile(filepath.Join(dir, "big")); string(got) != big {
+			t.Fatal("moving a file onto itself lost it")
+		}
+	}
+	nested := filepath.Join(far, "tree", "inside")
+	if err := os.Mkdir(nested, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := (&transferJob{kind: transferMove, from: localFiles{}, to: remote, fromDir: filepath.Join(far, "tree"), toDir: filepath.Join(far, "tree"),
-		conflict: overwrite, items: itemsOf(t, localFiles{}, filepath.Join(far, "tree"), "big")}).run(t.Context()); err == nil {
-		t.Fatal("moved a file onto itself")
-	}
-	if got, _ := os.ReadFile(filepath.Join(far, "tree", "big")); string(got) != big {
-		t.Fatal("moving a file onto itself lost it")
+	if err := run(transferCopy, localFiles{}, remote, far, nested); err == nil || !strings.Contains(err.Error(), "same folder") {
+		t.Fatalf("copied into a descendant: %v", err)
 	}
 	if err := run(transferDelete, remote, nil, far, ""); err != nil {
 		t.Fatal(err)
@@ -615,7 +628,7 @@ func TestMoveKeepsSourceWhenCopyIsShort(t *testing.T) {
 		t.Helper()
 		job := &transferJob{kind: transferMove, from: from, to: to, fromDir: fromDir, toDir: toDir, items: itemsOf(t, from, fromDir, name)}
 		err := job.run(t.Context())
-		if err == nil || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), "so it was not deleted") {
+		if err == nil || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), "size") {
 			t.Fatalf("move of %s: %v", name, err)
 		}
 	}
@@ -631,6 +644,9 @@ func TestMoveKeepsSourceWhenCopyIsShort(t *testing.T) {
 	server.missize["/down.txt"] = 3 // the host sends less than the file's size
 	server.mu.Unlock()
 	move(remote, localFiles{}, "/", dir, "down.txt")
+	if _, err := os.Stat(filepath.Join(dir, "down.txt")); !os.IsNotExist(err) {
+		t.Fatal("short move published a partial file")
+	}
 	server.mu.Lock()
 	defer server.mu.Unlock()
 	if string(server.files["/down.txt"]) != "download" {
@@ -667,5 +683,44 @@ func TestMessageLinesWrap(t *testing.T) {
 	}
 	if line := height("one"); height(sentence) < 2.5*line || height(path) > 2.5*line {
 		t.Fatalf("line %v, sentence %v, path %v", line, height(sentence), height(path))
+	}
+}
+
+func TestShortDownloadKeepsDestination(t *testing.T) {
+	remote, server := fakeRemote(t)
+	server.files["/file"] = []byte("part")
+	server.missize["/file"] = 10
+	dir := t.TempDir()
+	name := filepath.Join(dir, "file")
+	writeFile(t, name, "last good copy", 0600)
+	job := transferJob{kind: transferCopy, from: remote, to: localFiles{}, fromDir: "/", toDir: dir,
+		items: itemsOf(t, remote, "/", "file"), always: &conflictAnswer{overwrite: true}}
+	if err := job.run(t.Context()); err == nil {
+		t.Fatal("short download succeeded")
+	}
+	if got, err := os.ReadFile(name); err != nil || string(got) != "last good copy" {
+		t.Fatal("lost destination", err)
+	}
+	noPartialFiles(t, dir, server)
+}
+
+func TestTransferStartsBeforeNextFolderScan(t *testing.T) {
+	remote, _ := fakeRemote(t)
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "first"), "one", 0600)
+	writeFile(t, filepath.Join(dir, "later", "file"), "two", 0600)
+	job := transferJob{kind: transferCopy, from: localFiles{}, to: remote, fromDir: dir, toDir: "/", items: itemsOf(t, localFiles{}, dir, "first", "later")}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	job.progress = func(p transferProgress) {
+		if p.Name == "later" {
+			t.Fatal("scanned ahead")
+		}
+		if p.Files == 1 && p.PendingDirs == 1 {
+			cancel()
+		}
+	}
+	if err := job.run(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
 	}
 }

@@ -168,6 +168,7 @@ type transferProgress struct {
 	Files, Total int
 	Bytes, Size  uint64
 	Skipped      int
+	PendingDirs  int
 }
 
 // transferJob copies, moves or deletes entries of a folder, with what is in
@@ -182,68 +183,85 @@ type transferJob struct {
 	progress func(transferProgress)
 	state    transferProgress
 	always   *conflictAnswer
+	rootName string
 }
 
-// transferNode is an entry with, for a folder, what it held when walked.
 type transferNode struct {
 	sftpEntry
-	path     string
-	children []*transferNode
+	path string
 }
 
 const maxTransferDepth = 256
 
 func (j *transferJob) run(ctx context.Context) error {
-	nodes := make([]*transferNode, 0, len(j.items))
-	for _, item := range j.items {
-		n, err := j.walk(ctx, j.fromDir, item, 0)
-		if err != nil {
-			return err
-		}
-		nodes = append(nodes, n)
-	}
-	for _, n := range nodes {
-		if j.kind == transferDelete {
-			if err := j.delete(ctx, n); err != nil {
-				return err
-			}
-		} else if _, err := j.copy(ctx, n, j.toDir); err != nil {
-			return err
-		}
-	}
-	return ctx.Err()
+	_, err := j.process(ctx, j.items, j.fromDir, j.toDir, 0)
+	return err
 }
 
-// walk reads the tree under an entry. Links are entries like files, so
-// nothing outside the tree is reached.
-func (j *transferJob) walk(ctx context.Context, dir string, entry sftpEntry, depth int) (*transferNode, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	n := &transferNode{sftpEntry: entry, path: j.from.join(dir, entry.Name)}
-	if !entry.IsDir {
-		j.state.Total++
-		if j.kind != transferDelete && entry.isFile() {
-			j.state.Size += entry.Size
+// Process one listing at a time. Totals become final when no folders remain to scan.
+func (j *transferJob) process(ctx context.Context, items []sftpEntry, from, to string, depth int) (bool, error) {
+	for _, e := range items {
+		if e.IsDir {
+			j.state.PendingDirs++
+		} else {
+			j.state.Total++
+			if j.kind != transferDelete && e.isFile() {
+				j.state.Size += e.Size
+			}
 		}
-		return n, nil
 	}
-	if depth >= maxTransferDepth {
-		return nil, fmt.Errorf("%s: folders are nested too deeply", n.path)
-	}
-	j.report(entry.Name)
-	_, entries, err := j.from.list(n.path)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", n.path, err)
-	}
-	for _, e := range entries {
-		child, err := j.walk(ctx, n.path, e, depth+1)
+	all := true
+	for _, e := range items {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		n := transferNode{e, j.from.join(from, e.Name)}
+		j.report(e.Name)
+		var children []sftpEntry
+		if e.IsDir {
+			// A destination inside the source can turn up in a later listing.
+			if depth == 0 {
+				j.rootName = e.Name
+			} else if j.kind != transferDelete && strings.EqualFold(e.Name, j.rootName) {
+				if err := j.checkFolders(n.path, j.to.join(j.toDir, j.rootName)); err != nil {
+					return false, err
+				}
+			}
+			if depth >= maxTransferDepth {
+				return false, fmt.Errorf("%s: folders are nested too deeply", n.path)
+			}
+			_, entries, err := j.from.list(n.path)
+			if err != nil {
+				return false, fmt.Errorf("%s: %w", n.path, err)
+			}
+			children = entries
+			j.state.PendingDirs--
+		}
+		if j.kind == transferDelete {
+			if e.IsDir {
+				if _, err := j.process(ctx, children, n.path, "", depth+1); err != nil {
+					return false, err
+				}
+			}
+			if err := ctx.Err(); err != nil {
+				return false, err
+			}
+			if err := j.from.remove(n.path, e.IsDir); err != nil {
+				return false, fmt.Errorf("%s: %w", n.path, err)
+			}
+			if !e.IsDir {
+				j.state.Files++
+				j.report(n.Name)
+			}
+			continue
+		}
+		done, err := j.copy(ctx, &n, to, children, depth)
 		if err != nil {
-			return nil, err
+			return false, err
 		}
-		n.children = append(n.children, child)
+		all = all && done
 	}
-	return n, nil
+	return all, ctx.Err()
 }
 
 func (j *transferJob) report(name string) {
@@ -253,33 +271,40 @@ func (j *transferJob) report(name string) {
 	}
 }
 
-func (j *transferJob) delete(ctx context.Context, n *transferNode) error {
-	for _, child := range n.children {
-		if err := j.delete(ctx, child); err != nil {
-			return err
-		}
+// A fresh name is visible from both sides when SSH points back to the same folder.
+// Size and SFTP's whole-second timestamps cannot distinguish a same-file move.
+func (j *transferJob) checkFolders(from, to string) error {
+	local, remote := from, to
+	f, upload := j.to.(*fileSession)
+	if !upload {
+		local, remote = to, from
+		f = j.from.(*fileSession)
 	}
-	if err := ctx.Err(); err != nil {
+	probe, err := os.CreateTemp(local, ".kaliumterm-check-*")
+	if err != nil {
 		return err
 	}
-	j.report(n.Name)
-	if err := j.from.remove(n.path, n.IsDir); err != nil {
-		return fmt.Errorf("%s: %w", n.path, err)
+	name := probe.Name()
+	closeErr := probe.Close()
+	_, statErr := f.lstat(f.join(remote, filepath.Base(name)))
+	if err := errors.Join(closeErr, os.Remove(name)); err != nil {
+		return err
 	}
-	if !n.IsDir {
-		j.state.Files++
-		j.report(n.Name)
+	if statErr == nil {
+		return fmt.Errorf("%s and %s are the same folder", from, to)
+	}
+	if !errors.Is(statErr, fs.ErrNotExist) {
+		return statErr
 	}
 	return nil
 }
 
 // copy copies n into dir and, for a move, removes it once copied. done is
 // false when it, or something in it, was skipped.
-func (j *transferJob) copy(ctx context.Context, n *transferNode, dir string) (done bool, err error) {
+func (j *transferJob) copy(ctx context.Context, n *transferNode, dir string, children []sftpEntry, depth int) (done bool, err error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	j.report(n.Name)
 	if !n.IsDir && !n.isFile() {
 		j.state.Skipped++
 		j.state.Files++
@@ -299,16 +324,22 @@ func (j *transferJob) copy(ctx context.Context, n *transferNode, dir string) (do
 		return false, fmt.Errorf("%s already exists and is not the same kind of item", target)
 	}
 	if n.IsDir {
-		done, err = j.copyFolder(ctx, n, target, exists)
+		if exists && j.kind == transferMove {
+			if err := j.checkFolders(j.from.parent(n.path), dir); err != nil {
+				return false, err
+			}
+		}
+		done, err = j.copyFolder(ctx, n, target, exists, children, depth)
 	} else {
 		done, err = j.copyFile(ctx, n, target, exists)
 	}
 	if err != nil || !done || j.kind != transferMove {
 		return done, err
 	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	if !n.IsDir {
-		// Both sides can be one folder, reached over SSH: the copy then
-		// replaced the source. Deleting it would lose the file.
 		now, err := j.from.lstat(n.path)
 		if err != nil {
 			return false, fmt.Errorf("%s: %w", n.path, err)
@@ -330,19 +361,15 @@ func (j *transferJob) copy(ctx context.Context, n *transferNode, dir string) (do
 	return true, nil
 }
 
-func (j *transferJob) copyFolder(ctx context.Context, n *transferNode, target string, exists bool) (bool, error) {
+func (j *transferJob) copyFolder(ctx context.Context, n *transferNode, target string, exists bool, children []sftpEntry, depth int) (bool, error) {
 	if !exists {
 		if err := j.to.mkdir(target); err != nil {
 			return false, fmt.Errorf("%s: %w", target, err)
 		}
 	}
-	all := true
-	for _, child := range n.children {
-		done, err := j.copy(ctx, child, target)
-		if err != nil {
-			return false, err
-		}
-		all = all && done
+	all, err := j.process(ctx, children, n.path, target, depth+1)
+	if err != nil {
+		return false, err
 	}
 	// Last, for a read-only folder to be filled first. A server without
 	// permissions still has the files.
@@ -374,6 +401,11 @@ func (j *transferJob) copyFile(ctx context.Context, n *transferNode, target stri
 			j.state.Skipped++
 			finish()
 			return false, nil
+		}
+		if j.kind == transferMove {
+			if err := j.checkFolders(j.from.parent(n.path), j.to.parent(target)); err != nil {
+				return false, err
+			}
 		}
 	}
 	count := func(bytes int) error {
@@ -442,7 +474,7 @@ func downloadTo(f *fileSession, remote, name string, count func(int) error) erro
 		return err
 	}
 	temp := file.Name()
-	mode, err := f.download(remote, countingWriter{file, count})
+	mode, err := f.download(remote, file, count)
 	if err == nil {
 		err = file.Sync() // a move deletes the remote file next
 	}

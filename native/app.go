@@ -1,8 +1,8 @@
 package native
 
 import (
+	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +23,7 @@ import (
 // tab is a session shown in the native window, with the terminal that
 // shows its output. Its fields belong to the main thread.
 type tab struct {
+	keyReview        *ui.Signal[*hostKeyRequest]
 	challenge        *ui.Signal[*challenge]
 	stage            *ui.Signal[string]
 	id               string
@@ -45,6 +46,10 @@ type tab struct {
 	retrying         *ui.Signal[bool]
 	stopRetry        context.CancelFunc
 	app              *nativeApp // the window showing the tab
+	// The download folder picked in the session, the one the user declined to
+	// save for its host, and when it was last used.
+	downloadFolder, declinedFolder string
+	folderUsed                     int
 	// remaking is set while a new terminal waits to take over from term.
 	remaking bool
 }
@@ -67,7 +72,9 @@ type nativeApp struct {
 
 	tabs    *ui.Signal[[]*tab]
 	active  *ui.Signal[string]
-	focused string // pane last typed in; commands and shortcuts act on it
+	focused *ui.Signal[string] // pane last typed in; see keyboardID
+	// grab asks the pane of keyboardID to take the keyboard.
+	grab *ui.Signal[int]
 	// layouts are the groups of tabs shown together; a tab is in one at most.
 	layouts *ui.Signal[[]*paneNode]
 	strip   tabStrip
@@ -113,6 +120,11 @@ type confirmRequest struct {
 	extra              string     // a button that leaves the question open
 	onExtra            func()
 	onOK, onCancel     func()
+	cancel             string // the Cancel button's label
+	// check, when set, is a checkbox, with checkLines under it.
+	check, checkLabel string
+	checked           *ui.Signal[bool]
+	checkLines        []textLine
 }
 
 func newNativeApp(w *workspace, loadErr error) *nativeApp {
@@ -122,6 +134,8 @@ func newNativeApp(w *workspace, loadErr error) *nativeApp {
 		tabs:         ui.NewSignalFunc([]*tab(nil), nil),
 		active:       ui.NewSignal(""),
 		layouts:      ui.NewSignalFunc([]*paneNode(nil), nil),
+		focused:      ui.NewSignal(""),
+		grab:         ui.NewSignal(0),
 		strip:        newTabStrip(),
 		version:      ui.NewSignal(0),
 		data:         ui.NewSignalFunc(data, nil),
@@ -245,16 +259,17 @@ func (a *nativeApp) menu() *mygo.Menu {
 
 // Tabs and sessions.
 
-// target is the session commands act on: the pane last typed in while it is
-// still shown, else the active one.
-func (a *nativeApp) target() *tab {
-	if a.focused != "" && a.visible(a.focused) {
-		if t := a.tab(a.focused); t != nil {
-			return t
-		}
+// keyboardID is the tab with the keyboard: the one of the pane last typed in
+// while it shows, else the active one. It is tracked.
+func (a *nativeApp) keyboardID() string {
+	if id := a.focused.Get(); id != "" && a.visible(id) {
+		return id
 	}
-	return a.tab(a.active.Peek())
+	return a.active.Get()
 }
+
+// target is the session commands act on, that of keyboardID.
+func (a *nativeApp) target() *tab { return a.tab(a.keyboardID()) }
 
 func (a *nativeApp) tab(id string) *tab {
 	for _, t := range a.tabs.Peek() {
@@ -309,10 +324,14 @@ func (a *nativeApp) duplicateSession(t *tab, newWindow bool) {
 	if newWindow {
 		a = a.openWindow(nil)
 	}
+	folder, declined, used := t.downloadFolder, t.declinedFolder, t.folderUsed
 	a.startWithSettings(t.s.reconnect, t.override.Peek(), func(info sessionInfo, err error) {
 		if err != nil {
 			a.report(err)
 			return
+		}
+		if twin := a.tab(info.ID); twin != nil {
+			twin.downloadFolder, twin.declinedFolder, twin.folderUsed = folder, declined, used
 		}
 		a.show(info.ID)
 	})
@@ -331,6 +350,7 @@ func (a *nativeApp) registerWithSettings(info sessionInfo, override *storage.Set
 		closed: ui.NewSignal(false), command: ui.NewSignal(""), sending: ui.NewSignal(false), findOpen: ui.NewSignal(false), receiving: ui.NewSignal(false)}
 	t.autoCloseSeconds = ui.NewSignal(0)
 	t.challenge = ui.NewSignal[*challenge](nil)
+	t.keyReview = ui.NewSignal[*hostKeyRequest](nil)
 	t.stage = ui.NewSignal("Connecting")
 	t.connecting = ui.NewSignal(false)
 	t.retrying = ui.NewSignal(false)
@@ -410,11 +430,15 @@ func (a *nativeApp) watchSession(t *tab) {
 			}
 			var key *hostKeyError
 			if errors.As(sess.failure, &key) {
-				a.hostKey.Set(&hostKeyRequest{problem: key.problem, options: key.options, retry: func() {
-					if t.app.tab(t.id) == t {
+				request := &hostKeyRequest{problem: key.problem, options: key.options, retry: func() {
+					if t.app.tab(t.id) == t && t.s == sess {
 						t.app.reconnect(t, func() {})
 					}
-				}})
+				}}
+				t.keyReview.Set(request)
+				if a.hostKey.Peek() == nil {
+					a.hostKey.Set(request)
+				}
 				return
 			}
 			a.checkHostKey(t)
@@ -546,39 +570,65 @@ func (a *nativeApp) applyTab(t *tab, prefs terminalPrefs) {
 	t.prefs = prefs
 }
 
+// show shows the tab id, in its group if it has one, and gives it the keyboard.
 func (a *nativeApp) show(id string) {
-	// A grouped tab already active: remake to give its pane the keyboard again.
-	if id == a.active.Peek() && a.focused != id && a.visible(a.focused) {
-		a.version.Update(func(v int) int { return v + 1 })
-	}
-	a.focused = id
+	a.focused.Set(id)
 	a.active.Set(id)
+	a.grab.Update(func(v int) int { return v + 1 })
+}
+
+// pick is show from a dialog or a menu, which gives the keyboard back to where
+// it was as it closes: show runs after that.
+func (a *nativeApp) pick(id string) {
+	a.update(func() {
+		if a.tab(id) != nil {
+			a.show(id)
+			a.revealTab(id) // the active one may be hidden
+		}
+	})
 }
 
 // requestClose closes t, asking first while its session runs.
 func (a *nativeApp) requestClose(t *tab) {
 	if t.closed.Peek() || t.skipConfirm {
-		a.closeTab(t)
+		a.closeAndOffer(t)
 		return
 	}
 	a.closing.Set(t)
 }
 
 // quitBlocked asks before quitting with running sessions, as closing one tab
-// does, and reports whether the quit must wait for the answer.
+// does, or with download folders to save, and reports whether the quit must
+// wait for the answer. It asks nothing as the system's session ends.
 func (a *nativeApp) quitBlocked(sessionEnding bool) bool {
 	// A destroyed window cannot ask, so it must not keep the program running.
-	if a.group.quitOK || sessionEnding || a.win != nil && a.win.IsDestroyed() {
+	if sessionEnding {
+		a.group.quitOK = true // the windows closing next ask nothing either
+	}
+	if a.group.quitOK || a.win != nil && a.win.IsDestroyed() {
 		return false
 	}
+	offers := a.folderOffers(a.group.tabs(), a.group.unsaved...)
+	ask := &confirmRequest{title: "Quit KaliumTerm?", ok: "Quit", destructive: true}
 	message := "Sessions are still running. Quitting ends them."
 	if slices.ContainsFunc(a.group.files, func(v *filesWindow) bool { return v.busy.Peek() }) {
 		message = "Files are still being transferred. Quitting stops the transfers and ends all sessions."
 	} else if !slices.ContainsFunc(a.group.tabs(), (*tab).needsConfirm) {
-		return false
+		if len(offers) == 0 {
+			return false
+		}
+		message, ask.destructive = "", false
 	}
-	a.ask(&confirmRequest{title: "Quit KaliumTerm?", message: message, ok: "Quit", destructive: true,
-		onOK: func() { a.group.quitOK = true; mygo.App.Quit() }})
+	save := a.folderCheck(ask, offers)
+	ask.message = message
+	ask.onOK = func() {
+		if !save() {
+			return
+		}
+		a.group.quitOK = true
+		mygo.App.Quit()
+	}
+	a.ask(ask)
 	return true
 }
 
@@ -604,7 +654,7 @@ func (t *tab) detachTerminal() {
 func (a *nativeApp) updateAutoClose(t *tab, deadline time.Time) {
 	remaining := time.Until(deadline)
 	if remaining <= 0 {
-		a.closeTab(t)
+		a.closeAndOffer(t)
 		return
 	}
 	seconds := int((remaining + time.Second - 1) / time.Second)
@@ -667,6 +717,7 @@ func (a *nativeApp) replaceSession(t *tab, info sessionInfo) {
 	}
 	t.info, t.s, t.skipConfirm = info, sess, info.SkipCloseConfirm
 	t.closed.Set(false)
+	t.keyReview.Set(nil)
 	a.group.shareKeys()
 	a.attachTerminal(t, a.tabPrefs(t))
 	a.version.Update(func(v int) int { return v + 1 })
@@ -744,28 +795,25 @@ func (a *nativeApp) hostOf(t *tab) string {
 // in the settings for local, serial and quick connections.
 func (a *nativeApp) rememberSkipClose(t *tab) error {
 	hostID := a.hostOf(t)
-	var data storage.Data
-	var err error
-	if hostID != "" {
-		hosts := a.w.snapshot().Hosts // no store after a load error: no hosts
-		i := slices.IndexFunc(hosts, func(h storage.Host) bool { return h.ID == hostID })
-		if i < 0 {
-			return fmt.Errorf("saved host not found")
-		}
-		host := hosts[i]
-		host.SkipCloseConfirm = true
-		raw, _ := json.Marshal(host)
-		data, err = a.w.saveCollection("hosts", raw)
-	} else {
-		settings := a.w.snapshot().Settings
-		settings.SkipCloseConfirm = true
-		raw, _ := json.Marshal(settings)
-		data, err = a.w.saveCollection("settings", raw)
-	}
-	if err != nil {
+	if err := a.w.requireStore(); err != nil {
 		return err
 	}
-	a.data.Set(data)
+	if err := a.w.store.Update(func(data *storage.Data) error {
+		if hostID == "" {
+			data.Settings.SkipCloseConfirm = true
+			return nil
+		}
+		for i := range data.Hosts {
+			if data.Hosts[i].ID == hostID {
+				data.Hosts[i].SkipCloseConfirm = true
+				return nil
+			}
+		}
+		return fmt.Errorf("saved host not found")
+	}); err != nil {
+		return err
+	}
+	a.data.Set(a.w.snapshot())
 	for _, other := range a.group.tabs() {
 		if a.hostOf(other) == hostID {
 			other.skipConfirm = true
@@ -819,7 +867,12 @@ func (a *nativeApp) view() {
 		a.keysStrip()
 		ui.Box().Style(workspaceStyle).Children(func() {
 			ui.DynamicOn(func() layoutKey {
-				return layoutKey{active: a.active.Get(), tree: a.shownTree(), version: a.version.Get()}
+				// Which pane of a group is active or typed in makes nothing anew.
+				key := layoutKey{tree: a.shownTree(), version: a.version.Get()}
+				if key.tree == nil {
+					key.active = a.active.Get()
+				}
+				return key
 			}, a.layout)
 		})
 	})
@@ -864,15 +917,25 @@ func (a *nativeApp) header() {
 // shown on the active tab and while the pointer is over the tab.
 func (a *nativeApp) tabButton(t *tab) {
 	current := func() bool { return a.visible(t.id) }
+	keyboard := func() bool { return a.keyboardID() == t.id }
 	// Styled after Selected, which would otherwise fill the active tab with the accent.
 	over := ui.NewSignal(false)
-	dragTab(ui.Row().Group().Role(ui.RoleTab).Label(t.title).Selected(current).
-		Style(tabStyle, s.Checked(tabActive), s.When(over, s.Background(s.Palette.SurfacePressed))).
-		OnDragOver(func(_ *draggedTab, in bool) { over.Set(in) }).OnDrop(func(d *draggedTab, _ ui.Point) { d.to, d.at = a, t }).OnClick(func() { a.show(t.id) }).OnPointer(func(ev ui.PointerEvent) {
+	// The tabs of a group show as one: see tabInGroup.
+	grouped := func() bool { in, _, _ := a.groupPlace(t.id); return in }
+	first := func() bool { in, first, _ := a.groupPlace(t.id); return in && !first }
+	last := func() bool { in, _, last := a.groupPlace(t.id); return in && !last }
+	var el ui.Element
+	el = ui.Row().Group().Role(ui.RoleTab).Label(t.title).Selected(keyboard).
+		KeepFocus() // a drag leaves the keyboard where it is; a click shows the tab
+	dragTab(el.
+		Style(tabStyle, s.When(grouped, tabInGroup), s.When(first, tabAfterAnother), s.When(last, tabBeforeAnother),
+			s.When(func() bool { return first() && last() }, tabBetween),
+			s.Checked(tabActive), s.When(func() bool { return current() && !keyboard() }, tabGrouped), s.When(over, s.Background(s.Palette.SurfacePressed))).
+		OnDragOver(func(_ *draggedTab, in bool) { over.Set(in) }).OnDrop(func(d *draggedTab, p ui.Point) { d.to, d.at, d.after = a, t, a.pastMiddle(el, t, p) }).OnClick(func() { a.show(t.id) }).OnPointer(func(ev ui.PointerEvent) {
 		if ev.Kind == ui.PointerRelease && ev.Button == 0 && ev.Clicks == 2 {
 			a.renaming.Set(t)
 		}
-	}).ContextMenu(a.tabMenu(t)).Children(func() {
+	}).Draw(func(p *ui.Painter, r ui.Rect) { a.joinTabs(p, r, t) }).ContextMenu(a.tabMenu(t)).Children(func() {
 		statusDot(t)
 		ui.Text(t.title).Style(tabTitle)
 		ui.Show(t.receiving, func() {
@@ -884,6 +947,19 @@ func (a *nativeApp) tabButton(t *tab) {
 			ui.Text("×").Style(s.FontSize(14), s.LineHeight(1))
 		})
 	}), t)
+}
+
+// joinTabs fills the gap from a tab of a group to the next, so that the
+// group reads as one.
+func (a *nativeApp) joinTabs(p *ui.Painter, r ui.Rect, t *tab) {
+	if in, _, last := a.groupPlace(t.id); in && !last {
+		line := groupLine
+		if a.visible(t.id) {
+			line = shownGroupLine
+		}
+		p.Fill(ui.Rect{X: r.X + r.W, Y: r.Y, W: tabGap, H: r.H}, groupFill, 0)
+		p.Fill(ui.Rect{X: r.X + r.W, Y: r.Y, W: tabGap, H: 2}, line, 0)
+	}
 }
 
 // statusDot is a session's state: green while it runs, grey once it has
@@ -969,37 +1045,47 @@ func (a *nativeApp) tabMenu(t *tab) func(m *ui.Menu) {
 // layoutItems are the layout choices for t, of its pane's Layout button and
 // its tab's menu.
 func (a *nativeApp) layoutItems(m *ui.Menu, t *tab) {
-	m.Item("Split side by side").Icon(sideBySideIcon).OnClick(func() { a.show(t.id); a.splitActive("horizontal") })
-	m.Item("Split top and bottom").Icon(topAndBottomIcon).OnClick(func() { a.show(t.id); a.splitActive("vertical") })
+	verb := "Split"
+	if a.tree(t.id) != nil {
+		verb = "Arrange"
+	}
+	split := func(orientation string) {
+		// A group on screen is arranged as it is, without moving the keyboard.
+		if a.tree(t.id) == nil || !a.visible(t.id) {
+			a.show(t.id)
+		}
+		a.splitActive(orientation)
+	}
+	m.Item(verb + " side by side").Icon(sideBySideIcon).OnClick(func() { split("horizontal") })
+	m.Item(verb + " top and bottom").Icon(topAndBottomIcon).OnClick(func() { split("vertical") })
 	m.Item("Show one pane").Icon(onePaneIcon).OnClick(func() { a.showAlone(t.id) })
 }
 
 func (a *nativeApp) layout(key layoutKey) {
-	first := a.tab(key.active)
-	if first == nil {
+	if key.tree != nil {
+		a.splitView(key.tree)
+	} else if t := a.tab(key.active); t != nil {
+		a.pane(t)
+	} else {
 		a.homeView()
-		return
 	}
-	if key.tree == nil {
-		a.pane(first, true)
-		return
-	}
-	focus := key.active
-	if key.tree.has(a.focused) {
-		focus = a.focused
-	}
-	a.splitView(key.tree, focus)
 }
 
 // pane shows a session: its bar, its terminal, and the command line of a
 // session that is not interactive.
-func (a *nativeApp) pane(t *tab, focus bool) {
+func (a *nativeApp) pane(t *tab) {
 	// The tab names the session, so the pane has no header; the pane being
 	// typed in shows the accent.
-	el := ui.Column().Style(paneStyle, s.FocusWithin(paneFocused)).Label(t.title).OnPressInside(func() { a.focused = t.id })
+	el := ui.Column().Style(paneStyle, s.FocusWithin(paneFocused)).Label(t.title).OnPressInside(func() { a.focused.Set(t.id) })
 	a.dropPane(el, t)
 	el.Children(func() {
-		a.sessionBody(t, focus)
+		a.sessionBody(t)
+	})
+	// However the keyboard came into the pane.
+	ui.Watch(el.FocusWithin, func(in, _ bool) {
+		if in {
+			a.focused.Set(t.id)
+		}
 	})
 }
 
@@ -1017,7 +1103,10 @@ func (a *nativeApp) endedBar(t *tab) {
 			ui.Show(func() bool { return t.autoCloseSeconds.Get() > 0 }, func() {
 				ui.Button("Keep Open").OnClick(func() { a.cancelAutoClose(t) })
 			})
-			if t.s.prepared.nativeSSH != nil && t.s.failure != nil {
+			ui.Show(func() bool { return t.keyReview.Get() != nil }, func() {
+				ui.Button("Review host key").OnClick(func() { a.hostKey.Set(t.keyReview.Peek()) })
+			})
+			if t.s.prepared.nativeSSH != nil && t.s.failure != nil && t.keyReview.Peek() == nil {
 				ui.Button("Switch to System OpenSSH…").OnClick(func() {
 					a.cancelAutoClose(t)
 					for _, r := range records(a.data.Peek(), "hosts") {
@@ -1033,12 +1122,22 @@ func (a *nativeApp) endedBar(t *tab) {
 				busy.Set(true)
 				a.reconnect(t, func() { busy.Set(false) })
 			})
-			ui.Button("Close now").OnClick(func() { a.closeTab(t) })
+			ui.Button("Close now").OnClick(func() { a.closeAndOffer(t) })
 		})
 	})
 }
 
-func (a *nativeApp) sessionBody(t *tab, focus bool) {
+// takeKeyboard gives el, in the pane of t, the keyboard while t is the tab
+// with it: as el is made, and each time grab asks.
+func (a *nativeApp) takeKeyboard(el ui.Element, t *tab) {
+	ui.Watch(a.grab.Get, func(int, int) {
+		if a.target() == t {
+			el.Focus()
+		}
+	})
+}
+
+func (a *nativeApp) sessionBody(t *tab) {
 	terminalFindDialog(t)
 	if t.challenge != nil {
 		challengeDialog(t.challenge)
@@ -1050,9 +1149,9 @@ func (a *nativeApp) sessionBody(t *tab, focus bool) {
 			view := terminal.View(t.term).Style(terminalArea).Label("Session output")
 			view.DrawOver(func(p *ui.Painter, r ui.Rect) { drawCRT(p, r, t.prefs.Palette) })
 			// No view.OnFocus: it would replace the terminal's own focus handler
-			// and leave the cursor drawn hollow. The pane's press sets a.focused.
-			if focus && t.info.Interactive {
-				view.Focus()
+			// and leave the cursor drawn hollow. The pane follows its focus.
+			if t.info.Interactive {
+				a.takeKeyboard(view, t)
 			}
 		} else {
 			ui.Column().Style(emptyStyle).Children(func() {
@@ -1063,14 +1162,7 @@ func (a *nativeApp) sessionBody(t *tab, focus bool) {
 			ui.Row().Style(commandRow).Children(func() {
 				input := ui.TextInput(t.command).Placeholder("Command").OnSubmit(func() { a.sendCommand(t) }).
 					Label(func() string { return "Command for " + t.title.Get() }).Disabled(t.closed).Style(s.Grow(1))
-				input.OnFocus(func(on bool) {
-					if on {
-						a.focused = t.id
-					}
-				})
-				if focus {
-					input.Focus()
-				}
+				a.takeKeyboard(input, t)
 				ui.Button("Send").Disabled(func() bool { return t.closed.Get() || t.sending.Get() }).
 					OnClick(func() { a.sendCommand(t) })
 			})
@@ -1110,7 +1202,7 @@ func (a *nativeApp) sessionsDialog() {
 				ui.Text(t.sessionState).Style(mutedText)
 				ui.Button("Open").Label(func() string { return "Open " + t.title.Get() }).OnClick(func() {
 					a.sessionsOpen.Set(false)
-					a.show(t.id)
+					a.pick(t.id)
 				})
 				ui.Button("Close").Label(func() string { return "Close " + t.title.Get() + " session" }).OnClick(func() { a.requestClose(t) })
 			})
@@ -1153,6 +1245,9 @@ func (a *nativeApp) closeDialog() {
 		ui.Text(func() string { return "Close " + t.title.Get() + "?" }).Style(titleStyle)
 		ui.Text("The session is still running. Closing it ends the connection or program.").Style(mutedText)
 		ui.Checkbox(dontAsk, "Don't ask again")
+		folder := &confirmRequest{}
+		saveFolder := a.folderCheck(folder, a.folderOffers([]*tab{t}))
+		folder.checkbox()
 		ui.Show(func() bool { return problem.Get() != "" }, func() { ui.Text(problem).Style(errorText) })
 		ui.Row().Style(buttonRow).Children(func() {
 			ui.Button("Cancel").OnClick(func() { a.closing.Set(nil) })
@@ -1162,6 +1257,10 @@ func (a *nativeApp) closeDialog() {
 						problem.Set(err.Error())
 						return
 					}
+				}
+				if !saveFolder() {
+					problem.Set(a.notice.Peek())
+					return
 				}
 				a.closing.Set(nil)
 				a.closeTab(t)
@@ -1179,10 +1278,12 @@ func (a *nativeApp) confirmDialog() {
 	ui.DialogFor(a.confirming, func(r *confirmRequest, panel ui.Element) {
 		panel.Label(r.title).Style(s.Width(460), s.Gap(12))
 		answered := false
+		c := ui.Current()
 		ui.OnCleanup(func() {
 			if !answered && r.onCancel != nil {
 				r.onCancel()
 			}
+			c.Post(a.askUnsaved) // a question that waited for this one
 		})
 		ui.Text(r.title).Style(titleStyle)
 		if r.message != "" {
@@ -1191,11 +1292,12 @@ func (a *nativeApp) confirmDialog() {
 		if r.lines != nil {
 			messageLines(r.lines)
 		}
+		r.checkbox()
 		ui.Row().Style(buttonRow).Children(func() {
 			if r.extra != "" {
 				ui.Button(r.extra).OnClick(r.onExtra)
 			}
-			ui.Button("Cancel").OnClick(func() { a.confirming.Set(nil) })
+			ui.Button(cmp.Or(r.cancel, "Cancel")).OnClick(func() { a.confirming.Set(nil) })
 			ok := r.ok
 			if ok == "" {
 				ok = "OK"
@@ -1213,4 +1315,13 @@ func (a *nativeApp) confirmDialog() {
 			})
 		})
 	})
+}
+
+// checkbox shows the question's checkbox, if it has one.
+func (r *confirmRequest) checkbox() {
+	if r.check == "" {
+		return
+	}
+	ui.Checkbox(r.checked, r.check).Label(r.checkLabel)
+	messageLines(r.checkLines)
 }

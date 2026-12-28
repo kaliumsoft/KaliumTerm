@@ -262,6 +262,20 @@ func TestMovedHostReportsKeptPassword(t *testing.T) {
 	if !errors.Is(err, errPasswordKept) || data.Hosts[0].Address != "new.test" {
 		t.Fatalf("%+v, %v", data.Hosts, err)
 	}
+	if data.Hosts[0].CredentialID() == host.ID {
+		t.Fatal("moved host still uses old password")
+	}
+	first := data.Hosts[0].CredentialID()
+	host.Username = "another-user"
+	raw, _ = json.Marshal(host)
+	data, err = w.saveCollection("hosts", raw)
+	if !errors.Is(err, errPasswordKept) || data.Hosts[0].CredentialID() == first {
+		t.Fatal("account change kept password")
+	}
+	login, err := w.sshLoginOptions(data, data.Hosts[0])
+	if err != nil || login.credentials[0] != data.Hosts[0].CredentialID() {
+		t.Fatal("wrong SSH password reference", err)
+	}
 	t.Setenv("PATH", t.TempDir()) // no secret-tool: nothing was saved
 	host.Address = "newer.test"
 	raw, _ = json.Marshal(host)

@@ -385,3 +385,76 @@ func TestDownloadFolderSetting(t *testing.T) {
 		t.Fatalf("reopened: %v", err)
 	}
 }
+
+func TestHostDownloadFolder(t *testing.T) {
+	var old Host
+	if err := json.Unmarshal([]byte(`{"address":"web.test"}`), &old); err != nil || old.DownloadFolder != "" {
+		t.Fatalf("old host: %+v, %v", old, err)
+	}
+	raw, err := json.Marshal(old)
+	if err != nil || strings.Contains(string(raw), "download_folder") {
+		t.Fatalf("an unset folder is written: %s, %v", raw, err)
+	}
+	old.DownloadFolder = "/srv/in"
+	var again Host
+	raw, _ = json.Marshal(cloneHost(old))
+	if err := json.Unmarshal(raw, &again); err != nil || again.DownloadFolder != "/srv/in" {
+		t.Fatalf("round trip: %s, %v", raw, err)
+	}
+}
+
+func TestConcurrentStoreWriters(t *testing.T) {
+	dir := t.TempDir()
+	const writers = 8
+	start := make(chan struct{})
+	done := make(chan error, writers)
+	for i := range writers {
+		store, err := OpenStore(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			<-start
+			done <- store.AddLog(LogEntry{Title: strconv.Itoa(i)}, false)
+		}()
+	}
+	close(start)
+	for range writers {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	store, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(store.Snapshot().Logs); got != writers {
+		t.Fatalf("kept %d of %d writes", got, writers)
+	}
+}
+
+func TestKeyRollbackOnMetadataFailure(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "key")
+	failure := errors.New("metadata write failed")
+	for _, existing := range []bool{false, true} {
+		if existing {
+			if err := os.WriteFile(path, []byte("old"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		err := replaceKeyFile(path, []byte("new"), func(replacing bool) error {
+			if got, err := os.ReadFile(path); err != nil || string(got) != "new" || replacing != existing {
+				t.Fatal("replacement missing")
+			}
+			return failure
+		})
+		if !errors.Is(err, failure) {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(path)
+		if existing && (err != nil || string(got) != "old") || !existing && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("rollback failed", err)
+		}
+	}
+}
