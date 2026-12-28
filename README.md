@@ -97,6 +97,10 @@ An SSH host can have its own **Download folder**, for the files you download fro
 
 Choose **3270** in **Quick connect** or **Library → Hosts → Add host**. Enter the hostname and port separately. For a local TK5 system listening on port 3270, enter `localhost` and `3270`. A blank port defaults to `992` with TLS. Other ports use plain TN3270.
 
+![MVS 3.8j TK5 logon screen with the TK5 banner and Logon prompt](docs/screenshots/tk5-logon.png)
+
+*MVS 3.8j on TK5, rendered by [Kalium3270](https://github.com/kaliumsoft/Kalium3270).*
+
 To connect through SSH, save a **Local** rule under **Library → Port forwarding**. For example, forward `127.0.0.1:13270` to `localhost:3270` on the SSH server. Select that rule under **Start local port forward first** and enter `127.0.0.1` and `13270` in the 3270 connection form.
 
 KaliumTerm starts the forward in its own tab or reuses it if already running. It waits for the listener, then connects to the address and port you entered. If the forward fails, the connection stops. The forward stays open until you stop it.
