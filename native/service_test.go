@@ -183,6 +183,10 @@ func TestConnectRequest(t *testing.T) {
 	if err != nil || options.Protocol != "telnet" || options.Port != 0 {
 		t.Fatalf("telnet %+v, %v", options, err)
 	}
+	options, _, err = connectRequest("3270", "mainframe", "")
+	if err != nil || options.Protocol != "3270" || options.Port != 992 {
+		t.Fatalf("3270 %+v, %v", options, err)
+	}
 	_, files, err = connectRequest("SFTP", "user@host", "2222")
 	if err != nil || files == nil || files.Destination != "user@host" || files.Port != 2222 {
 		t.Fatalf("sftp %+v, %v", files, err)
