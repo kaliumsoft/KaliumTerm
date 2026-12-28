@@ -94,6 +94,7 @@ type sessionOptions struct {
 	Baud             int    `json:"baud"`
 	HostID           string `json:"host_id"`
 	RuleID           string `json:"rule_id"`
+	ForwardID        string `json:"forward_id,omitempty"`
 	title            string
 	startup          string
 	sshArgs          []string
@@ -318,13 +319,20 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 			address := net.JoinHostPort(strings.Trim(options.Address, "[]"), strconv.Itoa(int(options.Port)))
 			var mainframe *kalium3270.Session
 			cfg := kalium3270.Config{Address: address}
-			if options.Port == 992 {
+			if options.Port == storage.Default3270Port {
 				cfg.TLS = &tls.Config{MinVersion: tls.VersionTLS12}
 			}
 			mainframe, err = kalium3270.Dial(ctx, cfg)
 			if err == nil {
 				terminal := vt.New(mainframe, 24, 80)
-				s.input, wait = &mainframeTerminal{Terminal: terminal}, terminal.Wait
+				s.input = &mainframeTerminal{Terminal: terminal}
+				context.AfterFunc(ctx, func() { _ = terminal.Close() })
+				wait = func() error {
+					if _, err := io.Copy(s, terminal); err != nil {
+						return err
+					}
+					return terminal.Wait()
+				}
 			}
 		default:
 			var program string

@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kaliumterm/serial"
+	"kaliumterm/storage"
 )
 
 var connectProtocols = []string{"SSH", "Telnet", "3270", "Serial", "SFTP"}
@@ -21,6 +22,7 @@ type connectForm struct {
 	protocol    *ui.Signal[string]
 	destination *ui.Signal[string]
 	port        *ui.Signal[string]
+	forward     *ui.Signal[string]
 	problem     *ui.Signal[string]
 	busy        *ui.Signal[bool]
 	devices     *ui.Signal[[]string]
@@ -29,7 +31,7 @@ type connectForm struct {
 func newConnectForm() *connectForm {
 	return &connectForm{
 		open: ui.NewSignal(false), protocol: ui.NewSignal("SSH"), destination: ui.NewSignal(""),
-		port: ui.NewSignal(""), problem: ui.NewSignal(""), busy: ui.NewSignal(false),
+		port: ui.NewSignal(""), forward: ui.NewSignal(""), problem: ui.NewSignal(""), busy: ui.NewSignal(false),
 		devices: ui.NewSignalFunc([]string(nil), slices.Equal[[]string]),
 	}
 }
@@ -38,6 +40,7 @@ func (f *connectForm) reset() {
 	f.protocol.Set("SSH")
 	f.destination.Set("")
 	f.port.Set("")
+	f.forward.Set("")
 	f.problem.Set("")
 }
 
@@ -88,7 +91,7 @@ func connectRequest(protocol, destination, port string) (options sessionOptions,
 	}
 	port = strings.TrimSpace(port)
 	if protocol == "3270" && port == "" {
-		port = "992"
+		port = strconv.Itoa(storage.Default3270Port)
 	}
 	if protocol == "Serial" {
 		baud := 0
@@ -132,10 +135,17 @@ func (a *nativeApp) submitConnect() {
 		a.openFiles(*target, title)
 		return
 	}
+	if options.Protocol == storage.Protocol3270 {
+		options.ForwardID = f.forward.Peek()
+	}
 	f.busy.Set(true)
 	a.start(options, func(info sessionInfo, err error) {
 		f.busy.Set(false)
 		if err != nil {
+			if !f.open.Peek() {
+				a.report(err)
+				return
+			}
 			f.problem.Set(err.Error())
 			return
 		}
@@ -153,6 +163,7 @@ func (a *nativeApp) connectDialog() {
 			return
 		}
 		f.port.Set("")
+		f.forward.Set("")
 		if protocol == "Serial" {
 			go func() {
 				devices := serial.Devices()
@@ -215,6 +226,10 @@ func (a *nativeApp) connectDialog() {
 				}
 				return "22"
 			}).Label("Port")
+		})
+		ui.Show(func() bool { return f.protocol.Get() == storage.Protocol3270 }, func() {
+			ui.Text(forwardField.label)
+			a.referenceSelect(f.forward, forwardField, "")
 		})
 		ui.Show(func() bool { p := f.protocol.Get(); return p == "SSH" || p == "SFTP" }, func() {
 			ui.Text("Uses your OpenSSH keys, agent and known hosts.").Style(mutedText)

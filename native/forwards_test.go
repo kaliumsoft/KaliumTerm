@@ -1,6 +1,7 @@
 package native
 
 import (
+	"context"
 	"image/png"
 	"net"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -181,4 +183,54 @@ func TestLibraryForwards(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestTN3270Forward(t *testing.T) {
+	server := startSSHServer(t, "127.0.0.1", "password")
+	host := server.saved("box")
+	host.SSHEngine = "builtin"
+	target := tn3270Listener(t)
+	port := freePort(t)
+	rule := storage.Rule{ID: "tk5", Kind: "Local", HostID: host.ID, BindAddress: "127.0.0.1", BindPort: port, DestHost: "127.0.0.1", DestPort: target}
+	busy := rule
+	busy.ID, busy.BindPort = "busy", target
+	w := sshWorkspace(t, map[string]string{"box": "right"}, storage.Data{Hosts: []storage.Host{host}, KnownHosts: []storage.KnownHost{server.known()}})
+	if err := w.store.Update(func(d *storage.Data) error { d.Rules = []storage.Rule{rule, busy}; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	options := sessionOptions{Protocol: "3270", Address: "127.0.0.1", Port: port, ForwardID: "missing"}
+	if _, err := w.openSession(ctx, options, false, nil); err == nil || !strings.Contains(err.Error(), "forwarding rule not found") {
+		t.Fatalf("missing forward: %v", err)
+	}
+	closeSession := func(id string) {
+		s := w.lookup(id)
+		if err := w.closeSession(id); err != nil {
+			t.Error(err)
+			return
+		}
+		<-s.done
+	}
+	options.ForwardID, options.Port = busy.ID, target
+	if _, err := w.openSession(ctx, options, false, func(i sessionInfo) { t.Cleanup(func() { closeSession(i.ID) }) }); err == nil || !strings.Contains(err.Error(), "start port forward") {
+		t.Fatalf("dialed despite occupied forward port: %v", err)
+	}
+	options.ForwardID, options.Port = rule.ID, port
+	var forward sessionInfo
+	info, err := w.openSession(ctx, options, false, func(i sessionInfo) { forward = i })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeSession(forward.ID)
+	defer closeSession(info.ID)
+	if state, _, id := w.forwardStatus(rule.ID); state != forwardRunning || id != forward.ID {
+		t.Fatalf("forward %q: %s", id, state)
+	}
+	options.Port = tn3270Listener(t)
+	second, err := w.openSession(ctx, options, false, func(sessionInfo) { t.Error("started forward twice") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeSession(second.ID)
 }

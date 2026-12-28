@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -30,7 +32,7 @@ func TestServiceSessions(t *testing.T) {
 	if len(w.sessions) != 1 || w.lookup(info.ID) == nil {
 		t.Fatalf("sessions %+v", w.sessions)
 	}
-	if _, err := w.reconnectSession(ctx, info.ID); err == nil {
+	if _, err := w.reconnectSession(ctx, info.ID, nil); err == nil {
 		t.Fatalf("reconnect of a running session: %v", err)
 	}
 	if info.Interactive {
@@ -71,7 +73,7 @@ func TestServiceSessions(t *testing.T) {
 	if !strings.Contains(streamed.String(), "kaliumterm-service") {
 		t.Fatalf("streamed %q", streamed.String())
 	}
-	next, err := w.reconnectSession(ctx, info.ID)
+	next, err := w.reconnectSession(ctx, info.ID, nil)
 	if err != nil || next.ID == info.ID {
 		t.Fatalf("reconnect: %+v, %v", next, err)
 	}
@@ -285,5 +287,66 @@ func TestMovedHostReportsKeptPassword(t *testing.T) {
 	raw, _ = json.Marshal(host)
 	if _, err := w.saveCollection("hosts", raw); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func tn3270Listener(t *testing.T) uint16 {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	go func() {
+		peer, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer peer.Close()
+		// Request terminal type, negotiate EOR and binary, then write EBCDIC HELLO.
+		_, err = peer.Write([]byte{
+			255, 253, 24, 255, 250, 24, 1, 255, 240,
+			255, 253, 25, 255, 251, 25, 255, 253, 0, 255, 251, 0,
+			0xf5, 2, 0xc8, 0xc5, 0xd3, 0xd3, 0xd6, 255, 239,
+		})
+		if err == nil {
+			<-t.Context().Done()
+		}
+	}()
+	return uint16(listener.Addr().(*net.TCPAddr).Port)
+}
+
+func TestTN3270Session(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	port := tn3270Listener(t)
+	options, _, err := connectRequest("3270", "127.0.0.1", strconv.Itoa(int(port)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &workspace{ctx: ctx, sessions: make(map[string]*session)}
+	info, err := w.createSession(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := w.lookup(info.ID)
+	view := s.attach()
+	defer view.Close()
+	var output strings.Builder
+	buf := make([]byte, 4096)
+	for !strings.Contains(output.String(), "HELLO") {
+		n, err := view.Read(buf)
+		if err != nil {
+			t.Fatalf("missing 3270 screen: %v, %q", err, output.String())
+		}
+		output.Write(buf[:n])
+	}
+	if err := w.closeSession(info.ID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-s.done:
+	case <-ctx.Done():
+		t.Fatal("3270 session did not close")
 	}
 }
