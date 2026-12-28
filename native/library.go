@@ -314,6 +314,7 @@ func (a *nativeApp) editRecord(key string, values record) {
 
 func (a *nativeApp) connectFromLibrary(options sessionOptions) error {
 	a.start(options, func(info sessionInfo, err error) {
+		a.forwardsChanged()
 		if err != nil {
 			a.library.message.Set(err.Error())
 			return
@@ -358,6 +359,7 @@ func (a *nativeApp) libraryDialog() {
 					key := collectionByTitle(l.collection.Get()).key
 					search := strings.ToLower(strings.TrimSpace(l.filter.Get()))
 					data := a.data.Get()
+					a.group.forwards.Get()
 					a.home.systems.Get()
 					ui.Untrack(func() struct{} { a.libraryRecords(key, search, data); return struct{}{} })
 				})
@@ -450,6 +452,9 @@ func (a *nativeApp) libraryRecords(key, search string, data storage.Data) {
 		for _, r := range list {
 			name := recordName(r)
 			details := recordDetails(r)
+			if key == "rules" {
+				details = ruleRoute(data, text(r["id"]))
+			}
 			if !strings.Contains(strings.ToLower(name+" "+details), search) {
 				continue
 			}
@@ -461,9 +466,15 @@ func (a *nativeApp) libraryRecords(key, search string, data storage.Data) {
 					if details != "" {
 						ui.Text(details).Style(smallMuted)
 					}
+					if key == "rules" {
+						a.forwardStatusText(text(r["id"]))
+					}
 				})
 				for _, action := range actions {
-					ui.Button(action.label).Label(action.label + " " + name).OnClick(a.libraryAction(action.run))
+					button := ui.Button(action.label).Label(action.label + " " + name).OnClick(a.libraryAction(action.run))
+					if action.disabled != "" {
+						button.Disabled(true).Tooltip(action.disabled)
+					}
 				}
 			})
 		}
@@ -527,15 +538,16 @@ func (a *nativeApp) libraryHosts(list []record, search string, data storage.Data
 // recordAction is an action on a Library record, shown as a row's button
 // or as an item of a host card's menu.
 type recordAction struct {
-	label string
-	run   func() error
+	label    string
+	run      func() error
+	disabled string // why it cannot be used now; "" if it can
 }
 
 // recordActions are the actions on record r of the collection key.
 func (a *nativeApp) recordActions(key string, r record, name, id string) []recordAction {
 	var actions []recordAction
 	button := func(label string, action func() error) {
-		actions = append(actions, recordAction{label, action})
+		actions = append(actions, recordAction{label: label, run: action})
 	}
 	switch key {
 	case "hosts":
@@ -552,7 +564,18 @@ func (a *nativeApp) recordActions(key string, r record, name, id string) []recor
 			})
 		}
 	case "rules":
-		button("Start", func() error { return a.connectFromLibrary(sessionOptions{RuleID: id}) })
+		if state := a.forwardState(id); state.active {
+			reason := ""
+			if state.tab == nil {
+				reason = "The forward is still starting"
+			}
+			button("Show", func() error { a.showForward(id); return nil })
+			actions[len(actions)-1].disabled = reason
+			button("Stop", func() error { a.stopForward(id); return nil })
+			actions[len(actions)-1].disabled = reason
+		} else {
+			button("Start", func() error { return a.connectFromLibrary(sessionOptions{RuleID: id}) })
+		}
 	case "snippets":
 		button("Run in active session", func() error {
 			t := a.target()
@@ -661,6 +684,16 @@ func (a *nativeApp) recordActions(key string, r record, name, id string) []recor
 		})})
 		return nil
 	})
+	if key == "rules" && a.forwardState(id).active {
+		for i := range actions {
+			switch actions[i].label {
+			case "Edit":
+				actions[i].disabled = "Stop this forward before editing it"
+			case "Delete":
+				actions[i].disabled = "Stop this forward before deleting it"
+			}
+		}
+	}
 	return actions
 }
 

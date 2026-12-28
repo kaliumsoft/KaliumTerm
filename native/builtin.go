@@ -170,6 +170,9 @@ func (w *workspace) runBuiltin(ctx context.Context, s *session, p *pendingTermin
 		return tr.Failure(tr.Network, err)
 	}
 	s.mu.Lock()
+	if s.ready != nil {
+		close(s.ready) // Forward returns only once it listens
+	}
 	s.login.done = true
 	select {
 	case <-s.firstOutput:

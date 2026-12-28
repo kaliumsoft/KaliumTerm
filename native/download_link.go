@@ -31,6 +31,11 @@ var (
 
 // remotePath reports whether a link the terminal would not open can be a
 // file on the host: not a URL, a Windows path or a UNC path.
+func bareRemoteName(link string) bool {
+	name := linkPlace.ReplaceAllString(link, "")
+	return name != "" && !strings.ContainsAny(name, "/\\") && !strings.Contains(name, ".")
+}
+
 func remotePath(link string) bool {
 	name := linkPlace.ReplaceAllString(link, "")
 	return name != "" && !linkScheme.MatchString(name) &&
@@ -191,12 +196,7 @@ func (a *nativeApp) offerDownload(t *tab, link, cwd string) {
 				target.SessionID = t.info.ID
 			}
 			a.rememberFolder(t, folder, picked)
-			v := a.openFiles(target, title)
-			v.left.start = folder
-			if v.c != nil { // else its first frame lists it
-				v.left.browse(folder, "")
-			}
-			v.whenListed(func() { v.download(name, cwd, folder) })
+			a.startDownload(target, title, name, cwd, folder)
 		}
 		a.ask(r)
 	}

@@ -64,6 +64,8 @@ type session struct {
 	firstOutput chan struct{}  // closed on the first visible output from interactive SSH
 	// peers take what is typed in this session's terminal; nil unless checked.
 	peers atomic.Pointer[[]*keyTarget]
+	// ready is closed once a forwarding session forwards; nil for others.
+	ready chan struct{}
 }
 
 type sessionInfo struct {
@@ -155,6 +157,9 @@ func (s *session) Write(p []byte) (int, error) {
 		}
 	}
 	s.output = append(s.output, p...)
+	if s.ready != nil && s.sshProbe != nil && !s.forwarding() && forwardReadyLine.Match(s.output) {
+		close(s.ready)
+	}
 	// Trim only at twice the limit, so a full buffer is not shifted on every write.
 	if excess := len(s.output) - outputLimit; len(s.output) > 2*outputLimit {
 		copy(s.output, s.output[excess:])
@@ -174,6 +179,8 @@ type workspace struct {
 	sessions          map[string]*session
 	store             *storage.Store
 	pending           int
+	starting          map[string]bool   // forwarding rules being started
+	ended             map[string]string // why a rule's forward last ended by itself; "" without an error
 }
 
 func processCommand(ctx context.Context, program string, args []string, options sessionOptions) (*exec.Cmd, func(), error) {
@@ -224,7 +231,13 @@ func (o sessionOptions) systemSSH(program string, args []string) openssh.Backend
 		return processCommand(ctx, program, args, o)
 	}}
 }
-func (w *workspace) create(openCtx context.Context, options, request sessionOptions, replacing bool) (sessionInfo, error) {
+func (w *workspace) create(openCtx context.Context, options, request sessionOptions, replacing bool) (_ sessionInfo, failed error) {
+	if options.RuleID != "" {
+		if err := w.claimForward(options.RuleID); err != nil {
+			return sessionInfo{}, err
+		}
+		defer func() { w.releaseForward(options.RuleID, failed) }()
+	}
 	w.mu.Lock()
 	limit := 24
 	if replacing {
@@ -256,6 +269,9 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 	}
 	s := &session{info: sessionInfo{ID: id, Title: title, Latin1: options.latin1, SkipCloseConfirm: options.skipCloseConfirm}, cancel: cancel, local: options.Protocol == "" && options.Destination == "", reconnect: request, done: make(chan struct{})}
 	s.info.Interactive = options.Protocol == "telnet" || options.Protocol == "serial" || (options.Destination != "" && options.RuleID == "")
+	if options.RuleID != "" {
+		s.ready = make(chan struct{})
+	}
 	if options.nativeSSH != nil {
 		s.prepared = options
 		s.states = make(chan string, 8)
@@ -335,6 +351,12 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 	go func() {
 		defer close(s.done)
 		err := wait()
+		if options.RuleID != "" && ctx.Err() == nil {
+			s.mu.Lock()
+			reason := forwardFailure(options, err, s.output)
+			s.mu.Unlock()
+			w.setForwardEnded(options.RuleID, reason)
+		}
 		result := "Closed"
 		if err != nil && ctx.Err() == nil {
 			result = err.Error()

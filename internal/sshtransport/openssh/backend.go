@@ -80,10 +80,18 @@ func LoginArgs(forward, credentials bool) []string {
 	return args
 }
 
+// ForwardReady is the line ssh has the shell print once it has logged in and
+// set up its forwards: ssh -N says nothing itself.
+const ForwardReady = "KaliumTerm: port forwarding ready"
+
 func Args(destination string, extra []string, forward, credentials bool) []string {
 	args := LoginArgs(forward, credentials)
 	if forward {
-		args = append(args, "-N", "-o", "ExitOnForwardFailure=yes")
+		args = append(args, "-N", "-o", "ExitOnForwardFailure=yes",
+			"-o", "PermitLocalCommand=yes", "-o", "LocalCommand=echo "+ForwardReady,
+			// A shared connection would keep the forward after this ssh stops,
+			// and would not run LocalCommand.
+			"-o", "ControlMaster=no", "-o", "ControlPath=none")
 	} else {
 		args = append(args, "-tt", "-e", "none", "-o", "ClearAllForwardings=yes")
 	}
