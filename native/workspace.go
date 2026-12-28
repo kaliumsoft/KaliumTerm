@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -25,6 +26,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	kalium3270 "github.com/kaliumsoft/Kalium3270"
+	"github.com/kaliumsoft/Kalium3270/vt"
 
 	"kaliumterm/console"
 	"kaliumterm/credential"
@@ -66,6 +70,10 @@ type session struct {
 	peers atomic.Pointer[[]*keyTarget]
 	// ready is closed once a forwarding session forwards; nil for others.
 	ready chan struct{}
+}
+
+type mainframeTerminal struct {
+	*vt.Terminal
 }
 
 type sessionInfo struct {
@@ -268,7 +276,7 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 		title = "Local shell"
 	}
 	s := &session{info: sessionInfo{ID: id, Title: title, Latin1: options.latin1, SkipCloseConfirm: options.skipCloseConfirm}, cancel: cancel, local: options.Protocol == "" && options.Destination == "", reconnect: request, done: make(chan struct{})}
-	s.info.Interactive = options.Protocol == "telnet" || options.Protocol == "serial" || (options.Destination != "" && options.RuleID == "")
+	s.info.Interactive = options.Protocol == "telnet" || options.Protocol == "3270" || options.Protocol == "serial" || (options.Destination != "" && options.RuleID == "")
 	if options.RuleID != "" {
 		s.ready = make(chan struct{})
 	}
@@ -276,7 +284,7 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 		s.prepared = options
 		s.states = make(chan string, 8)
 		s.challenges = make(chan *challenge)
-	} else if options.Destination != "" && options.Protocol != "telnet" && options.Protocol != "serial" {
+	} else if options.Destination != "" && options.Protocol != "telnet" && options.Protocol != "3270" && options.Protocol != "serial" {
 		s.sshProbe, s.prepared = options.probe(), options
 	}
 	if (s.sshProbe != nil && s.info.Interactive) || options.nativeSSH != nil {
@@ -306,6 +314,18 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 				Username: options.telnetUser, Password: password, UserPrompts: options.userPrompts, PasswordPrompts: options.passwordPrompts})
 		case "serial":
 			s.input, wait, err = serial.Open(ctx, options.serial, s)
+		case "3270":
+			address := net.JoinHostPort(strings.Trim(options.Address, "[]"), strconv.Itoa(int(options.Port)))
+			var mainframe *kalium3270.Session
+			cfg := kalium3270.Config{Address: address}
+			if options.Port == 992 {
+				cfg.TLS = &tls.Config{MinVersion: tls.VersionTLS12}
+			}
+			mainframe, err = kalium3270.Dial(ctx, cfg)
+			if err == nil {
+				terminal := vt.New(mainframe, 24, 80)
+				s.input, wait = &mainframeTerminal{Terminal: terminal}, terminal.Wait
+			}
 		default:
 			var program string
 			var args []string
@@ -408,6 +428,8 @@ func connectionInterrupted(options sessionOptions, err error, output []byte, sen
 	}
 	switch options.Protocol {
 	case "telnet":
+		return err != nil
+	case "3270":
 		return err != nil
 	case "serial":
 		// A serial device ending its stream without cancellation is a hangup.

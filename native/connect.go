@@ -12,7 +12,7 @@ import (
 	"kaliumterm/serial"
 )
 
-var connectProtocols = []string{"SSH", "Telnet", "Serial", "SFTP"}
+var connectProtocols = []string{"SSH", "Telnet", "3270", "Serial", "SFTP"}
 
 // connectForm is the Connect dialog's state, which outlives the dialog as
 // the web form did: it resets after a connection.
@@ -87,6 +87,9 @@ func connectRequest(protocol, destination, port string) (options sessionOptions,
 		return options, nil, fmt.Errorf("Enter an SSH host or config alias")
 	}
 	port = strings.TrimSpace(port)
+	if protocol == "3270" && port == "" {
+		port = "992"
+	}
 	if protocol == "Serial" {
 		baud := 0
 		if port != "" {
@@ -170,6 +173,9 @@ func (a *nativeApp) connectDialog() {
 				if serial() {
 					return "Serial device"
 				}
+				if f.protocol.Get() == "3270" {
+					return "TN3270 host"
+				}
 				return "Host or SSH config alias"
 			})
 			placeholder := func() string {
@@ -178,6 +184,8 @@ func (a *nativeApp) connectDialog() {
 					return "COM3 or /dev/ttyUSB0"
 				case "Telnet":
 					return "example.com"
+				case "3270":
+					return "mainframe.example.com"
 				}
 				return "user@example.com"
 			}
@@ -202,6 +210,8 @@ func (a *nativeApp) connectDialog() {
 					return "9600"
 				case "Telnet":
 					return "23"
+				case "3270":
+					return "992 (TLS) or 23"
 				}
 				return "22"
 			}).Label("Port")

@@ -75,6 +75,12 @@ func (w *workspace) openSession(ctx context.Context, request sessionOptions, rep
 // writeInput sends data to the session's program. Windows shells without a
 // pseudo-console read CRLF line endings.
 func (s *session) writeInput(data []byte) error {
+	if t, ok := s.input.(*mainframeTerminal); ok {
+		s.inputMu.Lock()
+		_, err := t.Write(data)
+		s.inputMu.Unlock()
+		return err
+	}
 	if runtime.GOOS == "windows" && s.local && !s.info.Interactive {
 		data = []byte(strings.ReplaceAll(string(data), "\r\n", "\n"))
 		data = []byte(strings.ReplaceAll(string(data), "\n", "\r\n"))
