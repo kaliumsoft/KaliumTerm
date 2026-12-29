@@ -39,6 +39,12 @@ go build -ldflags=-H=windowsgui -o kaliumterm.exe .   # Windows release build, n
 
 On Windows, the release build uses the GUI subsystem, so it starts without a console window. OpenSSH's password prompts still work, because they read the program's redirected standard output. `TestAskpassFromGUIExecutable` checks this.
 
+## Inline images
+
+KaliumTerm displays images sent with the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/), including PNG payloads. An AI agent or command can display a file with `kitten icat image.png` when `kitten` is installed in that session. For a standalone Go `icat` command, see [dolmen-go/kittyimg](https://github.com/dolmen-go/kittyimg). Programs that emit iTerm2's separate image protocol are not supported.
+
+Paste an image copied on Windows, macOS, or Linux into a local shell to insert a quoted path to a private temporary file. MyGo converts Windows bitmaps, macOS TIFF, and Linux image MIME formats to PNG for KaliumTerm. In an SSH session, KaliumTerm uploads the image over SFTP, then inserts its quoted remote path. It uses the shell's reported current directory, or the remote home directory if none was reported. SSH image paste opens the Files window to handle connection prompts.
+
 ### libghostty-vt
 
 The terminal needs the libghostty-vt shared library (`ghostty-vt.dll` on Windows, `libghostty-vt.so` on Linux, `libghostty-vt.dylib` on macOS). MyGo looks for it in this order:
