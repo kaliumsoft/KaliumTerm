@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/terminal"
 	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
 	"kaliumterm/storage"
@@ -484,6 +485,21 @@ func (a *nativeApp) attachTerminal(t *tab, prefs terminalPrefs) {
 // opening on or off needs no new terminal.
 func (t *tab) terminalOptions(prefs terminalPrefs, conn io.ReadWriteCloser) terminal.Options {
 	options := prefs.options(conn)
+	options.OnPaste = func(d transfer.Data) bool {
+		image, ok, err := clipboardPNG(d)
+		if !ok {
+			return false
+		}
+		if t.app == nil {
+			return true
+		}
+		if err != nil {
+			t.app.update(func() { t.app.report(fmt.Errorf("paste image: %w", err)) })
+			return true
+		}
+		t.app.pasteImage(t, image)
+		return true
+	}
 	options.LinkAt = extensionlessLineLink
 	options.OpenLink = func(link string) bool {
 		if !t.prefs.OpenLinks {
