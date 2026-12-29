@@ -1222,6 +1222,22 @@ func (a *nativeApp) sessionBody(t *tab) {
 			if t.info.Interactive {
 				a.takeKeyboard(view, t)
 			}
+			if t.s.reconnect.Protocol == storage.Protocol3270 {
+				ui.Row().Style(toolbarStyle).Children(func() {
+					for key := 1; key <= 24; key++ {
+						key := key
+						ui.Button(fmt.Sprintf("PF%d", key)).Label(fmt.Sprintf("Program function %d", key)).OnClick(func() {
+							_ = t.s.writeInput([]byte(pfKeySequence(key)))
+						})
+					}
+					for key := 1; key <= 3; key++ {
+						key := key
+						ui.Button(fmt.Sprintf("PA%d", key)).Label(fmt.Sprintf("Program attention %d", key)).OnClick(func() {
+							_ = t.s.writeInput([]byte{0x1b, byte('0' + key)})
+						})
+					}
+				})
+			}
 		} else {
 			ui.Column().Style(emptyStyle).Children(func() {
 				ui.Text("The terminal is unavailable.").Style(mutedText)
@@ -1238,6 +1254,24 @@ func (a *nativeApp) sessionBody(t *tab) {
 		}
 		a.endedBar(t)
 	})
+}
+
+func pfKeySequence(key int) string {
+	if key < 1 || key > 24 {
+		return ""
+	}
+	if key <= 4 {
+		return fmt.Sprintf("\x1bO%c", 'P'+key-1)
+	}
+	if key <= 12 {
+		codes := [...]int{15, 17, 18, 19, 20, 21, 23, 24}
+		return fmt.Sprintf("\x1b[%d~", codes[key-5])
+	}
+	if key <= 16 {
+		return fmt.Sprintf("\x1b[1;2%c", 'P'+key-13)
+	}
+	codes := [...]int{15, 17, 18, 19, 20, 21, 23, 24}
+	return fmt.Sprintf("\x1b[%d;2~", codes[key-17])
 }
 
 var appVersion = "dev"

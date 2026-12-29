@@ -39,6 +39,20 @@ func TestTitleBarPreservesInputFocus(t *testing.T) {
 	}
 }
 
+func TestPFKeySequence(t *testing.T) {
+	for key, want := range map[int]string{
+		1: "\x1bOP", 4: "\x1bOS", 5: "\x1b[15~", 12: "\x1b[24~",
+		13: "\x1b[1;2P", 16: "\x1b[1;2S", 17: "\x1b[15;2~", 24: "\x1b[24;2~",
+	} {
+		if got := pfKeySequence(key); got != want {
+			t.Errorf("PF%d sequence = %q, want %q", key, got, want)
+		}
+	}
+	if got := pfKeySequence(25); got != "" {
+		t.Errorf("invalid PF sequence = %q, want empty", got)
+	}
+}
+
 func TestSSHConnectingScreen(t *testing.T) {
 	w := &workspace{ctx: t.Context(), sessions: make(map[string]*session)}
 	a := newNativeApp(w, errNoTerminal)
