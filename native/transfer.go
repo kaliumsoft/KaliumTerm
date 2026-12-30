@@ -434,6 +434,9 @@ type countingReader struct {
 }
 
 func (r countingReader) Read(p []byte) (int, error) {
+	if r.count == nil {
+		return r.Reader.Read(p)
+	}
 	if err := r.count(0); err != nil {
 		return 0, err
 	}

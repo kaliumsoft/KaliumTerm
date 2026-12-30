@@ -1,6 +1,7 @@
 package native
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -15,6 +16,66 @@ import (
 
 	"kaliumterm/storage"
 )
+
+func TestImportKeyCreatesRecord(t *testing.T) {
+	entry, private, err := generateKey("Ed25519", "original")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(private)
+	secret, err := ssh.ParseRawPrivateKey(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	locked, err := ssh.MarshalPrivateKeyWithPassphrase(secret, "original", []byte("secret"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	encrypted := pem.EncodeToMemory(locked)
+	defer clear(encrypted)
+	for _, kind := range []string{"private", "encrypted", "public"} {
+		t.Run(kind, func(t *testing.T) {
+			store, err := storage.OpenStore(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := &workspace{store: store}
+			raw := private
+			if kind == "public" {
+				raw = []byte(entry.Public)
+			} else if kind == "encrypted" {
+				raw = encrypted
+			}
+			data, err := w.importKey("Imported", raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(data.Keys) != 1 || data.Keys[0].Label != "Imported" || data.Keys[0].Kind != "ssh-ed25519" || strings.Join(strings.Fields(data.Keys[0].Public)[:2], " ") != strings.Join(strings.Fields(entry.Public)[:2], " ") {
+				t.Fatalf("imported key: %+v", data.Keys)
+			}
+			path, _ := store.KeyPath(data.Keys[0].ID)
+			saved, err := os.ReadFile(path)
+			if kind != "public" {
+				if err != nil || !bytes.Equal(saved, raw) {
+					t.Fatalf("private file: %v", err)
+				}
+			} else if !os.IsNotExist(err) {
+				t.Fatalf("public import created a private file: %v", err)
+			}
+			for _, invalid := range [][]byte{[]byte("invalid"), []byte(entry.Public + "\n" + entry.Public), make([]byte, (1<<20)+1)} {
+				if _, err := w.importKey("Invalid", invalid); err == nil {
+					t.Fatal("accepted invalid key")
+				}
+			}
+			if _, err := w.importKey(" ", raw); err == nil {
+				t.Fatal("accepted blank label")
+			}
+			if len(store.Snapshot().Keys) != 1 {
+				t.Fatal("invalid import changed records")
+			}
+		})
+	}
+}
 
 func TestReplacedKeyUpdatesPublicKey(t *testing.T) {
 	keygen, err := exec.LookPath("ssh-keygen")

@@ -72,6 +72,7 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 		options.title = host.Label
 		options.Address = host.Address
 		options.Port = host.Port
+		options.StartTLS = host.StartTLS
 		options.Protocol = strings.ToLower(string(host.Protocol))
 		options.latin1 = host.Latin1
 		options.skipCloseConfirm = host.SkipCloseConfirm

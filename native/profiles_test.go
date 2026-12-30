@@ -90,6 +90,8 @@ func TestSaved3270Host(t *testing.T) {
 			f.text.Set("3270")
 		case "forward_id":
 			f.text.Set("tk5")
+		case "start_tls":
+			f.checked.Set(true)
 		case "address":
 			f.text.Set("localhost")
 		case "port":
@@ -115,7 +117,7 @@ func TestSaved3270Host(t *testing.T) {
 		t.Fatal(err)
 	}
 	options := sessionOptions{HostID: data.Hosts[0].ID}
-	if err := w.prepareSession(&options); err != nil || options.Protocol != "3270" || options.Address != "localhost" || options.Port != 3270 || options.ForwardID != "tk5" {
+	if err := w.prepareSession(&options); err != nil || options.Protocol != "3270" || options.Address != "localhost" || options.Port != 3270 || options.ForwardID != "tk5" || !options.StartTLS {
 		t.Fatalf("3270 host: %v %+v", err, options)
 	}
 }

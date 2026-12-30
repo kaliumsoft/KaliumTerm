@@ -3,6 +3,7 @@ package native
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -50,6 +51,84 @@ func TestPFKeySequence(t *testing.T) {
 	}
 	if got := pfKeySequence(25); got != "" {
 		t.Errorf("invalid PF sequence = %q, want empty", got)
+	}
+}
+
+func Test3270PanelVisible(t *testing.T) {
+	if err := terminal.Load(); err != nil {
+		t.Skipf("no terminal library: %v", err)
+	}
+	for _, test := range []struct {
+		width float32
+		saved bool
+	}{{1100, false}, {1100, true}, {640, true}, {400, true}} {
+		t.Run(fmt.Sprintf("%g/saved=%t", test.width, test.saved), func(t *testing.T) {
+			width := test.width
+			store, err := storage.OpenStore(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			port := tn3270Listener(t)
+			if err := store.Update(func(data *storage.Data) error {
+				data.Hosts = append(data.Hosts, storage.Host{ID: "mainframe", Label: "Mainframe", Protocol: storage.Protocol3270, Address: "127.0.0.1", Port: port})
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			w := &workspace{ctx: t.Context(), sessions: make(map[string]*session), store: store}
+			request := sessionOptions{Protocol: storage.Protocol3270, Address: "127.0.0.1", Port: port}
+			if test.saved {
+				request = sessionOptions{HostID: "mainframe"}
+			}
+			info, err := w.createSession(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sess := w.lookup(info.ID)
+			t.Cleanup(func() {
+				_ = w.closeSession(info.ID)
+				<-sess.done
+			})
+			a := newNativeApp(w, nil)
+			tt := ui.NewTester(a.view, width, 600)
+			t.Cleanup(tt.Close)
+			a.update(func() {
+				a.registerWithSettings(sess.info, nil)
+				a.show(sess.info.ID)
+			})
+			t.Cleanup(func() { _ = a.tab(sess.info.ID).term.Close() })
+			for range 3 {
+				tt.Frame()
+			}
+			area, ok := tt.Find("Session output")
+			if !ok || area.H < 50 {
+				t.Fatalf("terminal bounds: %+v", area)
+			}
+			pad, ok := tt.Find("3270 keypad")
+			if !ok || pad.H != 160 || pad.Y < area.Y+area.H || pad.Y+pad.H > 600 {
+				t.Fatalf("keypad bounds %+v overlap terminal %+v or leave window", pad, area)
+			}
+			for _, name := range []string{"Program function 1", "Program function 24", "Program attention 3"} {
+				if width < 800 && name != "Program function 1" {
+					tt.Scroll(pad.Center(), 2000, 0)
+					tt.Frame()
+				}
+				button, ok := tt.AccessByRole(ui.RoleButton, name)
+				if !ok || button.Bounds.H < 20 || button.Bounds.Y < area.Y+area.H || button.Bounds.Y+button.Bounds.H > 600 {
+					t.Errorf("%s bounds %+v overlap terminal %+v or leave window", name, button.Bounds, area)
+				}
+			}
+			if width == 1100 && os.Getenv("KALIUMTERM_SHOT") != "" {
+				file, err := os.Create(filepath.Join(os.Getenv("KALIUMTERM_SHOT"), "3270-keypad.png"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer file.Close()
+				if err := png.Encode(file, tt.Image()); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
 	}
 }
 
@@ -212,6 +291,24 @@ func TestLibraryFeatureNavigation(t *testing.T) {
 		})
 		tt.Frame()
 		save("library-redesign.png")
+	}
+}
+
+func TestLibraryDirectKeyImport(t *testing.T) {
+	store, err := storage.OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newNativeApp(&workspace{ctx: t.Context(), store: store}, nil)
+	a.library.open.Set(true)
+	a.library.collection.Set("Keys")
+	tt := ui.NewTester(a.view, 1100, 700)
+	t.Cleanup(tt.Close)
+	if err := tt.Click("Import SSH key"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("Private or public key") || !tt.HasText("Open file…") {
+		t.Fatalf("missing import controls: %q", tt.Texts())
 	}
 }
 
