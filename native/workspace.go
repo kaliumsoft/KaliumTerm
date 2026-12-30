@@ -142,7 +142,22 @@ func (options sessionOptions) mainframeConfig(address string) (kalium3270.Config
 	if options.StartTLS || options.Port == storage.Default3270Port {
 		cfg.TLS = &tls.Config{MinVersion: tls.VersionTLS12}
 	}
+	if cfg.TLS != nil {
+		cfg.TLS.InsecureSkipVerify = host.TLSInsecure // chosen for this host
+	}
 	var err error
+	switch host.TLSMin {
+	case "", "1.2":
+	case "1.1", "1.0":
+		if cfg.TLS != nil {
+			cfg.TLS.MinVersion, cfg.TLS.CipherSuites = tls.VersionTLS11, oldHostCiphers()
+			if host.TLSMin == "1.0" {
+				cfg.TLS.MinVersion = tls.VersionTLS10
+			}
+		}
+	default:
+		return cfg, fmt.Errorf("unknown TLS version %q", host.TLSMin)
+	}
 	if host.Model != "" {
 		if cfg.Model, err = strconv.Atoi(host.Model); err != nil {
 			return cfg, fmt.Errorf("unknown 3270 model %q", host.Model)
@@ -367,7 +382,7 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 					wait, err = openPrinter(ctx, cfg, options.mainframe.PrinterFile, s)
 					break
 				}
-				mainframe, err = kalium3270.Dial(ctx, cfg)
+				mainframe, err = dialMainframe(ctx, cfg)
 			}
 			if err == nil {
 				terminal := vt.New(mainframe, 24, 80)
@@ -471,6 +486,35 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 		}()
 	}
 	return s.info, nil
+}
+
+// oldHostCiphers adds to Go's suites the RSA key exchange and 3DES ones that
+// old mainframes are limited to, which Go leaves out unless named. Not RC4.
+func oldHostCiphers() []uint16 {
+	var ids []uint16
+	for _, suite := range append(tls.CipherSuites(), tls.InsecureCipherSuites()...) {
+		if !strings.Contains(suite.Name, "RC4") {
+			ids = append(ids, suite.ID)
+		}
+	}
+	return ids
+}
+
+// mainframeTimeout bounds a TN3270 connection: a host that never offers
+// STARTTLS, or never finishes negotiating, would otherwise be waited on forever.
+var mainframeTimeout = 20 * time.Second
+
+func dialMainframe(ctx context.Context, cfg kalium3270.Config) (*kalium3270.Session, error) {
+	timed, cancel := context.WithTimeout(ctx, mainframeTimeout)
+	defer cancel()
+	mainframe, err := kalium3270.Dial(timed, cfg)
+	if err != nil && ctx.Err() == nil && errors.Is(timed.Err(), context.DeadlineExceeded) {
+		if cfg.StartTLS {
+			return nil, fmt.Errorf("no STARTTLS from %s after %s: clear Use STARTTLS if the host does not support it", cfg.Address, mainframeTimeout)
+		}
+		return nil, fmt.Errorf("no TN3270 answer from %s after %s", cfg.Address, mainframeTimeout)
+	}
+	return mainframe, err
 }
 
 // connectionInterrupted reports whether to connect again. sentSaved is set

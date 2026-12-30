@@ -95,6 +95,11 @@ type Host struct {
 	Typeahead      bool   `json:"typeahead,omitempty"`
 	NullSpace      bool   `json:"null_space,omitempty"`
 	DisableTN3270E bool   `json:"disable_tn3270e,omitempty"`
+	// TLSMin is the oldest TLS version accepted: "" is 1.2, or "1.1" or "1.0"
+	// for hosts that offer nothing newer.
+	TLSMin string `json:"tls_min,omitempty"`
+	// TLSInsecure accepts any certificate, for this host only.
+	TLSInsecure bool `json:"tls_insecure,omitempty"`
 	// PrinterFile makes the host a 3287 printer that appends to this file.
 	PrinterFile      string `json:"printer_file,omitempty"`
 	PrinterAssociate bool   `json:"printer_associate,omitempty"`
