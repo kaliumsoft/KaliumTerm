@@ -43,7 +43,30 @@ On Windows, the release build uses the GUI subsystem, so it starts without a con
 
 KaliumTerm displays images sent with the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/), including PNG payloads. An AI agent or command can display a file with `kitten icat image.png` when `kitten` is installed in that session. For a standalone Go `icat` command, see [dolmen-go/kittyimg](https://github.com/dolmen-go/kittyimg). Programs that emit iTerm2's separate image protocol are not supported.
 
-Paste an image copied on Windows, macOS, or Linux into a local shell to insert a quoted path to a private temporary file. MyGo converts Windows bitmaps, macOS TIFF, and Linux image MIME formats to PNG for KaliumTerm. In an SSH session, KaliumTerm uploads the image over SFTP, then inserts its quoted remote path. It uses the shell's reported current directory, or the remote home directory if none was reported. SSH image paste opens the Files window to handle connection prompts.
+To display a PNG without installing `kitten` or `icat`, paste this function into a Linux or macOS shell. It uses the system's `base64`, `tr` and `fold` commands. It sends the image directly through the terminal connection, so it also works over SSH; the PNG must be on the machine where the function runs.
+
+```sh
+pngcat() {
+    [ "$#" -eq 1 ] && [ -f "$1" ] && [ -r "$1" ] || {
+        printf 'Usage: pngcat image.png\n' >&2
+        return 2
+    }
+    base64 < "$1" | tr -d '\r\n' | fold -w 4096 | (
+        flags='a=T,f=100,q=2,'
+        while IFS= read -r chunk || [ -n "$chunk" ]; do
+            printf '\033_G%sm=1;%s\033\\' "$flags" "$chunk"
+            flags=
+        done
+        printf '\033_Gm=0;\033\\\n'
+    )
+}
+
+pngcat /path/to/image.png
+```
+
+This function accepts PNG files only; it does not convert other image formats.
+
+Paste an image copied on Windows, macOS, or Linux into a local shell to insert a quoted path to a private temporary file. MyGo converts Windows bitmaps, macOS TIFF, and Linux image MIME formats to PNG for KaliumTerm. In an SSH session, KaliumTerm uploads the image over SFTP in the background without opening the Files window, then inserts its quoted remote path. Each paste gets a random PNG filename inside a unique private directory under `/tmp` on the remote host, or the system temporary directory for local shells. Authentication prompts appear in the terminal window if needed. Successful files remain available for the program that reads the pasted path; temporary-file cleanup is left to the operating system.
 
 ### libghostty-vt
 
@@ -101,13 +124,15 @@ An SSH host can have its own **Download folder**, for the files you download fro
 
 ### Connect to a 3270 host
 
-Choose **3270** in **Quick connect** or **Library → Hosts → Add host**. Enter the hostname and port separately. For a local TK5 system listening on port 3270, enter `localhost` and `3270`. A blank port defaults to `992` with TLS. Other ports use plain TN3270.
+Choose **3270** in **Quick connect** or **Library → Hosts → Add host**. Enter the hostname and port separately. For a local TK5 system listening on port 3270, enter `localhost` and `3270`. A blank port defaults to `992` with direct TLS. Other ports use plain TN3270. Saved hosts can enable **Use STARTTLS** to negotiate STARTTLS before the TLS upgrade; this setting is per host.
 
 ![MVS 3.8j TK5 logon screen with the TK5 banner and Logon prompt](docs/screenshots/tk5-logon.png)
 
 *MVS 3.8j on TK5, rendered by [Kalium3270](https://github.com/kaliumsoft/Kalium3270).*
 
 To connect through SSH, save a **Local** rule under **Library → Port forwarding**. For example, forward `127.0.0.1:13270` to `localhost:3270` on the SSH server. Select that rule under **Start local port forward first** and enter `127.0.0.1` and `13270` in the 3270 connection form.
+
+3270 sessions show a keypad below the terminal, with PF1–PF24, PA1–PA3, Dup, Field Mark, Cursor Select, Compose, editing, navigation and Enter keys. Scroll the keypad horizontally in narrow panes.
 
 KaliumTerm starts the forward in its own tab or reuses it if already running. It waits for the listener, then connects to the address and port you entered. If the forward fails, the connection stops. The forward stays open until you stop it.
 
@@ -122,6 +147,8 @@ SSH checks host keys strictly. If the host key changes, the dialog shows the ser
 Built-in SSH shows the key from the handshake. For a changed key with system OpenSSH, KaliumTerm offers only scanned keys that match the reported fingerprint. Compare fingerprints with the server's administrator before trusting them. Your `~/.ssh/known_hosts` file is never edited.
 
 ### Transports and credentials
+
+Under **Library → Keys → Import SSH key**, choose **Open file…** or paste an existing private or public SSH key and give it a label. Private-key imports derive the public key automatically; encrypted keys keep their encryption. Use the key's **Passphrase** action to save its passphrase.
 
 Select **Built-in SSH (Preview)** in a saved SSH host’s editor to use a terminal, Files, or local, remote and dynamic forwarding without installing OpenSSH. Enter the address and supply a username on the host or its identity. Choose Built-in SSH for every jump host in the route. Dynamic forwarding supports SOCKS5 CONNECT and resolves names on the remote side. An empty bind address defaults to `127.0.0.1`.
 

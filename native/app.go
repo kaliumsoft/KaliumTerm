@@ -1238,21 +1238,9 @@ func (a *nativeApp) sessionBody(t *tab) {
 			if t.info.Interactive {
 				a.takeKeyboard(view, t)
 			}
-			if t.s.reconnect.Protocol == storage.Protocol3270 {
-				ui.Row().Style(toolbarStyle).Children(func() {
-					for key := 1; key <= 24; key++ {
-						key := key
-						ui.Button(fmt.Sprintf("PF%d", key)).Label(fmt.Sprintf("Program function %d", key)).OnClick(func() {
-							_ = t.s.writeInput([]byte(pfKeySequence(key)))
-						})
-					}
-					for key := 1; key <= 3; key++ {
-						key := key
-						ui.Button(fmt.Sprintf("PA%d", key)).Label(fmt.Sprintf("Program attention %d", key)).OnClick(func() {
-							_ = t.s.writeInput([]byte{0x1b, byte('0' + key)})
-						})
-					}
-				})
+			if _, mainframe := t.s.input.(*mainframeTerminal); mainframe {
+				view.Style(s.Basis(0))
+				a.mainframeKeypad(t)
 			}
 		} else {
 			ui.Column().Style(emptyStyle).Children(func() {

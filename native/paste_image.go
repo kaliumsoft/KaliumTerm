@@ -1,6 +1,7 @@
 package native
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -10,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/transfer"
+
+	"kaliumterm/storage"
 )
 
 func clipboardPNG(d transfer.Data) ([]byte, bool, error) {
@@ -30,72 +33,111 @@ func (a *nativeApp) pasteImage(t *tab, image []byte) {
 		a.report(fmt.Errorf("paste image is unavailable in this session"))
 		return
 	}
-	file, err := os.CreateTemp("", "kaliumterm-paste-*.png")
-	if err != nil {
-		a.report(fmt.Errorf("save pasted image: %w", err))
-		return
-	}
-	local := file.Name()
-	if _, err = file.Write(image); err == nil {
-		err = file.Close()
-	} else {
-		_ = file.Close()
-	}
-	if err != nil {
-		_ = os.Remove(local)
-		a.report(fmt.Errorf("save pasted image: %w", err))
-		return
-	}
 	term := t.term
-	if t.s.local {
-		shell := t.s.reconnect.localShell
-		if shell == "" && runtime.GOOS == "windows" {
-			shell = "cmd.exe"
+	local := t.s.local
+	shell := t.s.reconnect.localShell
+	if shell == "" && local && runtime.GOOS == "windows" {
+		shell = "cmd.exe"
+	}
+	var files *fileSession
+	if !local {
+		target, ok := a.sessionFiles(t)
+		if !ok {
+			a.report(fmt.Errorf("image paste requires a local shell or SSH session"))
+			return
 		}
-		term.Paste(shellQuotePath(local, shell))
-		return // local shells need the file after the paste
-	}
-	target, ok := a.sessionFiles(t)
-	if !ok {
-		_ = os.Remove(local)
-		a.report(fmt.Errorf("image paste requires a local shell or SSH session"))
-		return
-	}
-	if t.s.prepared.nativeSSH != nil {
-		target.SessionID = t.info.ID
-	}
-	files := a.openFiles(target, t.title.Peek())
-	stopCleanup := context.AfterFunc(files.ctx, func() { _ = os.Remove(local) })
-	files.whenListed(func() {
-		stopCleanup()
-		dir := term.Dir()
-		if dir == "" {
-			dir = files.right.dir
+		secrets := a.typedPasswords(target)
+		if t.s.prepared.nativeSSH != nil {
+			target.SessionID = t.info.ID
 		}
-		go func(dir string) {
-			defer os.Remove(local)
-			var remoteDir string
-			err := files.session.run(dir, func(client *sftpClient) error {
-				var err error
-				remoteDir, err = client.RealPath(dir)
-				return err
-			})
-			if err == nil {
-				remote := path.Join(remoteDir, filepath.Base(local))
-				err = uploadFrom(files.session, local, remote, 0o600, nil)
-				if err == nil {
-					a.update(func() {
-						if a.tab(t.id) == t && t.term == term && !t.closed.Peek() {
-							term.Paste(shellQuotePath(remote, ""))
-						}
-					})
+		files = a.w.newFileSession(a.w.ctx, target)
+		files.secrets = secrets
+		files.challenge = func(ctx context.Context, message string, echo bool) (string, bool) {
+			q := &challenge{message, echo, make(chan *string, 1)}
+			a.update(func() {
+				if a.tab(t.id) == t && !t.closed.Peek() && ctx.Err() == nil {
+					t.challenge.Set(q)
+				} else {
+					q.reply <- nil
 				}
+			})
+			defer a.update(func() {
+				if t.challenge.Peek() == q {
+					t.challenge.Set(nil)
+				}
+			})
+			select {
+			case answer := <-q.reply:
+				if answer != nil {
+					return *answer, true
+				}
+			case <-ctx.Done():
+			}
+			return "", false
+		}
+		files.ask = func(ctx context.Context, prompt string, again bool) (string, bool) {
+			if again {
+				prompt = "That was not accepted. " + prompt
+			}
+			return files.challenge(ctx, prompt, false)
+		}
+	}
+	status := "Uploading image…"
+	if local {
+		status = "Saving image…"
+	}
+	a.notice.Set(status)
+	go func() {
+		var name, folder string
+		var err error
+		if local {
+			folder, err = os.MkdirTemp("", "kaliumterm-paste-*")
+			if err == nil {
+				name = filepath.Join(folder, storage.NewRecordID()+".png")
+				err = os.WriteFile(name, image, 0o600)
+			}
+		} else {
+			defer files.Close()
+			name, err = uploadImage(files, image)
+		}
+		a.update(func() {
+			if a.notice.Peek() == status {
+				a.notice.Set("")
 			}
 			if err != nil {
-				a.update(func() { a.report(fmt.Errorf("upload pasted image: %w", err)) })
+				if folder != "" {
+					_ = os.RemoveAll(folder)
+				}
+				a.report(fmt.Errorf("paste image: %w", err))
+				return
 			}
-		}(dir)
+			if a.tab(t.id) == t && t.term == term && !t.closed.Peek() {
+				term.Paste(shellQuotePath(name, shell))
+			} else if folder != "" {
+				_ = os.RemoveAll(folder)
+			}
+		})
+	}()
+}
+
+func uploadImage(files *fileSession, image []byte) (string, error) {
+	dir := path.Join("/tmp", "kaliumterm-paste-"+storage.NewRecordID())
+	name := path.Join(dir, storage.NewRecordID()+".png")
+	err := files.run(dir, func(client *sftpClient) error {
+		if err := client.Mkdir(dir); err != nil {
+			return err
+		}
+		if err := client.SetMode(dir, 0o700); err != nil {
+			_ = client.Remove(dir, true)
+			return err
+		}
+		if err := client.Upload(name, bytes.NewReader(image), 0o600); err != nil {
+			_ = client.Remove(dir, true)
+			return err
+		}
+		return nil
 	})
+	return name, err
 }
 
 func shellQuotePath(name, shell string) string {

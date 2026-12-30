@@ -91,6 +91,7 @@ type sessionOptions struct {
 	Protocol         string `json:"protocol"`
 	Address          string `json:"address"`
 	Port             uint16 `json:"port"`
+	StartTLS         bool   `json:"start_tls,omitempty"`
 	Baud             int    `json:"baud"`
 	HostID           string `json:"host_id"`
 	RuleID           string `json:"rule_id"`
@@ -318,8 +319,8 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 		case "3270":
 			address := net.JoinHostPort(strings.Trim(options.Address, "[]"), strconv.Itoa(int(options.Port)))
 			var mainframe *kalium3270.Session
-			cfg := kalium3270.Config{Address: address}
-			if options.Port == storage.Default3270Port {
+			cfg := kalium3270.Config{Address: address, StartTLS: options.StartTLS}
+			if options.StartTLS || options.Port == storage.Default3270Port {
 				cfg.TLS = &tls.Config{MinVersion: tls.VersionTLS12}
 			}
 			mainframe, err = kalium3270.Dial(ctx, cfg)

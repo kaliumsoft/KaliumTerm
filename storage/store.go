@@ -70,6 +70,7 @@ type Host struct {
 	Label            string  `json:"label"`
 	Address          string  `json:"address"`
 	Port             uint16  `json:"port"`
+	StartTLS         bool    `json:"start_tls,omitempty"`
 	Username         string  `json:"username"`
 	Group            string  `json:"group"`
 	Tags             string  `json:"tags"`

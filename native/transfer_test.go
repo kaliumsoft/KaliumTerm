@@ -72,6 +72,21 @@ func noPartialFiles(t *testing.T, dir string, server *fakeSFTPServer) {
 	}
 }
 
+func TestUploadWithoutProgress(t *testing.T) {
+	remote, server := fakeRemote(t)
+	local := filepath.Join(t.TempDir(), "paste.png")
+	want := strings.Repeat("image", 20000)
+	writeFile(t, local, want, 0o600)
+	if err := uploadFrom(remote, local, "/paste.png", 0o600, nil); err != nil {
+		t.Fatal(err)
+	}
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	if string(server.files["/paste.png"]) != want || server.modes["/paste.png"] != 0o600 {
+		t.Fatal("image upload content or permissions changed")
+	}
+}
+
 func TestTransferFolders(t *testing.T) {
 	remote, server := fakeRemote(t)
 	dir := t.TempDir()

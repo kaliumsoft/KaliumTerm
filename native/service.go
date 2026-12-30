@@ -398,6 +398,56 @@ func validatePrivateKey(raw []byte) (string, error) {
 	return "", errors.New("invalid or unsupported private key. Use a PEM or OpenSSH key")
 }
 
+// importKey creates a record directly from a public or private SSH key.
+func (w *workspace) importKey(label string, raw []byte) (storage.Data, error) {
+	if err := w.requireStore(); err != nil {
+		return storage.Data{}, err
+	}
+	label = strings.TrimSpace(label)
+	if label == "" || len(label) > 512 {
+		return storage.Data{}, fmt.Errorf("Enter a key label of at most 512 bytes")
+	}
+	if len(raw) > 1<<20 {
+		return storage.Data{}, fmt.Errorf("the key exceeds 1 MiB")
+	}
+	entry := storage.KeyEntry{ID: storage.NewRecordID(), Label: label}
+	public, comment, _, rest, err := ssh.ParseAuthorizedKey(raw)
+	private := err != nil
+	if private {
+		entry.Public, err = validatePrivateKey(raw)
+		if err != nil {
+			return storage.Data{}, err
+		}
+	} else {
+		if len(bytes.TrimSpace(rest)) != 0 {
+			return storage.Data{}, fmt.Errorf("Import one public key at a time")
+		}
+		entry.Public = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(public)))
+		if comment != "" {
+			entry.Public += " " + comment
+		}
+	}
+	if parts := strings.Fields(entry.Public); len(parts) > 0 {
+		entry.Kind = parts[0]
+	}
+	if private {
+		if err := w.store.WriteKey(entry.ID, raw); err != nil {
+			return storage.Data{}, err
+		}
+	}
+	if err := w.store.Update(func(data *storage.Data) error {
+		data.Keys = append(data.Keys, entry)
+		return nil
+	}); err != nil {
+		if private {
+			path, _ := w.store.KeyPath(entry.ID)
+			_ = os.Remove(path)
+		}
+		return storage.Data{}, err
+	}
+	return w.store.Snapshot(), nil
+}
+
 // generateKey makes a key pair, saves its private file and its record.
 func (w *workspace) generateKey(label, algorithm string) (storage.Data, error) {
 	if err := w.requireStore(); err != nil {

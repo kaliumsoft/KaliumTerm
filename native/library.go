@@ -81,6 +81,7 @@ var libraryCollections = []collectionSpec{
 		forProtocols(suggest(field("shell", "Shell (blank for the system’s)"), func(storage.Data) []string { return localShellChoices() }), storage.ProtocolLocal),
 		forProtocols(fieldOf("port", "Port", "number", 22), storage.ProtocolSSH, storage.ProtocolTelnet),
 		forProtocols(fieldOf("port", "Port (992 uses TLS)", "number", storage.Default3270Port), storage.Protocol3270),
+		forProtocols(fieldOf("start_tls", "Use STARTTLS", "checkbox", nil), storage.Protocol3270),
 		forwardField,
 		forProtocols(field("username", "Username"), storage.ProtocolSSH, storage.ProtocolTelnet),
 		suggest(field("group", "Group"), storage.Data.Groups), field("tags", "Tags"),
@@ -413,7 +414,7 @@ func libraryCollectionDescription(key string) string {
 	case "identities":
 		return "Reusable usernames and SSH keys for saved hosts."
 	case "keys":
-		return "Generate a key pair or add a public key, then attach its private key."
+		return "Import a private or public SSH key, or generate a new key pair."
 	case "snippets":
 		return "Run saved commands in the active terminal or when an SSH session starts."
 	case "rules":
@@ -490,6 +491,18 @@ func (a *nativeApp) libraryRecords(key, search string, data storage.Data) {
 		return
 	case "keys":
 		ui.Row().Style(s.Padding(8, 0)).Children(func() {
+			ui.Button("Import SSH key").OnClick(func() {
+				request := a.openEditor("Import SSH key", []fieldSpec{field("label", "Label"), fieldOf("key", "Private or public key", "textarea", nil)}, nil, func(value record) (func(), error) {
+					raw := []byte(text(value["key"]))
+					defer clear(raw)
+					data, err := a.w.importKey(text(value["label"]), raw)
+					if err != nil {
+						return nil, err
+					}
+					return func() { a.data.Set(data) }, nil
+				})
+				request.openFile = "key"
+			})
 			ui.Button("Generate SSH key").OnClick(func() {
 				a.openEditor("Generate SSH key", []fieldSpec{field("label", "Label"), choice("algorithm", "Algorithm", "Ed25519", "RSA")}, nil, func(value record) (func(), error) {
 					data, err := a.w.generateKey(text(value["label"]), text(value["algorithm"]))
