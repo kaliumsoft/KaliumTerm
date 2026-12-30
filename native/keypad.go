@@ -1,6 +1,7 @@
 package native
 
 import (
+	"cmp"
 	"fmt"
 
 	s "github.com/egoist/mygo/style"
@@ -12,12 +13,16 @@ func (a *nativeApp) mainframeKeypad(t *tab) {
 	ui.Column().Label("3270 keypad").Style(s.Height(160), s.NoShrink(true), s.Width(s.Fill), s.Overflow(s.ScrollX),
 		s.Padding(8), s.Gap(4), s.Background(s.Palette.Surface), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border)).Children(func() {
 		button := func(name, label, sequence string, width float32) {
+			if name == "" { // a gap in a row
+				ui.Column().Style(s.Width(width), s.NoShrink(true))
+				return
+			}
 			ui.Button(name).Label(label).Tooltip(func() string {
 				if t.closed.Get() {
 					return "The session has ended; reconnect to use the keypad"
 				}
 				return label
-			}).Style(s.Width(width), s.Height(28), s.Padding(0), s.NoShrink(true)).
+			}).Style(s.Width(width), s.Height(28), s.Padding(0), s.FontSize(11), s.NoShrink(true)).
 				Disabled(t.closed).OnClick(func() {
 				a.show(t.id)
 				go func() {
@@ -27,33 +32,72 @@ func (a *nativeApp) mainframeKeypad(t *tab) {
 				}()
 			})
 		}
-		for _, start := range []int{13, 1} {
+		// Laid out as x3270's integral keypad: the function and editing keys,
+		// and beside them the attention keys over the cursor keys.
+		type key struct{ name, label, sequence string }
+		row := func(width float32, keys ...key) {
 			ui.Row().Style(s.Gap(4), s.NoShrink(true)).Children(func() {
-				for key := start; key < start+12; key++ {
-					button(fmt.Sprintf("PF%d", key), fmt.Sprintf("Program function %d", key), pfKeySequence(key), 48)
+				for _, k := range keys {
+					button(k.name, k.label, k.sequence, width)
 				}
-				if start == 13 {
-					for key := 1; key <= 3; key++ {
-						button(fmt.Sprintf("PA%d", key), fmt.Sprintf("Program attention %d", key), fmt.Sprintf("\x1b%d", key), 48)
+			})
+		}
+		block := func(fn func()) {
+			ui.Column().Style(s.Gap(4), s.NoShrink(true), s.Align(s.Center)).Children(fn)
+		}
+		ui.Row().Style(s.Gap(16), s.NoShrink(true)).Children(func() {
+			block(func() {
+				for _, start := range []int{13, 1} {
+					var keys []key
+					for n := start; n < start+12; n++ {
+						keys = append(keys, key{fmt.Sprintf("PF%d", n), fmt.Sprintf("Program function %d", n), pfKeySequence(n)})
 					}
+					row(48, keys...)
 				}
+				// Eight keys as wide together as the twelve PF keys.
+				row(74, key{"Clear", "Clear", "\x1bc"}, key{"Insert", "Toggle insert mode", "\x1b[2~"},
+					key{"Erase EOF", "Erase to end of field", "\x1b[F"}, key{"Dup", "Duplicate character", "\x1bd"},
+					key{"Sys Req", "System request", "\x1bs"}, key{"Attn", "Attention", "\x1ba"},
+					key{"⇤", "Previous field", "\x1b[Z"}, key{"↵", "New line", "\n"})
+				row(74, key{"Reset", "Reset", "\x1br"}, key{"Delete", "Delete character", "\x1b[3~"},
+					key{"Erase Input", "Erase input", "\x1be"}, key{"Field Mark", "Insert field mark", "\x1bf"},
+					key{"Cursor Select", "Select field at cursor", "\x1bl"}, key{"Compose", "Compose a character", "\x1bo"},
+					key{"⇥", "Next field", "\t"}, key{"Enter", "Enter", "\r"})
 			})
-		}
-		for _, row := range [][]struct{ name, label, sequence string }{
-			{{"Clear", "Clear", "\x1bc"}, {"Home", "First input field", "\x1b[H"}, {"Erase EOF", "Erase to end of field", "\x1b[F"},
-				{"Sys Req", "System request", "\x1bs"}, {"Attn", "Attention", "\x1ba"}, {"Back Tab", "Previous field", "\x1b[Z"},
-				{"Tab", "Next field", "\t"}, {"↑", "Cursor up", "\x1b[A"}, {"Newline", "New line", "\n"}},
-			{{"Reset", "Reset", "\x1br"}, {"Insert", "Toggle insert mode", "\x1b[2~"}, {"Erase Input", "Erase input", "\x1be"},
-				{"Backspace", "Backspace", "\x7f"}, {"Delete", "Delete character", "\x1b[3~"}, {"←", "Cursor left", "\x1b[D"},
-				{"↓", "Cursor down", "\x1b[B"}, {"→", "Cursor right", "\x1b[C"}, {"Enter", "Enter", "\r"}},
-			{{"Dup", "Duplicate character", "\x1bd"}, {"Field Mark", "Insert field mark", "\x1bf"},
-				{"Cursor Select", "Select field at cursor", "\x1bl"}, {"Compose", "Compose a character", "\x1bo"}},
-		} {
-			ui.Row().Style(s.Gap(4), s.NoShrink(true)).Children(func() {
-				for _, key := range row {
-					button(key.name, key.label, key.sequence, 80)
-				}
+			block(func() {
+				row(48, key{"PA1", "Program attention 1", "\x1b1"}, key{"PA2", "Program attention 2", "\x1b2"},
+					key{"PA3", "Program attention 3", "\x1b3"})
+				row(48, key{"↑", "Cursor up", "\x1b[A"})
+				row(48, key{"←", "Cursor left", "\x1b[D"}, key{"↖", "First input field", "\x1b[H"}, key{"→", "Cursor right", "\x1b[C"})
+				// x3270 has no Backspace key here; it takes the free corner.
+				row(48, key{"⌫", "Backspace", "\x7f"}, key{"↓", "Cursor down", "\x1b[B"}, key{"", "", ""})
 			})
-		}
+			// Word keys, beside the cursor keys: a fifth row would not fit the height.
+			block(func() {
+				row(74, key{"Prev Word", "Previous word", "\x1bb"})
+				row(74, key{"Next Word", "Next word", "\x1bw"})
+				row(74, key{"Del Word", "Delete word", "\x1bx"})
+				ui.Row().Style(s.Gap(4), s.NoShrink(true)).Children(func() {
+					transfer := ui.Button("IND$FILE…").Label("IND$FILE transfer…").Tooltip(func() string {
+						return cmp.Or(transferBlocked(t), "Upload or download a file")
+					}).Style(s.Width(74), s.Height(28), s.Padding(0), s.FontSize(11), s.NoShrink(true)).
+						Disabled(func() bool { return transferBlocked(t) != "" })
+					transfer.OnClick(func() {
+						a.show(t.id)
+						a.openTransfer(t)
+					})
+					ui.Button("Files…").Label("Host files (TSO)…").Tooltip(func() string {
+						if t.closed.Get() {
+							return "The session has ended; reconnect to see host files"
+						}
+						return "Datasets and members of a TSO session"
+					}).Style(s.Width(74), s.Height(28), s.Padding(0), s.FontSize(11), s.NoShrink(true)).
+						Disabled(t.closed).OnClick(func() {
+						a.show(t.id)
+						a.openHostFiles(t)
+					})
+				})
+			})
+		})
 	})
 }

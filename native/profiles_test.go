@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"golang.org/x/text/encoding/charmap"
 
 	"kaliumterm/putty"
 	"kaliumterm/storage"
@@ -94,6 +95,16 @@ func TestSaved3270Host(t *testing.T) {
 			f.checked.Set(true)
 		case "address":
 			f.text.Set("localhost")
+		case "model":
+			f.text.Set("5")
+		case "code_page":
+			f.text.Set("1047")
+		case "lu_names":
+			f.text.Set("LU1, LU2")
+		case "tn3270_term_type":
+			f.text.Set("IBM-3279-5-E")
+		case "typeahead", "null_space", "disable_tn3270e":
+			f.checked.Set(true)
 		case "port":
 			if spec.shown("3270") {
 				if f.text.Peek() != "992" {
@@ -119,6 +130,16 @@ func TestSaved3270Host(t *testing.T) {
 	options := sessionOptions{HostID: data.Hosts[0].ID}
 	if err := w.prepareSession(&options); err != nil || options.Protocol != "3270" || options.Address != "localhost" || options.Port != 3270 || options.ForwardID != "tk5" || !options.StartTLS {
 		t.Fatalf("3270 host: %v %+v", err, options)
+	}
+	cfg, err := options.mainframeConfig("localhost:3270")
+	if err != nil || cfg.Model != 5 || cfg.CodePage != charmap.CodePage1047 || cfg.CCSID != 0 ||
+		!slices.Equal(cfg.LUNames, []string{"LU1", "LU2"}) || cfg.TerminalType != "IBM-3279-5-E" ||
+		!cfg.Typeahead || !cfg.NullSpace || !cfg.DisableTN3270E || !cfg.StartTLS || cfg.TLS == nil {
+		t.Fatalf("3270 config: %v %+v", err, cfg)
+	}
+	options.mainframe.CodePage = "930"
+	if cfg, err = options.mainframeConfig("localhost:3270"); err != nil || cfg.CCSID != 930 || cfg.CodePage != nil {
+		t.Fatalf("DBCS config: %v %+v", err, cfg)
 	}
 }
 

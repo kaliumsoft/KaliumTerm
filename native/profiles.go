@@ -89,6 +89,7 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 		switch options.Protocol {
 		case storage.Protocol3270:
 			options.ForwardID = host.ForwardID
+			options.mainframe = host
 		case "telnet":
 			options.telnetUser = host.Username
 		case "serial":
