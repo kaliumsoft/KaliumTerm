@@ -1312,6 +1312,9 @@ func (a *nativeApp) aboutDialog() {
 		ui.Text("License").Style(titleStyle)
 		ui.ScrollView().Style(s.MaxHeight(200)).Children(func() { ui.Text(licenseText).Style(mutedText) })
 		ui.Row().Style(buttonRow).Children(func() {
+			ui.Button("Copy").OnClick(func() {
+				ui.Current().WriteClipboard("KaliumTerm " + appVersion + "\n" + buildInfo())
+			})
 			ui.Button("Check for updates").OnClick(func() {
 				a.aboutOpen.Set(false)
 				go checkUpdate(context.Background(), a.win, a.w.store, true)
