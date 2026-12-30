@@ -224,9 +224,11 @@ jobs:
             git log --no-merges --format='- %s (%h)' "$range"
           } > notes.md
 
-          # Versions up to 0.2.1 look for their update under the old name.
-          for file in dist/kaliumterm-*; do
-            cp "$file" "dist/kyroterm-${file#dist/kaliumterm-}"
-          done
+          # Keep compatibility copies through 0.6.x; 0.7.0 onward uses the new name only.
+          if [[ "$RELEASE_TAG" == 0.6.* ]]; then
+            for file in dist/kaliumterm-*; do
+              cp "$file" "dist/kyroterm-${file#dist/kaliumterm-}"
+            done
+          fi
 
           gh release create "$RELEASE_TAG" dist/* --target "$GITHUB_SHA" --notes-file notes.md --generate-notes
