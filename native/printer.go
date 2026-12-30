@@ -57,7 +57,7 @@ func openPrinter(ctx context.Context, cfg kalium3270.Config, path string, s *ses
 		}
 		return nil
 	}
-	printer, err = kalium3270.Dial(ctx, cfg)
+	printer, err = dialMainframe(ctx, cfg)
 	if err != nil {
 		_ = file.Close()
 		return nil, err

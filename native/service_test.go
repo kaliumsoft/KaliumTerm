@@ -357,3 +357,16 @@ func TestTN3270Session(t *testing.T) {
 		t.Fatal("3270 session did not close")
 	}
 }
+
+func TestTN3270SilentHostTimesOut(t *testing.T) {
+	old := mainframeTimeout
+	mainframeTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { mainframeTimeout = old })
+	// Negotiates, but never offers STARTTLS.
+	port := tn3270Listener(t)
+	w := &workspace{ctx: t.Context(), sessions: make(map[string]*session)}
+	_, err := w.createSession(sessionOptions{Protocol: storage.Protocol3270, Address: "127.0.0.1", Port: port, StartTLS: true})
+	if err == nil || !strings.Contains(err.Error(), "STARTTLS") {
+		t.Fatalf("error %v", err)
+	}
+}

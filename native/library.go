@@ -82,6 +82,8 @@ var libraryCollections = []collectionSpec{
 		forProtocols(fieldOf("port", "Port", "number", 22), storage.ProtocolSSH, storage.ProtocolTelnet),
 		forProtocols(fieldOf("port", "Port (992 uses TLS)", "number", storage.Default3270Port), storage.Protocol3270),
 		forProtocols(fieldOf("start_tls", "Use STARTTLS", "checkbox", nil), storage.Protocol3270),
+		forProtocols(choice("tls_min", "Minimum TLS version (1.1 and 1.0 are weak: old hosts only)", "1.2", "1.1", "1.0"), storage.Protocol3270),
+		forProtocols(fieldOf("tls_insecure", "Accept any certificate (unsafe: the server is not verified)", "checkbox", nil), storage.Protocol3270),
 		forwardField,
 		forProtocols(choice("model", "Model (2: 24×80, 3: 32×80, 4: 43×80, 5: 27×132)", "2", "3", "4", "5"), storage.Protocol3270),
 		forProtocols(choice("code_page", "Code page", "037", "1047", "1140", "930", "933", "935", "937", "939"), storage.Protocol3270),
