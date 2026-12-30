@@ -34,7 +34,9 @@ func (a *nativeApp) osTile(hostID string, size float32) {
 // in and else once it ended, and saves what it finds.
 func (a *nativeApp) detectSystem(sess *session) {
 	hostID := sess.reconnect.HostID
-	if hostID == "" || sess.reconnect.RuleID != "" {
+	// A printer session shows our own status text, not the host's banner.
+	_, printer := sess.input.(printerInput)
+	if printer || hostID == "" || sess.reconnect.RuleID != "" {
 		return
 	}
 	go func() {

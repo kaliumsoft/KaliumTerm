@@ -290,7 +290,9 @@ func TestMovedHostReportsKeptPassword(t *testing.T) {
 	}
 }
 
-func tn3270Listener(t *testing.T) uint16 {
+// tn3270Listener serves one connection the record, an EBCDIC HELLO screen if
+// none is given.
+func tn3270Listener(t *testing.T, record ...byte) uint16 {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -307,8 +309,13 @@ func tn3270Listener(t *testing.T) uint16 {
 		_, err = peer.Write([]byte{
 			255, 253, 24, 255, 250, 24, 1, 255, 240,
 			255, 253, 25, 255, 251, 25, 255, 253, 0, 255, 251, 0,
-			0xf5, 2, 0xc8, 0xc5, 0xd3, 0xd3, 0xd6, 255, 239,
 		})
+		if len(record) == 0 {
+			record = []byte{0xf5, 2, 0xc8, 0xc5, 0xd3, 0xd3, 0xd6}
+		}
+		if err == nil {
+			_, err = peer.Write(append(record, 255, 239))
+		}
 		if err == nil {
 			<-t.Context().Done()
 		}

@@ -82,7 +82,10 @@ func (w *workspace) openSession(ctx context.Context, request sessionOptions, rep
 func (s *session) writeInput(data []byte) error {
 	if t, ok := s.input.(*mainframeTerminal); ok {
 		s.inputMu.Lock()
-		_, err := t.Write(data)
+		var err error
+		if !t.busy.Load() {
+			_, err = t.Write(data)
+		}
 		s.inputMu.Unlock()
 		return err
 	}

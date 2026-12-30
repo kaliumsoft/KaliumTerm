@@ -83,6 +83,15 @@ var libraryCollections = []collectionSpec{
 		forProtocols(fieldOf("port", "Port (992 uses TLS)", "number", storage.Default3270Port), storage.Protocol3270),
 		forProtocols(fieldOf("start_tls", "Use STARTTLS", "checkbox", nil), storage.Protocol3270),
 		forwardField,
+		forProtocols(choice("model", "Model (2: 24×80, 3: 32×80, 4: 43×80, 5: 27×132)", "2", "3", "4", "5"), storage.Protocol3270),
+		forProtocols(choice("code_page", "Code page", "037", "1047", "1140", "930", "933", "935", "937", "939"), storage.Protocol3270),
+		forProtocols(field("lu_names", "LU names (comma-separated)"), storage.Protocol3270),
+		forProtocols(field("tn3270_term_type", "Terminal type override"), storage.Protocol3270),
+		forProtocols(fieldOf("typeahead", "Typeahead", "checkbox", nil), storage.Protocol3270),
+		forProtocols(fieldOf("null_space", "Null space", "checkbox", nil), storage.Protocol3270),
+		forProtocols(fieldOf("disable_tn3270e", "Disable TN3270E", "checkbox", nil), storage.Protocol3270),
+		forProtocols(field("printer_file", "Printer output file (makes this a printer session)"), storage.Protocol3270),
+		forProtocols(fieldOf("printer_associate", "Associate with the LU name(s)", "checkbox", nil), storage.Protocol3270),
 		forProtocols(field("username", "Username"), storage.ProtocolSSH, storage.ProtocolTelnet),
 		suggest(field("group", "Group"), storage.Data.Groups), field("tags", "Tags"),
 		forProtocols(fieldOf("key_id", "Key", "@keys", nil), storage.ProtocolSSH),
@@ -228,15 +237,21 @@ type libraryState struct {
 	collection *ui.Signal[string]
 	filter     *ui.Signal[string]
 	message    *ui.Signal[string]
+
+	logHost, logUser, logNewer, logOlder *ui.Signal[string]
+	picked                               map[string]*ui.Signal[bool] // the selected session logs
 }
 
 func newLibraryState() *libraryState {
 	return &libraryState{open: ui.NewSignal(false), collection: ui.NewSignal("Hosts"),
-		filter: ui.NewSignal(""), message: ui.NewSignal("")}
+		filter: ui.NewSignal(""), message: ui.NewSignal(""),
+		logHost: ui.NewSignal(""), logUser: ui.NewSignal(""), logNewer: ui.NewSignal(""), logOlder: ui.NewSignal(""),
+		picked: map[string]*ui.Signal[bool]{}}
 }
 
 func (a *nativeApp) openLibrary() {
 	a.library.message.Set("")
+	clear(a.library.picked)
 	a.data.Set(a.w.snapshot())
 	a.library.open.Set(true)
 }
@@ -335,7 +350,12 @@ func (a *nativeApp) showImported(count int, label string) {
 
 func (a *nativeApp) libraryDialog() {
 	l := a.library
-	ui.Watch(l.collection.Get, func(_, _ string) { l.filter.Set("") })
+	ui.Watch(l.collection.Get, func(_, _ string) {
+		for _, filter := range []*ui.Signal[string]{l.filter, l.logHost, l.logUser, l.logNewer, l.logOlder} {
+			filter.Set("")
+		}
+		clear(l.picked)
+	})
 	ui.Dialog(l.open, func(panel ui.Element) {
 		panel.Label("Library").Style(s.Width(920), s.MaxWidth(920), s.Height(544), s.Gap(16))
 		ui.Row().Style(toolbarStyle).Children(func() {
@@ -390,6 +410,9 @@ func (a *nativeApp) libraryDialog() {
 							})
 						})
 					}
+					if key == "logs" {
+						a.logFilterRow()
+					}
 					ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
 						ui.Column().Style(s.Gap(4)).Children(func() {
 							ui.Dynamic(func() {
@@ -397,6 +420,11 @@ func (a *nativeApp) libraryDialog() {
 								data := a.data.Get()
 								a.group.forwards.Get()
 								a.home.systems.Get()
+								if key == "logs" {
+									f := logFilter{search: search, host: l.logHost.Get(), user: l.logUser.Get(), newer: l.logNewer.Get(), older: l.logOlder.Get()}
+									ui.Untrack(func() struct{} { a.libraryLogs(f, data); return struct{}{} })
+									return
+								}
 								ui.Untrack(func() struct{} { a.libraryRecords(key, search, data); return struct{}{} })
 							})
 						})
@@ -770,12 +798,10 @@ func (a *nativeApp) recordActions(key string, r record, name, id string) []recor
 			return nil
 		})
 	}
-	if key != "logs" {
-		button("Edit", func() error {
-			a.editRecord(key, r)
-			return nil
-		})
-	}
+	button("Edit", func() error {
+		a.editRecord(key, r)
+		return nil
+	})
 	button("Delete", func() error {
 		a.ask(&confirmRequest{title: "Delete " + name + "?", ok: "Delete", destructive: true, onOK: a.libraryAction(func() error {
 			if key == "known_hosts" {

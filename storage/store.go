@@ -85,6 +85,19 @@ type Host struct {
 	// DownloadFolder is where an SSH host's files download to; "" is the
 	// folder of the settings.
 	DownloadFolder string `json:"download_folder,omitempty"`
+	// The rest are a TN3270 host's options; zero values are the defaults.
+	Model    string `json:"model,omitempty"`
+	CodePage string `json:"code_page,omitempty"`
+	// LUNames are comma-separated, tried in order.
+	LUNames string `json:"lu_names,omitempty"`
+	// TN3270TermType is apart from TermType, which may hold an xterm type.
+	TN3270TermType string `json:"tn3270_term_type,omitempty"`
+	Typeahead      bool   `json:"typeahead,omitempty"`
+	NullSpace      bool   `json:"null_space,omitempty"`
+	DisableTN3270E bool   `json:"disable_tn3270e,omitempty"`
+	// PrinterFile makes the host a 3287 printer that appends to this file.
+	PrinterFile      string `json:"printer_file,omitempty"`
+	PrinterAssociate bool   `json:"printer_associate,omitempty"`
 }
 
 func (h *Host) UnmarshalJSON(raw []byte) error {

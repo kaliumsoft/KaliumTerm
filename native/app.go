@@ -53,6 +53,7 @@ type tab struct {
 	folderUsed                     int
 	// remaking is set while a new terminal waits to take over from term.
 	remaking bool
+	transfer *ui.Signal[*mainframeTransfer] // the IND$FILE transfer shown, or nil
 }
 
 type layoutKey struct {
@@ -112,7 +113,13 @@ type nativeApp struct {
 	// pickFolder shows the system's folder picker, and blocks; picking is
 	// true while it is open.
 	pickFolder func(parent *mygo.Window, from string) ([]string, error)
+	// pickExport shows the system's save dialog, and blocks.
+	pickExport func(parent *mygo.Window) (string, error)
 	picking    bool
+	// transferring is the open IND$FILE dialog; the pickers show the system's
+	// file dialogs for it, and block.
+	transferring                       *ui.Signal[*transferForm]
+	pickTransferOpen, pickTransferSave func(parent *mygo.Window) (string, error)
 }
 
 // confirmRequest asks the user to confirm an action.
@@ -133,7 +140,8 @@ type confirmRequest struct {
 func newNativeApp(w *workspace, loadErr error) *nativeApp {
 	data := w.snapshot()
 	a := &nativeApp{
-		w: w, loadErr: loadErr, pickFolder: pickFolder,
+		w: w, loadErr: loadErr, pickFolder: pickFolder, pickExport: pickExport,
+		transferring: ui.NewSignal[*transferForm](nil), pickTransferOpen: pickTransferOpen, pickTransferSave: pickTransferSave,
 		downloads: ui.NewSignalFunc([]*linkDownload(nil), nil), newDownloadSession: w.newFileSession,
 		tabs:         ui.NewSignalFunc([]*tab(nil), nil),
 		active:       ui.NewSignal(""),
@@ -359,6 +367,7 @@ func (a *nativeApp) registerWithSettings(info sessionInfo, override *storage.Set
 	t.connecting = ui.NewSignal(false)
 	t.retrying = ui.NewSignal(false)
 	t.override = ui.NewSignal(override)
+	t.transfer = ui.NewSignal[*mainframeTransfer](nil)
 	a.attachTerminal(t, a.tabPrefs(t))
 	a.detectSystem(sess)
 	a.tabs.Set(append(slices.Clone(a.tabs.Peek()), t))
@@ -971,6 +980,7 @@ func (a *nativeApp) view() {
 	a.editorDialog()
 	a.renameDialog()
 	a.closeDialog()
+	a.transferDialog()
 	a.confirmDialog()
 	a.hostKeyDialog(a.hostKey)
 }
@@ -980,9 +990,9 @@ func (a *nativeApp) header() {
 		ui.ButtonBase().Label("Menu").Tooltip("Menu").Style(iconButton).Menu(func(m *ui.Menu) {
 			m.Item("New local shell").OnClick(func() { a.newLocalShell() })
 			m.Item("Connect…").OnClick(a.openConnect)
+			m.Item("Library").OnClick(a.openLibrary)
 			m.Item("Sessions").OnClick(func() { a.sessionsOpen.Set(true) })
 			m.Item("Send keystrokes").OnClick(func() { a.keysOpen.Set(true) })
-			m.Item("Library").OnClick(a.openLibrary)
 			m.Item("Settings…").OnClick(a.openSettings)
 			m.Item("About KaliumTerm").OnClick(func() { a.aboutOpen.Set(true) })
 		}).Children(func() { ui.Text("≡").Style(iconGlyph) })
@@ -1120,6 +1130,17 @@ func (a *nativeApp) tabMenu(t *tab) func(m *ui.Menu) {
 		} else if t.closed.Peek() {
 			m.Item("Reconnect").OnClick(func() { a.reconnect(t, func() {}) })
 		}
+		if _, mainframe := t.s.input.(*mainframeTerminal); mainframe {
+			reason := transferBlocked(t)
+			item := m.Item("IND$FILE transfer…").Disabled(reason != "").OnClick(func() { a.openTransfer(t) })
+			if reason != "" {
+				item.Tooltip(reason)
+			}
+			files := m.Item("Host files (TSO)…").Disabled(t.closed.Peek()).OnClick(func() { a.openHostFiles(t) })
+			if t.closed.Peek() {
+				files.Tooltip("The session has ended; reconnect to see host files")
+			}
+		}
 		m.Separator()
 		m.Submenu("Layout", func(m *ui.Menu) { a.layoutItems(m, t) })
 		m.Separator()
@@ -1235,11 +1256,13 @@ func (a *nativeApp) sessionBody(t *tab) {
 			view.DrawOver(func(p *ui.Painter, r ui.Rect) { drawCRT(p, r, t.prefs.Palette) })
 			// No view.OnFocus: it would replace the terminal's own focus handler
 			// and leave the cursor drawn hollow. The pane follows its focus.
-			if t.info.Interactive {
+			_, printer := t.s.input.(printerInput)
+			if t.info.Interactive || printer {
 				a.takeKeyboard(view, t)
 			}
 			if _, mainframe := t.s.input.(*mainframeTerminal); mainframe {
 				view.Style(s.Basis(0))
+				a.transferBar(t)
 				a.mainframeKeypad(t)
 			}
 		} else {
@@ -1247,7 +1270,7 @@ func (a *nativeApp) sessionBody(t *tab) {
 				ui.Text("The terminal is unavailable.").Style(mutedText)
 			})
 		}
-		if !t.info.Interactive {
+		if _, printer := t.s.input.(printerInput); !t.info.Interactive && !printer {
 			ui.Row().Style(commandRow).Children(func() {
 				input := ui.TextInput(t.command).Placeholder("Command").OnSubmit(func() { a.sendCommand(t) }).
 					Label(func() string { return "Command for " + t.title.Get() }).Disabled(t.closed).Style(s.Grow(1))

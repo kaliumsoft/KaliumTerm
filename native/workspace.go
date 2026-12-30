@@ -29,6 +29,7 @@ import (
 
 	kalium3270 "github.com/kaliumsoft/Kalium3270"
 	"github.com/kaliumsoft/Kalium3270/vt"
+	"golang.org/x/text/encoding/charmap"
 
 	"kaliumterm/console"
 	"kaliumterm/credential"
@@ -74,6 +75,9 @@ type session struct {
 
 type mainframeTerminal struct {
 	*vt.Terminal
+	host  *kalium3270.Session // under the terminal, for file transfers
+	busy  atomic.Bool         // the host files screen is typing: other input is dropped
+	files *hostFiles          // its window, or nil; main thread
 }
 
 type sessionInfo struct {
@@ -106,6 +110,7 @@ type sessionOptions struct {
 	latin1           bool
 	skipCloseConfirm bool
 	localShell       string
+	mainframe        storage.Host // a saved TN3270 host's options
 	keyPath          string
 	telnetUser       string
 	userPrompts      string // extra Telnet prompts, as in the settings
@@ -127,6 +132,42 @@ func (options sessionOptions) hasCredentials() bool {
 
 func (options sessionOptions) loginArgs() []string {
 	return openssh.LoginArgs(options.RuleID != "", options.hasCredentials())
+}
+
+// mainframeConfig is the TN3270 connection to address. Dial checks the values.
+func (options sessionOptions) mainframeConfig(address string) (kalium3270.Config, error) {
+	host := options.mainframe
+	cfg := kalium3270.Config{Address: address, StartTLS: options.StartTLS, TerminalType: host.TN3270TermType,
+		Typeahead: host.Typeahead, NullSpace: host.NullSpace, DisableTN3270E: host.DisableTN3270E}
+	if options.StartTLS || options.Port == storage.Default3270Port {
+		cfg.TLS = &tls.Config{MinVersion: tls.VersionTLS12}
+	}
+	var err error
+	if host.Model != "" {
+		if cfg.Model, err = strconv.Atoi(host.Model); err != nil {
+			return cfg, fmt.Errorf("unknown 3270 model %q", host.Model)
+		}
+	}
+	switch host.CodePage {
+	case "", "037":
+	case "1047":
+		cfg.CodePage = charmap.CodePage1047
+	case "1140":
+		cfg.CodePage = charmap.CodePage1140
+	default:
+		if cfg.CCSID, err = strconv.Atoi(host.CodePage); err != nil {
+			return cfg, fmt.Errorf("unknown 3270 code page %q", host.CodePage)
+		}
+	}
+	if host.LUNames != "" {
+		for _, name := range strings.Split(host.LUNames, ",") {
+			cfg.LUNames = append(cfg.LUNames, strings.TrimSpace(name))
+		}
+	}
+	if host.PrinterFile != "" {
+		cfg.Printer = &kalium3270.PrinterConfig{Associate: host.PrinterAssociate}
+	}
+	return cfg, nil
 }
 
 // probe holds the arguments of `ssh -G` for the destination.
@@ -278,7 +319,7 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 		title = "Local shell"
 	}
 	s := &session{info: sessionInfo{ID: id, Title: title, Latin1: options.latin1, SkipCloseConfirm: options.skipCloseConfirm}, cancel: cancel, local: options.Protocol == "" && options.Destination == "", reconnect: request, done: make(chan struct{})}
-	s.info.Interactive = options.Protocol == "telnet" || options.Protocol == "3270" || options.Protocol == "serial" || (options.Destination != "" && options.RuleID == "")
+	s.info.Interactive = options.Protocol == "telnet" || (options.Protocol == "3270" && options.mainframe.PrinterFile == "") || options.Protocol == "serial" || (options.Destination != "" && options.RuleID == "")
 	if options.RuleID != "" {
 		s.ready = make(chan struct{})
 	}
@@ -319,14 +360,18 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 		case "3270":
 			address := net.JoinHostPort(strings.Trim(options.Address, "[]"), strconv.Itoa(int(options.Port)))
 			var mainframe *kalium3270.Session
-			cfg := kalium3270.Config{Address: address, StartTLS: options.StartTLS}
-			if options.StartTLS || options.Port == storage.Default3270Port {
-				cfg.TLS = &tls.Config{MinVersion: tls.VersionTLS12}
+			var cfg kalium3270.Config
+			if cfg, err = options.mainframeConfig(address); err == nil {
+				if cfg.Printer != nil {
+					s.input = printerInput{}
+					wait, err = openPrinter(ctx, cfg, options.mainframe.PrinterFile, s)
+					break
+				}
+				mainframe, err = kalium3270.Dial(ctx, cfg)
 			}
-			mainframe, err = kalium3270.Dial(ctx, cfg)
 			if err == nil {
 				terminal := vt.New(mainframe, 24, 80)
-				s.input = &mainframeTerminal{Terminal: terminal}
+				s.input = &mainframeTerminal{Terminal: terminal, host: mainframe}
 				context.AfterFunc(ctx, func() { _ = terminal.Close() })
 				wait = func() error {
 					if _, err := io.Copy(s, terminal); err != nil {
@@ -439,7 +484,8 @@ func connectionInterrupted(options sessionOptions, err error, output []byte, sen
 	case "telnet":
 		return err != nil
 	case "3270":
-		return err != nil
+		// A printer that cannot write its file would fail the same way again.
+		return err != nil && !errors.Is(err, kalium3270.ErrPrinterOutput)
 	case "serial":
 		// A serial device ending its stream without cancellation is a hangup.
 		return true
