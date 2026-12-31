@@ -659,6 +659,7 @@
 	"Replace the saved private key?": "¿Reemplazar la clave privada guardada?",
 	"Reset": "Restablecer",
 	"Reset every key to its default? Your bindings, of macros too, are removed.": "¿Restablecer todas las teclas a sus valores predeterminados? Se quitan tus asignaciones, también las de macros.",
+	"Reset terminal": "Restablecer terminal",
 	"Reset to defaults…": "Restablecer valores…",
 	"Restore": "Restaurar",
 	"Retry": "Reintentar",

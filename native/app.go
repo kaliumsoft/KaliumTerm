@@ -526,6 +526,7 @@ func (t *tab) terminalOptions(prefs terminalPrefs, conn io.ReadWriteCloser) term
 			m.Separator()
 			t.app.screenMenu(m, t, midrange)
 		}
+		resetItem(m, t)
 	}
 	options.LinkAt = extensionlessLineLink
 	options.OpenLink = func(link string) bool {
@@ -1116,6 +1117,7 @@ func (a *nativeApp) tabMenu(t *tab) func(m *ui.Menu) {
 			t.term.EditMenu(m)
 			m.Separator()
 			m.Item(i18n.T("Find in terminal")).OnClick(func() { a.findInTerminal(t) })
+			resetItem(m, t)
 			m.Separator()
 		}
 		m.Item(i18n.T("Rename tab…")).OnClick(func() { a.renaming.Set(t) })
