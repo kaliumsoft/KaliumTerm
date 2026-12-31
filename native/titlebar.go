@@ -6,6 +6,8 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"kaliumterm/i18n"
 )
 
 // The windows draw their own title bar, as Termius's do: the header drags
@@ -91,13 +93,13 @@ func (f *windowFrame) windowButtons() {
 		}
 	}
 	ui.Row().Style(windowButtonsStyle).Children(func() {
-		ui.ButtonBase().Label("Minimize").Tooltip("Minimize").Style(windowButton).
+		ui.ButtonBase().Label(i18n.T("Minimize")).Tooltip(i18n.T("Minimize")).Style(windowButton).
 			OnClick(f.do((*mygo.Window).Minimize)).Children(func() { glyph(minimize) })
 		ui.ButtonBase().Label(func() string {
 			if f.maximized.Get() {
-				return "Restore"
+				return i18n.T("Restore")
 			}
-			return "Maximize"
+			return i18n.T("Maximize")
 		}).Style(windowButton).OnClick(f.do((*mygo.Window).ToggleMaximize)).Children(func() {
 			glyph(func() string {
 				if f.maximized.Get() {
@@ -106,7 +108,7 @@ func (f *windowFrame) windowButtons() {
 				return maximize
 			})
 		})
-		ui.ButtonBase().Label("Close window").Tooltip("Close").Style(windowButton, windowClose).
+		ui.ButtonBase().Label(i18n.T("Close window")).Tooltip(i18n.T("Close")).Style(windowButton, windowClose).
 			OnClick(f.do((*mygo.Window).Close)).Children(func() { glyph(closeGlyph) })
 	})
 }

@@ -15,6 +15,8 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"kaliumterm/i18n"
 )
 
 // A Ctrl+click on a file path or file: link an SSH session printed offers to
@@ -121,7 +123,7 @@ func downloadFolder(chosen ...string) (folder string, missing bool, err error) {
 }
 
 func pickFolder(parent *mygo.Window, from string) ([]string, error) {
-	return mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: parent, Title: "Download folder",
+	return mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: parent, Title: i18n.T("Download folder"),
 		DefaultPath: from, Directory: true, CreateDirectories: true})
 }
 
@@ -156,11 +158,11 @@ func (a *nativeApp) offerDownload(t *tab, link, cwd string) {
 	}
 	target, ok := a.sessionFiles(t)
 	if !ok {
-		a.notice.Set("Only files in an SSH session can be downloaded.")
+		a.notice.Set(i18n.T("Only files in an SSH session can be downloaded."))
 		return
 	}
 	if _, connected := t.s.loggedIn(); !connected {
-		a.notice.Set("Connect the session to download files.")
+		a.notice.Set(i18n.T("Connect the session to download files."))
 		return
 	}
 	saved, _ := a.savedHost(t.s.reconnect.HostID)
@@ -171,18 +173,18 @@ func (a *nativeApp) offerDownload(t *tab, link, cwd string) {
 		return
 	}
 	title := t.title.Peek()
-	lines := []textLine{{plainText(name), true}, {text: "From " + plainText(title)}}
+	lines := []textLine{{plainText(name), true}, {text: i18n.T("From %s", plainText(title))}}
 	if host != "" && !strings.EqualFold(host, "localhost") {
-		lines = append(lines, textLine{text: "The link names the host " + plainText(host) + "; the file comes from this session's server."})
+		lines = append(lines, textLine{text: i18n.T("The link names the host %s; the file comes from this session's server.", plainText(host))})
 	}
 	// show asks, or asks again with another folder, for this download only.
 	var show func(folder string, missing, picked bool)
 	show = func(folder string, missing, picked bool) {
-		asked := append(slices.Clip(lines), textLine{text: "To this computer:"}, textLine{plainText(folder), true})
+		asked := append(slices.Clip(lines), textLine{text: i18n.T("To this computer:")}, textLine{plainText(folder), true})
 		if missing {
-			asked = append(asked, textLine{text: "A download folder chosen before is not there, so this one is used."})
+			asked = append(asked, textLine{text: i18n.T("A download folder chosen before is not there, so this one is used.")})
 		}
-		r := &confirmRequest{title: "Download this file?", lines: asked, ok: "Download", extra: "Change folder…"}
+		r := &confirmRequest{title: i18n.T("Download this file?"), lines: asked, ok: i18n.T("Download"), extra: i18n.T("Change folder…")}
 		r.onExtra = func() {
 			a.chooseFolder(a.win, folder, func(chosen string) {
 				// Not after the question was answered, or the session ended.
@@ -211,14 +213,14 @@ func (v *filesWindow) whenListed(fn func()) {
 		return
 	}
 	if v.hostKey.Peek() != nil || v.prompt.Peek() != nil {
-		if v.right.status.Peek() != "Loading…" { // asking how to retry
+		if v.right.status.Peek() != i18n.T("Loading…") { // asking how to retry
 			v.held = append(v.held, fn)
 			return
 		}
 	}
 	v.held = nil // given up
 	v.pending = append(v.pending, fn)
-	if v.c != nil && v.right.status.Peek() != "Loading…" {
+	if v.c != nil && v.right.status.Peek() != i18n.T("Loading…") {
 		v.right.browse("", "") // it failed before: try again
 	}
 }
@@ -236,7 +238,7 @@ func (v *filesWindow) download(name, cwd, to string) {
 				if errors.Is(err, errNoRemoteFile) {
 					lines = append(lines, textLine{plainText(full), true})
 				}
-				v.ask(&filePrompt{title: "Cannot download", lines: lines})
+				v.ask(&filePrompt{title: i18n.T("Cannot download"), lines: lines})
 			case entry.IsDir:
 				if v.right.generation == shown { // else the user browsed on
 					v.right.browse(full, "")
@@ -253,7 +255,7 @@ func (v *filesWindow) download(name, cwd, to string) {
 	}()
 }
 
-var errNoRemoteFile = errors.New("No such file or folder on the host:")
+var errNoRemoteFile = i18n.Error("No such file or folder on the host:")
 
 // findRemote finds a printed path on the host, first as printed and then
 // without a :line or :line:col. A relative one is in cwd if the host has
@@ -284,7 +286,7 @@ func findRemote(f *fileSession, name, cwd string) (full string, entry sftpEntry,
 				full = path.Join(base, name)
 			}
 			if !validRemotePath(full) {
-				return errors.New("Invalid remote path")
+				return errors.New(i18n.T("Invalid remote path"))
 			}
 			if entry, err = c.Stat(full); !errors.Is(err, fs.ErrNotExist) {
 				return err

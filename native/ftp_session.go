@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"kaliumterm/credential"
+	"kaliumterm/i18n"
 	"kaliumterm/storage"
 )
 
@@ -45,10 +46,10 @@ func (w *workspace) prepareFTP(target fileTarget) (ftpEndpoint, error) {
 			host, ok = w.store.Host(target.Host)
 		}
 		if !ok || host.Protocol != storage.Protocol5250 {
-			return ep, errors.New("saved host not found")
+			return ep, errors.New(i18n.T("saved host not found"))
 		}
 		if host.ForwardID != "" {
-			return ep, errors.New("this host is reached through a port forward: use Quick connect for its files")
+			return ep, errors.New(i18n.T("this host is reached through a port forward: use Quick connect for its files"))
 		}
 		ep.host, port = host.Address, host.FTPPort
 		var secretID string
@@ -61,7 +62,7 @@ func (w *workspace) prepareFTP(target fileTarget) (ftpEndpoint, error) {
 	}
 	ep.host = strings.Trim(ep.host, "[]")
 	if ep.host == "" || strings.ContainsAny(ep.host, " \r\n\t/") {
-		return ep, errors.New("enter an FTP hostname or IP address")
+		return ep, errors.New(i18n.T("enter an FTP hostname or IP address"))
 	}
 	switch target.FTP {
 	case ftpExplicit, ftpPlain:
@@ -69,7 +70,7 @@ func (w *workspace) prepareFTP(target fileTarget) (ftpEndpoint, error) {
 	case ftpImplicit:
 		port, ep.implicit = cmp.Or(port, 990), true
 	default:
-		return ep, fmt.Errorf("unknown FTP security %q", target.FTP)
+		return ep, fmt.Errorf(i18n.T("unknown FTP security %q"), target.FTP)
 	}
 	ep.address = net.JoinHostPort(ep.host, strconv.Itoa(int(port)))
 	var err error
@@ -117,7 +118,7 @@ func (f *fileSession) ftpConnect() (*ftpClient, error) {
 			if user = cmp.Or(ep.user, user); user == "" {
 				ok := false
 				if f.challenge != nil {
-					user, ok = f.challenge(f.ctx, "User name for "+ep.host, true)
+					user, ok = f.challenge(f.ctx, i18n.T("User name for %s", ep.host), true)
 				}
 				if user = strings.TrimSpace(user); !ok || user == "" {
 					return nil, errLoginCanceled
@@ -130,7 +131,7 @@ func (f *fileSession) ftpConnect() (*ftpClient, error) {
 					return nil, errLoginCanceled
 				}
 				ok := false
-				if password, ok = f.ask(f.ctx, "Password for "+user+"@"+ep.host, again); !ok {
+				if password, ok = f.ask(f.ctx, i18n.T("Password for %s@%s", user, ep.host), again); !ok {
 					return nil, errLoginCanceled
 				}
 			}

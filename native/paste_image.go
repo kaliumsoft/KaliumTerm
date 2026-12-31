@@ -3,6 +3,7 @@ package native
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo/transfer"
 
+	"kaliumterm/i18n"
 	"kaliumterm/storage"
 )
 
@@ -30,7 +32,7 @@ func clipboardPNG(d transfer.Data) ([]byte, bool, error) {
 
 func (a *nativeApp) pasteImage(t *tab, image []byte) {
 	if t.term == nil || !t.info.Interactive {
-		a.report(fmt.Errorf("paste image is unavailable in this session"))
+		a.report(errors.New(i18n.T("paste image is unavailable in this session")))
 		return
 	}
 	term := t.term
@@ -43,7 +45,7 @@ func (a *nativeApp) pasteImage(t *tab, image []byte) {
 	if !local {
 		target, ok := a.sessionFiles(t)
 		if !ok {
-			a.report(fmt.Errorf("image paste requires a local shell or SSH session"))
+			a.report(errors.New(i18n.T("image paste requires a local shell or SSH session")))
 			return
 		}
 		secrets := a.typedPasswords(target)
@@ -77,14 +79,14 @@ func (a *nativeApp) pasteImage(t *tab, image []byte) {
 		}
 		files.ask = func(ctx context.Context, prompt string, again bool) (string, bool) {
 			if again {
-				prompt = "That was not accepted. " + prompt
+				prompt = i18n.T("That was not accepted. %s", prompt)
 			}
 			return files.challenge(ctx, prompt, false)
 		}
 	}
-	status := "Uploading image…"
+	status := i18n.T("Uploading image…")
 	if local {
-		status = "Saving image…"
+		status = i18n.T("Saving image…")
 	}
 	a.notice.Set(status)
 	go func() {
@@ -108,7 +110,7 @@ func (a *nativeApp) pasteImage(t *tab, image []byte) {
 				if folder != "" {
 					_ = os.RemoveAll(folder)
 				}
-				a.report(fmt.Errorf("paste image: %w", err))
+				a.report(fmt.Errorf(i18n.T("paste image: %w"), err))
 				return
 			}
 			if a.tab(t.id) == t && t.term == term && !t.closed.Peek() {

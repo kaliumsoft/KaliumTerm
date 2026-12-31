@@ -20,6 +20,7 @@ import (
 
 	"github.com/egoist/mygo"
 
+	"kaliumterm/i18n"
 	"kaliumterm/storage"
 )
 
@@ -48,12 +49,12 @@ func updateAsset(platform, arch, exe, home string) (name, kind string) {
 	case "darwin":
 		base = "kaliumterm-macos-" + arch
 		if strings.HasSuffix(filepath.ToSlash(dir), ".app/Contents/MacOS") {
-			return base + ".dmg", "disk image"
+			return base + ".dmg", i18n.K("disk image")
 		}
 	case "windows":
 		if _, err := os.Stat(filepath.Join(dir, "Uninstall.exe")); err == nil && strings.EqualFold(filepath.Base(exe), "kaliumterm.exe") {
 			if _, err := os.Stat(filepath.Join(dir, "KaliumTerm-LICENSE.txt")); err == nil {
-				return base + "-setup.exe", "Windows installer"
+				return base + "-setup.exe", i18n.K("Windows installer")
 			}
 		}
 		base += ".exe"
@@ -62,14 +63,14 @@ func updateAsset(platform, arch, exe, home string) (name, kind string) {
 			if exe == filepath.Join(prefix, "bin", "kaliumterm") {
 				if _, err := os.Stat(filepath.Join(prefix, "share/doc/kaliumterm/KaliumTerm-LICENSE.txt")); err == nil {
 					if prefix == "/usr/local" {
-						return base + "-install.sh", "system installer"
+						return base + "-install.sh", i18n.K("system installer")
 					}
-					return base + "-install.sh", "user installer"
+					return base + "-install.sh", i18n.K("user installer")
 				}
 			}
 		}
 	}
-	return base, "standalone binary"
+	return base, i18n.K("standalone binary")
 }
 
 type releaseAsset struct {
@@ -107,7 +108,7 @@ func getUpdate(ctx context.Context, url string) (io.ReadCloser, error) {
 	}
 	if resp.StatusCode != http.StatusOK || resp.Request.URL.Scheme != "https" {
 		resp.Body.Close()
-		return nil, fmt.Errorf("update request failed (%s)", resp.Status)
+		return nil, fmt.Errorf(i18n.T("update request failed (%s)"), resp.Status)
 	}
 	return resp.Body, nil
 }
@@ -126,7 +127,7 @@ func findUpdate(ctx context.Context, name string) (githubRelease, releaseAsset, 
 	err = json.NewDecoder(io.LimitReader(body, 1<<20)).Decode(&release)
 	body.Close()
 	if err != nil {
-		return githubRelease{}, releaseAsset{}, fmt.Errorf("read the update information: %w", err)
+		return githubRelease{}, releaseAsset{}, fmt.Errorf(i18n.T("read the update information: %w"), err)
 	}
 	if release.Draft || release.Prerelease || !newerRelease(release.Tag, appVersion) {
 		return release, releaseAsset{}, errUpToDate
@@ -149,11 +150,11 @@ func checkUpdate(ctx context.Context, win *mygo.Window, store *storage.Store, ma
 	defer checking.Store(false)
 	say := func(msg string) {
 		if manual {
-			mygo.Dialog.Message(mygo.MessageOptions{Parent: win, Title: "KaliumTerm update", Message: msg})
+			mygo.Dialog.Message(mygo.MessageOptions{Parent: win, Title: i18n.T("KaliumTerm update"), Message: msg})
 		}
 	}
 	if !stableTag.MatchString(appVersion) {
-		say("Update checks need a release build (this is " + appVersion + ").")
+		say(i18n.T("Update checks need a release build (this is %s).", appVersion))
 		return
 	}
 	exe, err := os.Executable()
@@ -161,7 +162,7 @@ func checkUpdate(ctx context.Context, win *mygo.Window, store *storage.Store, ma
 		exe, err = filepath.EvalSymlinks(exe)
 	}
 	if err != nil {
-		say("Could not locate the KaliumTerm executable: " + err.Error())
+		say(i18n.T("Could not locate the KaliumTerm executable: %s", err.Error()))
 		return
 	}
 	home, _ := os.UserHomeDir()
@@ -169,28 +170,28 @@ func checkUpdate(ctx context.Context, win *mygo.Window, store *storage.Store, ma
 	release, asset, err := findUpdate(ctx, name)
 	switch {
 	case errors.Is(err, errUpToDate):
-		say("KaliumTerm " + appVersion + " is up to date.")
+		say(i18n.T("KaliumTerm %s is up to date.", appVersion))
 		return
 	case errors.Is(err, errNoAsset):
-		say("KaliumTerm " + release.Tag + " is available, but has no verified download for this build.")
+		say(i18n.T("KaliumTerm %s is available, but has no verified download for this build.", release.Tag))
 		return
 	case err != nil:
-		say("Could not check for updates: " + err.Error())
+		say(i18n.T("Could not check for updates: %s", err.Error()))
 		return
 	}
 	if !manual && store != nil && store.Snapshot().Settings.SkippedUpdate == release.Tag {
 		return
 	}
-	detail := "Download and run the " + kind + "?"
+	detail := i18n.T("Download and run the %s?", i18n.T(kind))
 	switch kind {
 	case "standalone binary":
-		detail = "Replace " + exe + "? Restart KaliumTerm when ready to use the update."
+		detail = i18n.T("Replace %s? Restart KaliumTerm when ready to use the update.", exe)
 	case "disk image":
-		detail = "Download and open the disk image? Quit KaliumTerm before dragging the app to Applications."
+		detail = i18n.T("Download and open the disk image? Quit KaliumTerm before dragging the app to Applications.")
 	case "Windows installer":
-		detail = "Download and launch setup? Close KaliumTerm before continuing in setup."
+		detail = i18n.T("Download and launch setup? Close KaliumTerm before continuing in setup.")
 	}
-	answer, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: win, Title: "KaliumTerm update", Message: "KaliumTerm " + release.Tag + " is available (current " + appVersion + ").", Detail: detail, Buttons: []string{"Later", "Skip this version", "Update"}})
+	answer, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: win, Title: i18n.T("KaliumTerm update"), Message: i18n.T("KaliumTerm %s is available (current %s).", release.Tag, appVersion), Detail: detail, Buttons: []string{i18n.T("Later"), i18n.T("Skip this version"), i18n.T("Update")}})
 	if err != nil {
 		return
 	}
@@ -208,9 +209,9 @@ func checkUpdate(ctx context.Context, win *mygo.Window, store *storage.Store, ma
 	}
 	msg, err := installUpdate(ctx, release.Tag, asset, exe, kind)
 	if err != nil {
-		mygo.Dialog.Error("KaliumTerm update failed", err.Error())
+		mygo.Dialog.Error(i18n.T("KaliumTerm update failed"), err.Error())
 	} else if msg != "" {
-		mygo.Dialog.Message(mygo.MessageOptions{Parent: win, Title: "KaliumTerm update", Message: msg})
+		mygo.Dialog.Message(mygo.MessageOptions{Parent: win, Title: i18n.T("KaliumTerm update"), Message: msg})
 	}
 }
 
@@ -251,7 +252,7 @@ func stageUpdate(dir string, src io.Reader, asset releaseAsset) (string, error) 
 		err = closeErr
 	}
 	if err == nil && (n != asset.Size || fmt.Sprintf("sha256:%x", hash.Sum(nil)) != asset.Digest) {
-		err = fmt.Errorf("download verification failed for %s", asset.Name)
+		err = fmt.Errorf(i18n.T("download verification failed for %s"), asset.Name)
 	}
 	if err == nil {
 		err = os.Chmod(file.Name(), 0755)
@@ -314,7 +315,7 @@ func installUpdate(ctx context.Context, tag string, asset releaseAsset, exe, kin
 			}
 			if err := os.Rename(path, exe); err != nil {
 				if restore := os.Rename(old, exe); restore != nil {
-					return "", fmt.Errorf("%w (restore failed: %v)", err, restore)
+					return "", fmt.Errorf(i18n.T("%w (restore failed: %v)"), err, restore)
 				}
 				return "", err
 			}
@@ -330,5 +331,5 @@ func installUpdate(ctx context.Context, tag string, asset releaseAsset, exe, kin
 			return "", nil
 		}
 	}
-	return "KaliumTerm " + tag + " installed. Restart when ready.", nil
+	return i18n.T("KaliumTerm %s installed. Restart when ready.", tag), nil
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/crypto/ssh"
 
+	"kaliumterm/i18n"
 	tr "kaliumterm/internal/sshtransport"
 	"kaliumterm/storage"
 )
@@ -96,30 +97,28 @@ func (a *nativeApp) raiseHostKey(shown func() *ui.Signal[*hostKeyRequest], r *ho
 
 func (a *nativeApp) hostKeyDialog(shown *ui.Signal[*hostKeyRequest]) {
 	ui.DialogFor(shown, func(r *hostKeyRequest, panel ui.Element) {
-		title := "Unknown host key for " + r.name()
-		message := "KaliumTerm has no saved key for this host, so the connection was refused. " +
-			"Compare these fingerprints with the ones the server's administrator gives you before trusting them."
+		title := i18n.T("Unknown host key for %s", r.name())
+		message := i18n.T("KaliumTerm has no saved key for this host, so the connection was refused. Compare these fingerprints with the ones the server's administrator gives you before trusting them.")
 		if r.problem.Changed {
-			title = "The host key for " + r.name() + " has changed"
-			message = "The server sent a different key from the one saved. Someone may be intercepting the connection, " +
-				"or the server may have been reinstalled. Replace the saved key only if the server's administrator confirms the new fingerprint."
+			title = i18n.T("The host key for %s has changed", r.name())
+			message = i18n.T("The server sent a different key from the one saved. Someone may be intercepting the connection, or the server may have been reinstalled. Replace the saved key only if the server's administrator confirms the new fingerprint.")
 		}
 		panel.Label(title).Style(s.Width(520), s.Gap(12))
 		ui.Text(title).Style(titleStyle)
 		ui.Text(message)
 		previous := ui.NewSignal("")
 		if r.problem.Changed {
-			ui.Text("Previously saved").Style(titleStyle)
+			ui.Text(i18n.T("Previously saved")).Style(titleStyle)
 			ui.Text(previous).Style(s.Font(terminalFonts), smallMuted)
-			ui.Text("Presented by the server").Style(titleStyle)
+			ui.Text(i18n.T("Presented by the server")).Style(titleStyle)
 			if r.problem.Fingerprint == "" {
-				ui.Text("OpenSSH did not provide a fingerprint.")
+				ui.Text(i18n.T("OpenSSH did not provide a fingerprint."))
 			} else {
 				ui.Text(r.problem.KeyType+"  "+r.problem.Fingerprint).Style(s.Font(terminalFonts), smallMuted)
 			}
 		}
 		keys := ui.NewSignalFunc([]scannedHostKey(nil), nil)
-		status := ui.NewSignal("Scanning the host's keys…")
+		status := ui.NewSignal(i18n.T("Scanning the host's keys…"))
 		busy := ui.NewSignal(true)
 		ctx, cancel := context.WithCancel(a.w.ctx)
 		ui.OnCleanup(cancel)
@@ -133,7 +132,7 @@ func (a *nativeApp) hostKeyDialog(shown *ui.Signal[*hostKeyRequest]) {
 					fingerprints = append(fingerprints, key.Type()+"  "+ssh.FingerprintSHA256(key))
 				}
 				if len(fingerprints) == 0 {
-					fingerprints = append(fingerprints, "Fingerprint unavailable. Check your SSH known hosts.")
+					fingerprints = append(fingerprints, i18n.T("Fingerprint unavailable. Check your SSH known hosts."))
 				}
 				c.Post(func() {
 					if ctx.Err() == nil {
@@ -177,7 +176,7 @@ func (a *nativeApp) hostKeyDialog(shown *ui.Signal[*hostKeyRequest]) {
 		trust := func(replace bool) {
 			scanned := keys.Peek()
 			busy.Set(true)
-			status.Set("Saving…")
+			status.Set(i18n.T("Saving…"))
 			go func() {
 				data, err := a.w.trustHostKeys(r.problem.Host, r.problem.Port, scanned, replace)
 				a.update(func() {
@@ -196,16 +195,16 @@ func (a *nativeApp) hostKeyDialog(shown *ui.Signal[*hostKeyRequest]) {
 		}
 		unavailable := func() bool { return busy.Get() || len(keys.Get()) == 0 }
 		ui.Row().Style(buttonRow).Children(func() {
-			ui.Button("Don't connect").OnClick(func() { shown.Set(nil) })
+			ui.Button(i18n.T("Don't connect")).OnClick(func() { shown.Set(nil) })
 			if r.saved || r.problem.Changed {
-				replace := ui.PrimaryButton("Replace and connect").Disabled(unavailable).Tooltip("Available only after the new key matches the server fingerprint and no save is in progress.")
+				replace := ui.PrimaryButton(i18n.T("Replace and connect")).Disabled(unavailable).Tooltip(i18n.T("Available only after the new key matches the server fingerprint and no save is in progress."))
 				if r.problem.Changed {
 					replace.Style(s.Background(s.Palette.Danger))
 				}
 				replace.OnClick(func() { trust(true) })
 			}
 			if !r.problem.Changed {
-				ui.PrimaryButton("Save and connect").Disabled(unavailable).OnClick(func() { trust(false) })
+				ui.PrimaryButton(i18n.T("Save and connect")).Disabled(unavailable).OnClick(func() { trust(false) })
 			}
 		})
 	})

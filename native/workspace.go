@@ -28,6 +28,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/egoist/mygo"
 	kalium3270 "github.com/kaliumsoft/Kalium3270"
 	"github.com/kaliumsoft/Kalium3270/vt"
 	kalium5250 "github.com/kaliumsoft/Kalium5250"
@@ -35,6 +36,7 @@ import (
 
 	"kaliumterm/console"
 	"kaliumterm/credential"
+	"kaliumterm/i18n"
 	"kaliumterm/pty"
 	"kaliumterm/serial"
 	"kaliumterm/storage"
@@ -151,7 +153,7 @@ func (options sessionOptions) mainframeConfig(address string) (kalium3270.Config
 	}
 	if host.Model != "" {
 		if cfg.Model, err = strconv.Atoi(host.Model); err != nil {
-			return cfg, fmt.Errorf("unknown 3270 model %q", host.Model)
+			return cfg, fmt.Errorf(i18n.T("unknown 3270 model %q"), host.Model)
 		}
 	}
 	switch host.CodePage {
@@ -162,7 +164,7 @@ func (options sessionOptions) mainframeConfig(address string) (kalium3270.Config
 		cfg.CodePage = charmap.CodePage1140
 	default:
 		if cfg.CCSID, err = strconv.Atoi(host.CodePage); err != nil {
-			return cfg, fmt.Errorf("unknown 3270 code page %q", host.CodePage)
+			return cfg, fmt.Errorf(i18n.T("unknown 3270 code page %q"), host.CodePage)
 		}
 	}
 	if host.LUNames != "" {
@@ -192,7 +194,7 @@ func hostTLS(host storage.Host, use bool) (*tls.Config, error) {
 			}
 		}
 	default:
-		return nil, fmt.Errorf("unknown TLS version %q", host.TLSMin)
+		return nil, fmt.Errorf(i18n.T("unknown TLS version %q"), host.TLSMin)
 	}
 	return config, nil
 }
@@ -213,17 +215,17 @@ func (options sessionOptions) midrangeConfig(address string) (kalium5250.Config,
 	case "1":
 		cfg.Model = 1
 	default:
-		return cfg, fmt.Errorf("unknown 5250 model %q", host.Model)
+		return cfg, fmt.Errorf(i18n.T("unknown 5250 model %q"), host.Model)
 	}
 	if host.CodePage != "" {
 		if cfg.CCSID, err = strconv.Atoi(host.CodePage); err != nil {
-			return cfg, fmt.Errorf("unknown 5250 code page %q", host.CodePage)
+			return cfg, fmt.Errorf(i18n.T("unknown 5250 code page %q"), host.CodePage)
 		}
 	}
 	if host.PrinterFile != "" {
 		cfg.Printer = &kalium5250.PrinterConfig{Transform: host.PrinterTransform, Font: host.PrinterFont}
 	} else if slices.Contains(midrangeDBCS, host.CodePage) && cfg.Model != 0 {
-		return cfg, fmt.Errorf("code page %s is double-byte, which needs model 0 (24×80): change the host's model", host.CodePage)
+		return cfg, fmt.Errorf(i18n.T("code page %s is double-byte, which needs model 0 (24×80): change the host's model"), host.CodePage)
 	}
 	if host.AutoSignOn && cfg.Printer == nil {
 		cfg.SignOn, err = options.signOn()
@@ -240,17 +242,17 @@ func (options sessionOptions) signOn() (*kalium5250.SignOnConfig, error) {
 	case passwordUpper:
 		level = 0
 	default: // never guess: a wrong level counts as a failed sign-on
-		return nil, fmt.Errorf("unknown password level %q: change it in the host", host.PasswordLevel)
+		return nil, fmt.Errorf(i18n.T("unknown password level %q: change it in the host"), host.PasswordLevel)
 	}
 	var password string
 	if options.signOnUser != "" {
 		var err error
 		if password, err = credentialGet(options.signOnSecret); err != nil {
-			return nil, fmt.Errorf("automatic sign-on: read the saved password: %w", err)
+			return nil, fmt.Errorf(i18n.T("automatic sign-on: read the saved password: %w"), err)
 		}
 	}
 	if password == "" {
-		return nil, errors.New("automatic sign-on needs a user name and a saved password")
+		return nil, errors.New(i18n.T("automatic sign-on needs a user name and a saved password"))
 	}
 	return &kalium5250.SignOnConfig{User: options.signOnUser, Password: password, PasswordLevel: level,
 		Program: host.SignOnProgram, Menu: host.SignOnMenu, Library: host.SignOnLibrary}, nil
@@ -260,7 +262,7 @@ var credentialGet = credential.Get
 
 // errSignOn marks a failed automatic sign-on, which is never tried again by
 // itself: the host disables a user after a few bad passwords.
-var errSignOn = errors.New("automatic sign-on failed (not retried)")
+var errSignOn = i18n.Error("automatic sign-on failed (not retried)")
 
 // probe holds the arguments of `ssh -G` for the destination.
 func (options sessionOptions) probe() []string {
@@ -274,7 +276,7 @@ var destinationPattern = regexp.MustCompile(`^([[:alnum:]_][[:alnum:]_.\\+@-]*@)
 func (options sessionOptions) command() (string, []string, error) {
 	if options.Destination != "" {
 		if len(options.Destination) > 320 || !destinationPattern.MatchString(options.Destination) {
-			return "", nil, fmt.Errorf("enter an SSH host, config alias, or user@host")
+			return "", nil, errors.New(i18n.T("enter an SSH host, config alias, or user@host"))
 		}
 		return "ssh", openssh.Args(options.Destination, options.sshArgs, options.RuleID != "", options.hasCredentials()), nil
 	}
@@ -389,7 +391,7 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 	}
 	if len(w.sessions)+w.pending >= limit {
 		w.mu.Unlock()
-		return sessionInfo{}, fmt.Errorf("session limit reached")
+		return sessionInfo{}, errors.New(i18n.T("session limit reached"))
 	}
 	w.pending++
 	w.mu.Unlock()
@@ -409,7 +411,7 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 		title = options.Address
 	}
 	if title == "" {
-		title = "Local shell"
+		title = "Local shell" // stored in the session log
 	}
 	s := &session{info: sessionInfo{ID: id, Title: title, Latin1: options.latin1, SkipCloseConfirm: options.skipCloseConfirm}, cancel: cancel, local: options.Protocol == "" && options.Destination == "", reconnect: request, done: make(chan struct{})}
 	s.info.Interactive = options.Protocol == "telnet" || ((options.Protocol == "3270" || options.Protocol == "5250") && options.mainframe.PrinterFile == "") || options.Protocol == "serial" || (options.Destination != "" && options.RuleID == "")
@@ -555,10 +557,10 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 			s.mu.Unlock()
 			w.setForwardEnded(options.RuleID, reason)
 		}
-		result := "Closed"
+		result := i18n.K("Closed")
 		if err != nil && ctx.Err() == nil {
 			result = err.Error()
-			fmt.Fprintln(s, "\nConnection ended:", result)
+			fmt.Fprintln(s, i18n.T("\nConnection ended:"), result)
 		}
 		s.mu.Lock()
 		s.failure = err
@@ -619,9 +621,9 @@ func dialMainframe(ctx context.Context, cfg kalium3270.Config) (*kalium3270.Sess
 	mainframe, err := kalium3270.Dial(timed, cfg)
 	if err != nil && ctx.Err() == nil && errors.Is(timed.Err(), context.DeadlineExceeded) {
 		if cfg.StartTLS {
-			return nil, fmt.Errorf("no STARTTLS from %s after %s: clear Use STARTTLS if the host does not support it", cfg.Address, mainframeTimeout)
+			return nil, fmt.Errorf(i18n.T("no STARTTLS from %s after %s: clear Use STARTTLS if the host does not support it"), cfg.Address, mainframeTimeout)
 		}
-		return nil, fmt.Errorf("no TN3270 answer from %s after %s", cfg.Address, mainframeTimeout)
+		return nil, fmt.Errorf(i18n.T("no TN3270 answer from %s after %s"), cfg.Address, mainframeTimeout)
 	}
 	return mainframe, err
 }
@@ -633,9 +635,9 @@ func dialMidrange(ctx context.Context, cfg kalium5250.Config) (*kalium5250.Sessi
 	midrange, err := kalium5250.Dial(timed, cfg)
 	if err != nil && ctx.Err() == nil && errors.Is(timed.Err(), context.DeadlineExceeded) {
 		if cfg.StartTLS {
-			return nil, fmt.Errorf("no STARTTLS from %s after %s: clear Use STARTTLS if the host does not support it", cfg.Address, mainframeTimeout)
+			return nil, fmt.Errorf(i18n.T("no STARTTLS from %s after %s: clear Use STARTTLS if the host does not support it"), cfg.Address, mainframeTimeout)
 		}
-		return nil, fmt.Errorf("no TN5250 answer from %s after %s", cfg.Address, mainframeTimeout)
+		return nil, fmt.Errorf(i18n.T("no TN5250 answer from %s after %s"), cfg.Address, mainframeTimeout)
 	}
 	return midrange, err
 }
@@ -735,6 +737,15 @@ func adoptLegacyEnv() {
 	}
 }
 
+// loadLanguage loads the interface's language, with the user's own files
+// in dir/lang.
+func loadLanguage(dir, choice string) {
+	i18n.Load(filepath.Join(dir, "lang"), choice, mygo.App.PreferredLanguages())
+	if code := i18n.Current(); code == "es" || strings.HasPrefix(code, "es-") { // MyGo's own menus, as Copy and Paste
+		mygo.App.SetLanguages(code)
+	}
+}
+
 // Run starts KaliumTerm or handles a helper invocation.
 func Run(version string, icon []byte, license string) {
 	appVersion, appIcon, licenseText = version, icon, license
@@ -754,16 +765,17 @@ func Run(version string, icon []byte, license string) {
 	go removeStaleUpdates()
 	store, err := storage.OpenStore(os.Getenv("KALIUMTERM_DATA"))
 	if err != nil {
-		reportStartupError("KaliumTerm could not open its saved data", err)
+		reportStartupError(i18n.T("KaliumTerm could not open its saved data"), err)
 		log.Fatal(err)
 	}
 	if err := keepLog(store.Dir()); err != nil {
 		log.Print(err)
 	}
 	credential.PlainDir = store.Dir()
+	loadLanguage(store.Dir(), store.Snapshot().Settings.Language)
 	w := &workspace{ctx: ctx, sessions: make(map[string]*session), store: store}
 	if err := runNative(w, func() { stop(); w.waitSessions(5 * time.Second) }); err != nil {
-		console.ShowFatalError("KaliumTerm could not start", err.Error())
+		console.ShowFatalError(i18n.T("KaliumTerm could not start"), err.Error())
 		log.Fatal(err)
 	}
 }

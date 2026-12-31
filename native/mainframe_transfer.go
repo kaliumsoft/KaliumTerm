@@ -14,6 +14,8 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"kaliumterm/i18n"
 )
 
 // The segments of the dialog's direction.
@@ -64,7 +66,7 @@ func runTransfer(ctx context.Context, start func(context.Context, kalium3270.Tra
 			return "", err
 		}
 		if !info.Mode().IsRegular() {
-			return "", errors.New("This is not a regular file")
+			return "", errors.New(i18n.T("This is not a regular file"))
 		}
 		if file, err = os.Open(local); err != nil {
 			return "", err
@@ -121,7 +123,7 @@ func runTransfer(ctx context.Context, start func(context.Context, kalium3270.Tra
 
 // pickTransferOpen shows the system's open dialog, and blocks.
 func pickTransferOpen(parent *mygo.Window) (string, error) {
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: parent, Title: "File to upload"})
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: parent, Title: i18n.T("File to upload")})
 	if err != nil || len(paths) == 0 {
 		return "", err
 	}
@@ -130,16 +132,16 @@ func pickTransferOpen(parent *mygo.Window) (string, error) {
 
 // pickTransferSave shows the system's save dialog, and blocks.
 func pickTransferSave(parent *mygo.Window) (string, error) {
-	return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: parent, Title: "Save download as"})
+	return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: parent, Title: i18n.T("Save download as")})
 }
 
 // transferBlocked is why t cannot start a transfer, or empty.
 func transferBlocked(t *tab) string {
 	if t.closed.Get() {
-		return "The session has ended; reconnect to transfer files"
+		return i18n.T("The session has ended; reconnect to transfer files")
 	}
 	if x := t.transfer.Get(); x != nil && x.busy.Get() {
-		return "A transfer is already running in this session"
+		return i18n.T("A transfer is already running in this session")
 	}
 	return ""
 }
@@ -173,13 +175,13 @@ func (a *nativeApp) chooseTransferFile(f *transferForm) {
 
 func (a *nativeApp) transferDialog() {
 	ui.DialogFor(a.transferring, func(f *transferForm, panel ui.Element) {
-		panel.Label("IND$FILE transfer").Style(s.Width(460), s.Gap(12))
-		ui.Text("IND$FILE transfer").Style(titleStyle)
-		ui.Text("The session must be at an unlocked IND$FILE command prompt (TSO READY).").Style(mutedText)
-		ui.Segmented(f.direction, "Download", "Upload").Label("Direction")
-		ui.TextInput(f.hostFile).Placeholder("Host file name").Label("Host file name")
-		ui.Segmented(f.host, transferHosts...).Label("Host type")
-		ui.Checkbox(f.text, "Text (translate characters and line ends)").Label("Text")
+		panel.Label(i18n.T("IND$FILE transfer")).Style(s.Width(460), s.Gap(12))
+		ui.Text(i18n.T("IND$FILE transfer")).Style(titleStyle)
+		ui.Text(i18n.T("The session must be at an unlocked IND$FILE command prompt (TSO READY).")).Style(mutedText)
+		ui.Segmented(f.direction, i18n.T("Download"), i18n.T("Upload")).Label(i18n.T("Direction"))
+		ui.TextInput(f.hostFile).Placeholder(i18n.T("Host file name")).Label(i18n.T("Host file name"))
+		ui.Segmented(f.host, transferHosts...).Label(i18n.T("Host type"))
+		ui.Checkbox(f.text, i18n.T("Text (translate characters and line ends)")).Label(i18n.T("Text"))
 		upload := func() bool { return f.direction.Get() == transferUpload }
 		path := func() string {
 			if upload() {
@@ -187,31 +189,31 @@ func (a *nativeApp) transferDialog() {
 			}
 			return f.downloadTo.Get()
 		}
-		ui.Show(upload, func() { ui.Checkbox(f.appendToHost, "Append to the host file").Label("Append") })
+		ui.Show(upload, func() { ui.Checkbox(f.appendToHost, i18n.T("Append to the host file")).Label(i18n.T("Append")) })
 		ui.Row().Style(s.Gap(8)).Children(func() {
-			ui.Button("Choose file…").Disabled(f.saving).Tooltip(func() string {
+			ui.Button(i18n.T("Choose file…")).Disabled(f.saving).Tooltip(func() string {
 				if f.saving.Get() {
-					return "The file dialog is open"
+					return i18n.T("The file dialog is open")
 				}
-				return "Choose the local file"
+				return i18n.T("Choose the local file")
 			}).OnClick(func() { a.chooseTransferFile(f) })
-			ui.Text(func() string { return cmp.Or(path(), "No local file chosen") }).
+			ui.Text(func() string { return cmp.Or(path(), i18n.T("No local file chosen")) }).
 				Style(smallMuted, s.Grow(1), s.MinWidth(0), s.BreakAll(true))
 		})
 		ui.Row().Style(buttonRow).Children(func() {
-			ui.Button("Cancel").OnClick(func() { a.transferring.Set(nil) })
+			ui.Button(i18n.T("Cancel")).OnClick(func() { a.transferring.Set(nil) })
 			reason := func() string {
 				switch blocked := transferBlocked(f.t); {
 				case blocked != "":
 					return blocked
 				case strings.TrimSpace(f.hostFile.Get()) == "":
-					return "Enter the host file name"
+					return i18n.T("Enter the host file name")
 				case path() == "":
-					return "Choose a local file"
+					return i18n.T("Choose a local file")
 				}
 				return ""
 			}
-			ui.PrimaryButton("Start").Label("Start transfer").Tooltip(func() string { return cmp.Or(reason(), "Start the transfer") }).
+			ui.PrimaryButton(i18n.T("Start")).Label(i18n.T("Start transfer")).Tooltip(func() string { return cmp.Or(reason(), i18n.T("Start the transfer")) }).
 				Disabled(func() bool { return reason() != "" }).OnClick(func() { a.confirmTransfer(f) })
 		})
 	})
@@ -230,8 +232,8 @@ func (a *nativeApp) confirmTransfer(f *transferForm) {
 	a.transferring.Set(nil)
 	run := func() { a.runMainframeTransfer(f.t, cfg, upload, local) }
 	if upload && !cfg.Append {
-		a.ask(&confirmRequest{title: "Replace host data?", ok: "Upload and replace", destructive: true,
-			message: "Uploading " + filepath.Base(local) + " replaces " + cfg.HostFile + " on the host if it exists.", onOK: run})
+		a.ask(&confirmRequest{title: i18n.T("Replace host data?"), ok: i18n.T("Upload and replace"), destructive: true,
+			message: i18n.T("Uploading %s replaces %s on the host if it exists.", filepath.Base(local), cfg.HostFile), onOK: run})
 		return
 	}
 	run()
@@ -243,11 +245,11 @@ func (a *nativeApp) runMainframeTransfer(t *tab, cfg kalium3270.TransferConfig, 
 		return
 	}
 	ctx, cancel := context.WithCancel(a.w.ctx)
-	verb := "Download"
+	starting, complete, canceled, failed := i18n.K("Downloading %s…"), i18n.K("Download of %s complete"), i18n.K("Download canceled"), i18n.K("Download failed: %s")
 	if upload {
-		verb = "Upload"
+		starting, complete, canceled, failed = i18n.K("Uploading %s…"), i18n.K("Upload of %s complete"), i18n.K("Upload canceled"), i18n.K("Upload failed: %s")
 	}
-	x := &mainframeTransfer{status: ui.NewSignal(verb + "ing " + plainText(cfg.HostFile) + "…"), busy: ui.NewSignal(true),
+	x := &mainframeTransfer{status: ui.NewSignal(i18n.T(starting, plainText(cfg.HostFile))), busy: ui.NewSignal(true),
 		progress: ui.NewSignal(transferProgress{}), cancel: cancel}
 	t.transfer.Set(x)
 	go func() {
@@ -264,14 +266,14 @@ func (a *nativeApp) runMainframeTransfer(t *tab, cfg kalium3270.TransferConfig, 
 		a.update(func() {
 			x.busy.Set(false)
 			x.progress.Set(last) // throttled may have dropped it
-			status := verb + " of " + cfg.HostFile + " complete"
+			status := i18n.T(complete, cfg.HostFile)
 			if errors.Is(err, context.Canceled) {
-				status = verb + " canceled"
+				status = i18n.T(canceled)
 			} else if err != nil {
-				status = verb + " failed: " + err.Error()
+				status = i18n.T(failed, err.Error())
 			}
 			if partial != "" {
-				status += ". Partial data is in " + partial
+				status += i18n.T(". Partial data is in %s", partial)
 			}
 			x.status.Set(plainText(status))
 		})
@@ -288,18 +290,18 @@ func (a *nativeApp) transferBar(t *tab) {
 		ui.Row().Style(toolbarStyle, s.Padding(6), s.Gap(8), s.NoShrink(true)).Children(func() {
 			ui.Text(x.status).Role(ui.RoleStatus).Style(s.Grow(1), s.MinWidth(0), s.BreakAll(true))
 			ui.Show(func() bool { return x.progress.Get().Bytes > 0 }, func() {
-				ui.Text(func() string { return fileSize(x.progress.Get().Bytes) + " transferred" }).Style(smallMuted)
+				ui.Text(func() string { return i18n.T("%s transferred", fileSize(x.progress.Get().Bytes)) }).Style(smallMuted)
 			})
 			ui.Show(func() bool { return x.busy.Get() && x.progress.Get().Size > 0 }, func() {
 				ui.ProgressBar(func() float64 {
 					p := x.progress.Get()
 					return min(float64(p.Bytes)/float64(max(p.Size, 1)), 1)
-				}).Label("Transfer progress").Style(s.Width(100))
+				}).Label(i18n.T("Transfer progress")).Style(s.Width(100))
 			})
 			ui.Show(x.busy, func() {
-				ui.Button("Cancel").Label("Cancel transfer").OnClick(x.cancel)
+				ui.Button(i18n.T("Cancel")).Label(i18n.T("Cancel transfer")).OnClick(x.cancel)
 			}, func() {
-				ui.Button("Dismiss").Label("Dismiss transfer").OnClick(func() { t.transfer.Set(nil) })
+				ui.Button(i18n.T("Dismiss")).Label(i18n.T("Dismiss transfer")).OnClick(func() { t.transfer.Set(nil) })
 			})
 		})
 	})

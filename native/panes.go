@@ -9,6 +9,8 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"kaliumterm/i18n"
 )
 
 // paneNode is a node of a group of tabs shown together: a pane showing the
@@ -457,11 +459,11 @@ func layoutMenuIcon(lines ...image.Rectangle) *mygo.MenuIcon {
 
 // layoutButton is the header's Layout button, drawn as the window is split.
 func (a *nativeApp) layoutButton() {
-	ui.ButtonBase().Label("Layout").Tooltip(func() string {
+	ui.ButtonBase().Label(i18n.T("Layout")).Tooltip(func() string {
 		if tree := a.shownTree(); tree != nil {
-			return fmt.Sprintf("Split and layout (%d panes)", tree.count())
+			return i18n.N("Split and layout (%d pane)", "Split and layout (%d panes)", tree.count())
 		}
-		return "Split and layout"
+		return i18n.T("Split and layout")
 	}).Style(iconButton).Menu(func(m *ui.Menu) {
 		if t := a.target(); t != nil {
 			a.layoutItems(m, t)

@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"kaliumterm/credential"
+	"kaliumterm/i18n"
 	"kaliumterm/putty"
 	"kaliumterm/storage"
 )
@@ -141,13 +142,13 @@ func termiusReadRecords(path string) (termiusRecords, error) {
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		return nil, errors.New("Termius import source is unavailable")
+		return nil, errors.New(i18n.T("Termius import source is unavailable"))
 	}
 	if info.IsDir() {
 		return termiusReadIndexedDB(path)
 	}
 	if !info.Mode().IsRegular() || info.Size() > maxTermiusImportFile {
-		return nil, errors.New("Termius records file is unavailable or too large")
+		return nil, errors.New(i18n.T("Termius records file is unavailable or too large"))
 	}
 	file, err := os.Open(path)
 	if err != nil {
@@ -183,7 +184,7 @@ func importTermiusWithKey(store *storage.Store, path string, includeSecrets bool
 	library := termiusIndexRecords(records)
 	if len(library.records["hosts"])+len(library.records["ssh_identities"])+len(library.records["snippets"])+
 		len(library.records["known_hosts"])+len(library.records["keys"]) == 0 {
-		return 0, errors.New("Termius records file has no supported entries")
+		return 0, errors.New(i18n.T("Termius records file has no supported entries"))
 	}
 	return importTermiusLibrary(store, library, includeSecrets)
 }
@@ -204,7 +205,7 @@ type termiusImport struct {
 }
 
 // errBadTermiusKey is a key that cannot be read; the import goes on without it.
-var errBadTermiusKey = errors.New("invalid private key")
+var errBadTermiusKey = i18n.Error("invalid private key")
 
 func importTermiusLibrary(store *storage.Store, library termiusLibrary, includeSecrets bool) (int, error) {
 	work := termiusImport{

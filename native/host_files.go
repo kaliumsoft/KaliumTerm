@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	kalium3270 "github.com/kaliumsoft/Kalium3270"
@@ -16,6 +15,8 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"kaliumterm/i18n"
 )
 
 // hostFiles is the files screen of a TSO session: this computer on the left,
@@ -52,7 +53,7 @@ func (a *nativeApp) openHostFiles(t *tab) *hostFiles {
 	}
 	v := &filesWindow{a: a, alive: true, title: t.title.Peek(), cancel: func() {},
 		prompt: ui.NewSignal[*filePrompt](nil), answer: ui.NewSignal(""), busy: ui.NewSignal(false)}
-	v.left = &filePane{v: v, label: "This computer", files: localFiles{}, path: ui.NewSignal(""),
+	v.left = &filePane{v: v, label: i18n.T("This computer"), files: localFiles{}, path: ui.NewSignal(""),
 		rows: ui.NewSignalFunc([]sftpEntry(nil), nil), order: ui.NewSignal(ui.SortOrder{Column: "Name"}),
 		cursor: ui.NewSignal(""), marks: ui.NewSet[string](), status: ui.NewSignal("")}
 	v.active = ui.NewSignal(v.left)
@@ -64,7 +65,7 @@ func (a *nativeApp) openHostFiles(t *tab) *hostFiles {
 	}
 	v.frame = newWindowFrame(func() *mygo.Window { return v.window })
 	v.window = mygo.NewWindow(framed(mygo.WindowOptions{
-		Title: "Host files · " + v.title, Width: 1100, Height: 700, MinWidth: 640, MinHeight: 360,
+		Title: i18n.T("Host files · %s", v.title), Width: 1100, Height: 700, MinWidth: 640, MinHeight: 360,
 		Content: ui.View(h.view),
 	}))
 	v.frame.track(v.window)
@@ -88,9 +89,9 @@ func (h *hostFiles) closed() {
 func (h *hostFiles) blocked() string {
 	switch {
 	case h.v.busy.Get():
-		return "Wait for the running operation, or cancel it"
+		return i18n.T("Wait for the running operation, or cancel it")
 	case h.t.s.input != h.mf:
-		return "The session was reconnected; close this window and open Host files again"
+		return i18n.T("The session was reconnected; close this window and open Host files again")
 	}
 	return transferBlocked(h.t)
 }
@@ -103,7 +104,7 @@ func (h *hostFiles) run(what string, op func(ctx context.Context, x *mainframeTr
 	}
 	v, a, t := h.v, h.t.app, h.t
 	ctx, cancel := context.WithCancel(a.w.ctx)
-	x := &mainframeTransfer{status: ui.NewSignal(plainText(what) + "… Typing in the terminal tab is not sent to the host."),
+	x := &mainframeTransfer{status: ui.NewSignal(i18n.T("%s… Typing in the terminal tab is not sent to the host.", plainText(what))),
 		busy: ui.NewSignal(true), progress: ui.NewSignal(transferProgress{}), cancel: cancel}
 	t.s.inputMu.Lock() // lets input being written finish
 	h.mf.busy.Store(true)
@@ -118,9 +119,9 @@ func (h *hostFiles) run(what string, op func(ctx context.Context, x *mainframeTr
 			h.mf.busy.Store(false)
 			x.busy.Set(false)
 			if errors.Is(err, context.Canceled) {
-				message = strings.TrimSpace(message + " " + what + " canceled; see the terminal")
+				message = strings.TrimSpace(i18n.T("%s %s canceled; see the terminal", message, what))
 			} else if err != nil {
-				message = strings.TrimSpace(message + " " + what + " failed: " + err.Error())
+				message = strings.TrimSpace(i18n.T("%s %s failed: %s", message, what, err.Error()))
 			}
 			x.status.Set(plainText(message))
 			if message == "" && t.transfer.Peek() == x {
@@ -152,7 +153,7 @@ func (h *hostFiles) show() {
 func (h *hostFiles) list(prefix, note string) {
 	prefix = strings.TrimSuffix(strings.ToUpper(strings.TrimSpace(prefix)), ".")
 	var names []string
-	h.run("Listing "+prefix, func(ctx context.Context, _ *mainframeTransfer) (string, error) {
+	h.run(i18n.T("Listing %s", prefix), func(ctx context.Context, _ *mainframeTransfer) (string, error) {
 		var err error
 		names, err = tsoDatasets(ctx, h.mf.host, prefix)
 		return note, err
@@ -178,11 +179,11 @@ func (h *hostFiles) enter(dataset, note string) {
 		return
 	}
 	var d tsoDataset
-	h.run("Listing "+dataset, func(ctx context.Context, _ *mainframeTransfer) (string, error) {
+	h.run(i18n.T("Listing %s", dataset), func(ctx context.Context, _ *mainframeTransfer) (string, error) {
 		var err error
 		d, err = tsoMembers(ctx, h.mf.host, dataset)
 		if err == nil && d.Sequential {
-			return dataset + " is a sequential dataset: it has no members.", nil
+			return i18n.T("%s is a sequential dataset: it has no members.", dataset), nil
 		}
 		return note, err
 	}, func(err error) {
@@ -243,12 +244,12 @@ func (h *hostFiles) say(title, message string) {
 
 // transfer moves a file with IND$FILE, then refreshes the side that changed.
 func (h *hostFiles) transfer(name, local string, upload bool) {
-	verb := "Download"
+	title, complete := i18n.K("Download of %s"), i18n.K("Download of %s complete.")
 	if upload {
-		verb = "Upload"
+		title, complete = i18n.K("Upload of %s"), i18n.K("Upload of %s complete.")
 	}
 	cfg := kalium3270.TransferConfig{HostFile: "'" + name + "'", Host: "tso", Text: h.text.Peek()}
-	h.run(verb+" of "+name, func(ctx context.Context, x *mainframeTransfer) (string, error) {
+	h.run(i18n.T(title, name), func(ctx context.Context, x *mainframeTransfer) (string, error) {
 		if err := tsoBlank(ctx, h.mf.host); err != nil {
 			return "", err
 		}
@@ -272,12 +273,12 @@ func (h *hostFiles) transfer(name, local string, upload bool) {
 		}, cfg, upload, local, func(p transferProgress) { last = p; report(p) })
 		h.t.app.update(func() { x.progress.Set(last) })
 		if partial != "" {
-			return "Partial data is in " + partial + ".", err
+			return i18n.T("Partial data is in %s.", partial), err
 		}
 		if err != nil {
 			return "", err
 		}
-		message := verb + " of " + name + " complete."
+		message := i18n.T(complete, name)
 		// Leave the session at READY for the next command.
 		if _, err := tsoPages(ctx, h.mf.host, sent); err != nil {
 			message += " " + errUnrecognized.Error() + "."
@@ -291,7 +292,7 @@ func (h *hostFiles) transfer(name, local string, upload bool) {
 		dataset, member, _ := parseHostName(name)
 		delete(h.cache, dataset)
 		if err == nil && (member != "" && h.open.Peek() == dataset || member == "" && h.open.Peek() == "") {
-			h.refresh(verb + " of " + name + " complete.")
+			h.refresh(i18n.T(complete, name))
 		} else {
 			h.show()
 		}
@@ -304,10 +305,10 @@ func (h *hostFiles) download() {
 	if name == "" || dir == "" {
 		return
 	}
-	h.v.ask(&filePrompt{title: "Download " + name, message: "Local file name in " + plainText(dir), asks: true, name: h.cursor.Peek(),
-		buttons: []fileButton{{label: "Download", run: func(file string) {
+	h.v.ask(&filePrompt{title: i18n.T("Download %s", name), message: i18n.T("Local file name in %s", plainText(dir)), asks: true, name: h.cursor.Peek(),
+		buttons: []fileButton{{label: i18n.T("Download"), run: func(file string) {
 			if !validLocalName(file) {
-				h.say("Download", "Enter a single file name")
+				h.say(i18n.T("Download"), i18n.T("Enter a single file name"))
 				return
 			}
 			local := filepath.Join(dir, file)
@@ -316,12 +317,12 @@ func (h *hostFiles) download() {
 			case errors.Is(err, fs.ErrNotExist):
 				h.transfer(name, local, false)
 			case err != nil:
-				h.say("Download", err.Error())
+				h.say(i18n.T("Download"), err.Error())
 			case info.IsDir():
-				h.say("Download", "A folder has this name")
+				h.say(i18n.T("Download"), i18n.T("A folder has this name"))
 			default:
-				h.v.ask(&filePrompt{title: "Replace local file?", message: plainText(local) + " already exists. Downloading " + name + " replaces it.",
-					buttons: []fileButton{{label: "Replace", danger: true, run: func(string) { h.transfer(name, local, false) }}}})
+				h.v.ask(&filePrompt{title: i18n.T("Replace local file?"), message: i18n.T("%s already exists. Downloading %s replaces it.", plainText(local), name),
+					buttons: []fileButton{{label: i18n.T("Replace"), danger: true, run: func(string) { h.transfer(name, local, false) }}}})
 			}
 		}}}})
 }
@@ -337,11 +338,11 @@ func (h *hostFiles) upload() {
 	} else if h.listed != "" {
 		suggested = h.listed + "." + suggested
 	}
-	h.v.ask(&filePrompt{title: "Upload " + plainText(filepath.Base(local)), message: "Host dataset, or dataset(member)", asks: true, name: suggested,
-		buttons: []fileButton{{label: "Upload", run: func(typed string) {
+	h.v.ask(&filePrompt{title: i18n.T("Upload %s", plainText(filepath.Base(local))), message: i18n.T("Host dataset, or dataset(member)"), asks: true, name: suggested,
+		buttons: []fileButton{{label: i18n.T("Upload"), run: func(typed string) {
 			dataset, member, err := parseHostName(typed)
 			if err != nil {
-				h.say("Upload", err.Error())
+				h.say(i18n.T("Upload"), err.Error())
 				return
 			}
 			h.checkUpload(local, dataset, member)
@@ -355,7 +356,7 @@ func (h *hostFiles) checkUpload(local, dataset, member string) {
 	if member != "" {
 		name += "(" + member + ")"
 	}
-	h.run("Checking "+name, func(ctx context.Context, _ *mainframeTransfer) (string, error) {
+	h.run(i18n.T("Checking %s", name), func(ctx context.Context, _ *mainframeTransfer) (string, error) {
 		d, err := tsoMembers(ctx, h.mf.host, dataset)
 		switch {
 		case member == "" && err != nil && strings.Contains(err.Error(), "NOT IN CATALOG"):
@@ -363,7 +364,7 @@ func (h *hostFiles) checkUpload(local, dataset, member string) {
 		case err != nil:
 			return "", err
 		case member != "" && d.Sequential:
-			return "", errors.New(dataset + " is a sequential dataset: it has no members")
+			return "", errors.New(i18n.T("%s is a sequential dataset: it has no members", dataset))
 		}
 		exists = member == "" || slices.Contains(d.Members, member)
 		return "", nil
@@ -373,8 +374,8 @@ func (h *hostFiles) checkUpload(local, dataset, member string) {
 		case !exists:
 			h.transfer(name, local, true)
 		default:
-			h.v.ask(&filePrompt{title: "Replace host data?", message: name + " already exists. Uploading " + plainText(filepath.Base(local)) + " replaces it.",
-				buttons: []fileButton{{label: "Upload and replace", danger: true, run: func(string) { h.transfer(name, local, true) }}}})
+			h.v.ask(&filePrompt{title: i18n.T("Replace host data?"), message: i18n.T("%s already exists. Uploading %s replaces it.", name, plainText(filepath.Base(local))),
+				buttons: []fileButton{{label: i18n.T("Upload and replace"), danger: true, run: func(string) { h.transfer(name, local, true) }}}})
 		}
 	})
 }
@@ -384,13 +385,13 @@ func (h *hostFiles) delete() {
 	if name == "" {
 		return
 	}
-	message := "Delete " + name + " from the host? This cannot be undone."
+	message := i18n.T("Delete %s from the host? This cannot be undone.", name)
 	if h.open.Peek() == "" {
-		message = "Delete the dataset " + name + " from the host, with all its members? This cannot be undone."
+		message = i18n.T("Delete the dataset %s from the host, with all its members? This cannot be undone.", name)
 	}
-	h.v.ask(&filePrompt{title: "Delete", message: message, buttons: []fileButton{{label: "Delete", danger: true, run: func(string) {
+	h.v.ask(&filePrompt{title: i18n.T("Delete"), message: message, buttons: []fileButton{{label: i18n.T("Delete"), danger: true, run: func(string) {
 		var lines []string
-		h.run("Delete of "+name, func(ctx context.Context, _ *mainframeTransfer) (string, error) {
+		h.run(i18n.T("Delete of %s", name), func(ctx context.Context, _ *mainframeTransfer) (string, error) {
 			var err error
 			lines, err = tsoDelete(ctx, h.mf.host, name)
 			return "", err
@@ -401,7 +402,7 @@ func (h *hostFiles) delete() {
 				h.show()
 				return
 			}
-			h.refresh(cmp.Or(strings.Join(strings.Fields(strings.Join(lines, " ")), " "), "Delete of "+name+" complete."))
+			h.refresh(cmp.Or(strings.Join(strings.Fields(strings.Join(lines, " ")), " "), i18n.T("Delete of %s complete.", name)))
 		})
 	}}}})
 }
@@ -418,9 +419,9 @@ func (h *hostFiles) view() {
 	v.a.applyChrome(v.c)
 	ui.Column().Style(fillStyle, s.Background(s.Palette.Background)).Children(func() {
 		if v.frame != nil {
-			v.frame.titleBar(func() { ui.Text("Host files · " + v.title).Style(paneTitle) })
+			v.frame.titleBar(func() { ui.Text(i18n.T("Host files · %s", v.title)).Style(paneTitle) })
 		}
-		ui.Text("Log on in the terminal tab and leave it at TSO READY. This screen types TSO commands into that session.").
+		ui.Text(i18n.T("Log on in the terminal tab and leave it at TSO READY. This screen types TSO commands into that session.")).
 			Style(mutedText, s.Padding(8, 8, 0, 8))
 		ui.Box().Style(workspaceStyle).Children(func() {
 			ui.Row().Style(fillStyle, s.Gap(8), s.Align(s.Stretch)).Children(func() {
@@ -439,10 +440,10 @@ func (h *hostFiles) localPane() {
 	p := h.v.left
 	ui.Column().Label(p.label).Style(filesPaneStyle, s.Grow(1), s.Basis(0)).Children(func() {
 		ui.Text(p.label).Style(paneTitle, s.Grow(0))
-		ui.TextInput(p.path).OnSubmit(func() { p.browse(strings.TrimSpace(p.path.Peek()), "") }).Label("Folder on " + p.label)
-		table := ui.Table(p.rows, func(e sftpEntry) string { return e.Name }, fileColumns, p.cell).
+		ui.TextInput(p.path).OnSubmit(func() { p.browse(strings.TrimSpace(p.path.Peek()), "") }).Label(i18n.T("Folder on %s", p.label))
+		table := ui.Table(p.rows, func(e sftpEntry) string { return e.Name }, translatedColumns(fileColumns), p.cell).
 			Sort(p.order).Select(p.cursor).OnActivate(p.open).RowHeight(26).
-			RowLabel(func(e sftpEntry) string { return e.Name }).Label("Files on "+p.label).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
+			RowLabel(func(e sftpEntry) string { return e.Name }).Label(i18n.T("Files on %s", p.label)).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
 		table.OnKey(func(k ui.KeyEvent) bool {
 			if k.Mods == 0 && k.Key == ui.KeyBackspace {
 				p.up()
@@ -458,17 +459,17 @@ func (h *hostFiles) localPane() {
 }
 
 func (h *hostFiles) hostPane() {
-	ui.Column().Label("Host").Style(filesPaneStyle, s.Grow(1), s.Basis(0)).Children(func() {
-		ui.Text(func() string { return cmp.Or(h.open.Get(), "Host datasets") }).Style(paneTitle, s.Grow(0))
-		ui.TextInput(h.prefix).Placeholder("Dataset prefix, such as your user ID; Enter lists").
-			OnSubmit(func() { h.list(h.prefix.Peek(), "") }).Label("Dataset prefix")
-		table := ui.Table(h.rows, func(name string) string { return name }, []ui.TableColumn{{Title: "Name", MinWidth: 120}},
+	ui.Column().Label(i18n.T("Host")).Style(filesPaneStyle, s.Grow(1), s.Basis(0)).Children(func() {
+		ui.Text(func() string { return cmp.Or(h.open.Get(), i18n.T("Host datasets")) }).Style(paneTitle, s.Grow(0))
+		ui.TextInput(h.prefix).Placeholder(i18n.T("Dataset prefix, such as your user ID; Enter lists")).
+			OnSubmit(func() { h.list(h.prefix.Peek(), "") }).Label(i18n.T("Dataset prefix"))
+		table := ui.Table(h.rows, func(name string) string { return name }, []ui.TableColumn{{Title: i18n.T("Name"), MinWidth: 120}},
 			func(name string, _ int) { ui.Text(name).Style(s.SingleLine(true)) }).
 			Select(h.cursor).RowHeight(26).OnActivate(func(name string) {
 			if h.open.Peek() == "" {
 				h.enter(name, "")
 			}
-		}).RowLabel(func(name string) string { return name }).Label("Host datasets and members").
+		}).RowLabel(func(name string) string { return name }).Label(i18n.T("Host datasets and members")).
 			Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
 		table.OnKey(func(k ui.KeyEvent) bool {
 			if k.Mods == 0 && k.Key == ui.KeyBackspace {
@@ -479,61 +480,52 @@ func (h *hostFiles) hostPane() {
 		})
 		table.Rows.SelectionColor(s.Palette.SurfacePressed)
 		ui.Text(func() string {
-			what := "datasets"
 			if h.open.Get() != "" {
-				what = "members"
+				return i18n.N("%d member", "%d members", len(h.rows.Get()))
 			}
-			return plural(len(h.rows.Get()), what)
+			return i18n.N("%d dataset", "%d datasets", len(h.rows.Get()))
 		}).Role(ui.RoleStatus).Style(smallMuted)
 	})
-}
-
-// plural counts what, a plural noun ending in s.
-func plural(n int, what string) string {
-	if n == 1 {
-		what = strings.TrimSuffix(what, "s")
-	}
-	return strconv.Itoa(n) + " " + what
 }
 
 func (h *hostFiles) actions() {
 	ui.Row().Style(toolbarStyle, s.Padding(0, 8, 8, 8)).Children(func() {
 		onHost := func() string {
 			if h.selected() == "" {
-				return "Select a dataset or member on the host side"
+				return i18n.T("Select a dataset or member on the host side")
 			}
 			return ""
 		}
-		hostButton("Open", "Show the members of the dataset", func() string {
+		hostButton(i18n.T("Open"), i18n.T("Show the members of the dataset"), func() string {
 			switch {
 			case h.open.Get() != "":
-				return "Members cannot be opened"
+				return i18n.T("Members cannot be opened")
 			case h.cursor.Get() == "":
-				return "Select a dataset on the host side"
+				return i18n.T("Select a dataset on the host side")
 			}
 			return h.blocked()
 		}, func() { h.enter(h.cursor.Peek(), "") })
-		hostButton("Up", "Back to the datasets", func() string {
+		hostButton(i18n.T("Up"), i18n.T("Back to the datasets"), func() string {
 			if h.open.Get() == "" {
-				return "The datasets are shown already"
+				return i18n.T("The datasets are shown already")
 			}
 			return ""
 		}, h.up)
-		hostButton("Refresh", "Ask the host again", func() string {
+		hostButton(i18n.T("Refresh"), i18n.T("Ask the host again"), func() string {
 			h.rows.Get()
 			if h.listed == "" && h.open.Get() == "" {
-				return "Enter a dataset prefix and press Enter first"
+				return i18n.T("Enter a dataset prefix and press Enter first")
 			}
 			return h.blocked()
 		}, func() { h.refresh("") })
-		hostButton("Download", "Copy the host file to this computer", func() string { return cmp.Or(h.blocked(), onHost()) }, h.download)
-		hostButton("Upload", "Copy the local file to the host", func() string {
+		hostButton(i18n.T("Download"), i18n.T("Copy the host file to this computer"), func() string { return cmp.Or(h.blocked(), onHost()) }, h.download)
+		hostButton(i18n.T("Upload"), i18n.T("Copy the local file to the host"), func() string {
 			if h.localFile() == "" {
-				return "Select a file on this computer"
+				return i18n.T("Select a file on this computer")
 			}
 			return h.blocked()
 		}, h.upload)
-		hostButton("Delete", "Delete from the host", func() string { return cmp.Or(h.blocked(), onHost()) }, h.delete)
-		ui.Checkbox(h.text, "Text (translate characters and line ends)").Label("Text")
+		hostButton(i18n.T("Delete"), i18n.T("Delete from the host"), func() string { return cmp.Or(h.blocked(), onHost()) }, h.delete)
+		ui.Checkbox(h.text, i18n.T("Text (translate characters and line ends)")).Label(i18n.T("Text"))
 	})
 }

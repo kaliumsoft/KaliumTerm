@@ -7,6 +7,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
+
+	"kaliumterm/i18n"
 )
 
 // windowGroup is what the program's windows share. Each is a nativeApp with
@@ -95,12 +97,12 @@ func (a *nativeApp) closeBlocked() bool {
 	if !running && !a.downloading() && len(offers) == 0 {
 		return false
 	}
-	ask := &confirmRequest{title: "Close this window?", ok: "Close window", destructive: running}
+	ask := &confirmRequest{title: i18n.T("Close this window?"), ok: i18n.T("Close window"), destructive: running}
 	if running {
-		ask.message = "Sessions are still running. Closing the window ends them."
+		ask.message = i18n.T("Sessions are still running. Closing the window ends them.")
 	}
 	if a.downloading() {
-		ask.message = "Files are downloading. Closing this window stops them and ends its sessions."
+		ask.message = i18n.T("Files are downloading. Closing this window stops them and ends its sessions.")
 		ask.destructive = true
 	}
 	save := a.folderCheck(ask, offers)
@@ -303,7 +305,7 @@ func (a *nativeApp) name() string {
 	if t := a.tab(a.active.Peek()); t != nil {
 		return t.title.Peek()
 	}
-	return "Empty window"
+	return i18n.T("Empty window")
 }
 
 // tabFormat marks a dragged tab. Other programs take nothing from it.

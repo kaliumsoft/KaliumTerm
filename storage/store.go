@@ -18,6 +18,7 @@ import (
 	"sync"
 	"unicode"
 
+	"kaliumterm/i18n"
 	"kaliumterm/privatefile"
 )
 
@@ -137,7 +138,7 @@ func (h *Host) UnmarshalJSON(raw []byte) error {
 		return err
 	}
 	if host.SSHEngine != "" && host.SSHEngine != "openssh" && host.SSHEngine != "builtin" {
-		return fmt.Errorf("unknown SSH engine %q. Choose openssh or builtin", host.SSHEngine)
+		return fmt.Errorf(i18n.T("unknown SSH engine %q. Choose openssh or builtin"), host.SSHEngine)
 	}
 	if host.ID == "" {
 		host.ID = NewRecordID()
@@ -248,6 +249,8 @@ type Settings struct {
 	// DownloadFolder is where a clicked file path downloads to; "" is the
 	// system's Downloads folder.
 	DownloadFolder string `json:"download_folder"`
+	// Language is the code of the interface's language; "" is the system's.
+	Language string `json:"language,omitempty"`
 }
 
 func DefaultSettings() Settings {
@@ -388,7 +391,7 @@ func moveLegacyStoreDir(dir string) error {
 			if _, statErr := os.Lstat(dir); statErr == nil {
 				return nil // another KaliumTerm process moved it first
 			}
-			return fmt.Errorf("move saved data from %s to %s (close %s, then start KaliumTerm again): %w", legacy, dir, old.app, err)
+			return fmt.Errorf(i18n.T("move saved data from %s to %s (close %s, then start KaliumTerm again): %w"), legacy, dir, old.app, err)
 		}
 		return nil
 	}
@@ -447,11 +450,11 @@ func (s *Store) reload() error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("read saved data at %s: %w", path, err)
+		return fmt.Errorf(i18n.T("read saved data at %s: %w"), path, err)
 	}
 	disk, err := os.ReadFile(path)
 	if err != nil {
-		return fmt.Errorf("read saved data at %s: %w", path, err)
+		return fmt.Errorf(i18n.T("read saved data at %s: %w"), path, err)
 	}
 	if s.raw != nil && bytes.Equal(disk, s.raw) {
 		s.seen = info
@@ -459,7 +462,7 @@ func (s *Store) reload() error {
 	}
 	fresh := DefaultData()
 	if err := json.Unmarshal(disk, &fresh); err != nil {
-		return fmt.Errorf("read saved data at %s: %w", path, err)
+		return fmt.Errorf(i18n.T("read saved data at %s: %w"), path, err)
 	}
 	s.data, s.raw, s.seen = fresh, disk, info
 	return nil
@@ -502,7 +505,7 @@ func (s *Store) withWriteLock(fn func() error) error {
 	}
 	defer lock.Close()
 	if err := lockFile(lock); err != nil {
-		return fmt.Errorf("lock saved data: %w", err)
+		return fmt.Errorf(i18n.T("lock saved data: %w"), err)
 	}
 	return fn()
 }
@@ -517,11 +520,11 @@ func (s *Store) update(edit func(*Data) error) error {
 	}
 	raw, err := json.MarshalIndent(next, "", "  ")
 	if err != nil {
-		return fmt.Errorf("serialize saved data: %w", err)
+		return fmt.Errorf(i18n.T("serialize saved data: %w"), err)
 	}
 	path := filepath.Join(s.dir, "data.json")
 	if err := ReplacePrivateFile(path, raw); err != nil {
-		return fmt.Errorf("save data: %w", err)
+		return fmt.Errorf(i18n.T("save data: %w"), err)
 	}
 	s.data, s.raw, s.seen = next, raw, nil
 	if info, err := os.Stat(path); err == nil {
@@ -543,10 +546,10 @@ func (s *Store) Host(id string) (Host, bool) {
 
 func (s *Store) KeyPath(id string) (string, error) {
 	if len(id) != 32 {
-		return "", errors.New("invalid key ID")
+		return "", errors.New(i18n.T("invalid key ID"))
 	}
 	if _, err := hex.DecodeString(id); err != nil {
-		return "", errors.New("invalid key ID")
+		return "", errors.New(i18n.T("invalid key ID"))
 	}
 	return filepath.Join(s.dir, "keys", id), nil
 }
@@ -579,7 +582,7 @@ func (s *Store) ReplaceKey(id string, raw []byte, public string) error {
 					}
 					return nil
 				}
-				return errors.New("key not found")
+				return errors.New(i18n.T("key not found"))
 			})
 		})
 	})
@@ -590,7 +593,7 @@ func replaceKeyFile(path string, raw []byte, save func(bool) error) error {
 	err := os.Link(path, backup)
 	replacing := err == nil
 	if !replacing && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("back up private key: %w", err)
+		return fmt.Errorf(i18n.T("back up private key: %w"), err)
 	}
 	err = ReplacePrivateFile(path, raw)
 	if err == nil {
@@ -599,14 +602,14 @@ func replaceKeyFile(path string, raw []byte, save func(bool) error) error {
 				return errors.Join(err, os.Remove(path))
 			}
 			if restore := os.Rename(backup, path); restore != nil {
-				return errors.Join(err, fmt.Errorf("restore failed, previous key kept at %s: %w", backup, restore))
+				return errors.Join(err, fmt.Errorf(i18n.T("restore failed, previous key kept at %s: %w"), backup, restore))
 			}
 			return err
 		}
 	}
 	if replacing {
 		if cleanup := os.Remove(backup); cleanup != nil {
-			return errors.Join(err, fmt.Errorf("remove private key backup: %w", cleanup))
+			return errors.Join(err, fmt.Errorf(i18n.T("remove private key backup: %w"), cleanup))
 		}
 	}
 	return err
@@ -796,7 +799,7 @@ func sshPatternsMatch(patterns []string, alias string) bool {
 func ParseConnectionPort(value string) (uint16, error) {
 	port, err := strconv.ParseUint(value, 10, 16)
 	if err != nil || port == 0 {
-		return 0, errors.New("port must be between 1 and 65535")
+		return 0, errors.New(i18n.T("port must be between 1 and 65535"))
 	}
 	return uint16(port), nil
 }

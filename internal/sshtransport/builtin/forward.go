@@ -11,6 +11,8 @@ import (
 	"time"
 
 	tr "kaliumterm/internal/sshtransport"
+
+	"kaliumterm/i18n"
 )
 
 type forward struct {
@@ -63,7 +65,7 @@ func (b Backend) Forward(parent context.Context, o tr.Options, out io.Writer) (t
 		go keepalive(client, o.Keepalive)
 	}
 	f := &forward{cancel: cancel, done: make(chan error, 1)}
-	b.state("Connected")
+	b.state(i18n.K("Connected"))
 	fmt.Fprintf(out, "Listening on %s (Ctrl+C to stop)\r\n", rule.Bind)
 	go func() {
 		defer cancel()

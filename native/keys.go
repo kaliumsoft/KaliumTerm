@@ -7,10 +7,11 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
-	"fmt"
+	"errors"
 	"math/big"
 	"strings"
 
+	"kaliumterm/i18n"
 	"kaliumterm/putty"
 	"kaliumterm/storage"
 )
@@ -26,7 +27,7 @@ func sshPositiveInteger(number *big.Int) []byte {
 func generateKey(algorithm, label string) (storage.KeyEntry, []byte, error) {
 	label = strings.TrimSpace(strings.NewReplacer("\r", " ", "\n", " ").Replace(label))
 	if label == "" {
-		return storage.KeyEntry{}, nil, fmt.Errorf("enter a key label")
+		return storage.KeyEntry{}, nil, errors.New(i18n.T("enter a key label"))
 	}
 	result := storage.KeyEntry{ID: storage.NewRecordID(), Label: label, Kind: algorithm}
 	var public, private []byte
@@ -57,7 +58,7 @@ func generateKey(algorithm, label string) (storage.KeyEntry, []byte, error) {
 		private = pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: der})
 		result.Public = "ssh-rsa "
 	default:
-		return storage.KeyEntry{}, nil, fmt.Errorf("choose Ed25519 or RSA")
+		return storage.KeyEntry{}, nil, errors.New(i18n.T("choose Ed25519 or RSA"))
 	}
 	result.Public += base64.StdEncoding.EncodeToString(public) + " " + label
 	return result, private, nil

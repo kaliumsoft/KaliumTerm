@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"kaliumterm/i18n"
 )
 
 var plainNumber = regexp.MustCompile(`^-?(\d+(\.\d*)?|\.\d+)$`)
@@ -87,13 +89,13 @@ const (
 // which are never formulas, and marked to stay text when edited.
 func tableXLSX(t *ibmiTable) ([]byte, error) {
 	if len(t.names) > 16_384 {
-		return nil, errors.New("too many fields for an Excel sheet")
+		return nil, errors.New(i18n.T("too many fields for an Excel sheet"))
 	}
 	var sheet bytes.Buffer
 	sheet.WriteString(xmlHead + `<worksheet xmlns="` + sheetNS + `"><sheetData>`)
 	text := func(s string) error {
 		if utf8.RuneCountInString(s) > 32_767 {
-			return errors.New("a value is too long for an Excel cell; save as CSV")
+			return errors.New(i18n.T("a value is too long for an Excel cell; save as CSV"))
 		}
 		sheet.WriteString(`<c t="inlineStr" s="1"><is><t xml:space="preserve">`)
 		_ = xml.EscapeText(&sheet, []byte(s))

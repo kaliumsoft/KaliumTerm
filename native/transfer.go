@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"kaliumterm/i18n"
 )
 
 // Unix file types in sftpEntry.Mode.
@@ -120,7 +122,7 @@ func (f *fileSession) parent(dir string) string     { return path.Dir(dir) }
 // validateFilename accepts a single file or folder name.
 func validateFilename(name string) error {
 	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00") {
-		return fmt.Errorf("Enter a single file or folder name")
+		return errors.New(i18n.T("Enter a single file or folder name"))
 	}
 	return nil
 }
@@ -139,12 +141,12 @@ func renameEntry(files fileSystem, dir, name, next string) error {
 		return err
 	}
 	if local && !validLocalName(next) {
-		return fmt.Errorf("%q cannot be used as a name here", next)
+		return fmt.Errorf(i18n.T("%q cannot be used as a name here"), next)
 	}
 	// On Windows and macOS a change of case alone finds the file itself.
 	caseOnly := local && runtime.GOOS != "linux" && strings.EqualFold(name, next)
 	if _, err := files.lstat(files.join(dir, next)); err == nil && !caseOnly {
-		return fmt.Errorf("%s already exists", next)
+		return fmt.Errorf(i18n.T("%s already exists"), next)
 	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
@@ -153,10 +155,10 @@ func renameEntry(files fileSystem, dir, name, next string) error {
 
 type transferKind string
 
-const (
-	transferCopy   transferKind = "Copying"
-	transferMove   transferKind = "Moving"
-	transferDelete transferKind = "Deleting"
+var (
+	transferCopy   = transferKind(i18n.K("Copying"))
+	transferMove   = transferKind(i18n.K("Moving"))
+	transferDelete = transferKind(i18n.K("Deleting"))
 )
 
 // conflictAnswer is what to do about a file that exists; all keeps the
@@ -228,7 +230,7 @@ func (j *transferJob) process(ctx context.Context, items []sftpEntry, from, to s
 				}
 			}
 			if depth >= maxTransferDepth {
-				return false, fmt.Errorf("%s: folders are nested too deeply", n.path)
+				return false, fmt.Errorf(i18n.T("%s: folders are nested too deeply"), n.path)
 			}
 			_, entries, err := j.from.list(n.path)
 			if err != nil {
@@ -291,7 +293,7 @@ func (j *transferJob) checkFolders(from, to string) error {
 		return err
 	}
 	if statErr == nil {
-		return fmt.Errorf("%s and %s are the same folder", from, to)
+		return fmt.Errorf(i18n.T("%s and %s are the same folder"), from, to)
 	}
 	if !errors.Is(statErr, fs.ErrNotExist) {
 		return statErr
@@ -312,7 +314,7 @@ func (j *transferJob) copy(ctx context.Context, n *transferNode, dir string, chi
 		return false, nil
 	}
 	if _, local := j.to.(localFiles); local && !validLocalName(n.Name) {
-		return false, fmt.Errorf("%q cannot be used as a name here", n.Name)
+		return false, fmt.Errorf(i18n.T("%q cannot be used as a name here"), n.Name)
 	}
 	target := j.to.join(dir, n.Name)
 	old, err := j.to.lstat(target)
@@ -321,7 +323,7 @@ func (j *transferJob) copy(ctx context.Context, n *transferNode, dir string, chi
 		return false, fmt.Errorf("%s: %w", target, err)
 	}
 	if exists && (old.IsDir != n.IsDir || !old.IsDir && !old.isFile()) {
-		return false, fmt.Errorf("%s already exists and is not the same kind of item", target)
+		return false, fmt.Errorf(i18n.T("%s already exists and is not the same kind of item"), target)
 	}
 	if n.IsDir {
 		if exists && j.kind == transferMove {
@@ -345,18 +347,18 @@ func (j *transferJob) copy(ctx context.Context, n *transferNode, dir string, chi
 			return false, fmt.Errorf("%s: %w", n.path, err)
 		}
 		if now.Size != n.Size || now.Modified != n.Modified {
-			return false, fmt.Errorf("%s changed while it was copied, so it was not deleted", n.path)
+			return false, fmt.Errorf(i18n.T("%s changed while it was copied, so it was not deleted"), n.path)
 		}
 		got, err := j.to.lstat(target)
 		if err != nil {
-			return false, fmt.Errorf("the copy of %s could not be checked, so it was not deleted: %w", n.path, err)
+			return false, fmt.Errorf(i18n.T("the copy of %s could not be checked, so it was not deleted: %w"), n.path, err)
 		}
 		if !got.isFile() || got.Size != now.Size {
-			return false, fmt.Errorf("the copy of %s is not the same size, so it was not deleted", n.path)
+			return false, fmt.Errorf(i18n.T("the copy of %s is not the same size, so it was not deleted"), n.path)
 		}
 	}
 	if err := j.from.remove(n.path, n.IsDir); err != nil {
-		return false, fmt.Errorf("copied, but could not delete %s: %w", n.path, err)
+		return false, fmt.Errorf(i18n.T("copied, but could not delete %s: %w"), n.path, err)
 	}
 	return true, nil
 }

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log"
 	"unicode/utf8"
+
+	"kaliumterm/i18n"
 )
 
 // The app was called KryoTerm, then KyroTerm, and credentials saved then use
@@ -18,9 +20,9 @@ var legacyCredentialServices = []string{"kyroterm", "kryoterm"}
 // readCredential and writeCredential are replaced in tests.
 var readCredential, writeCredential = readNativeCredential, writeNativeCredential
 
-var errCredentialNotFound = errors.New("saved credential not found")
-var errCredentialUnavailable = errors.New("native credential storage requires Windows, Linux with Secret Service, or a macOS build with cgo")
-var ErrTermiusKeyUnavailable = errors.New("the Termius local key is unavailable in the system keychain")
+var errCredentialNotFound = i18n.Error("saved credential not found")
+var errCredentialUnavailable = i18n.Error("native credential storage requires Windows, Linux with Secret Service, or a macOS build with cgo")
+var ErrTermiusKeyUnavailable = i18n.Error("the Termius local key is unavailable in the system keychain")
 
 func validCredentialID(id string) bool {
 	if len(id) == 0 || len(id) > 256 {
@@ -37,7 +39,7 @@ func validCredentialID(id string) bool {
 
 func Get(id string) (string, error) {
 	if !validCredentialID(id) {
-		return "", errors.New("invalid credential ID")
+		return "", errors.New(i18n.T("invalid credential ID"))
 	}
 	// A keyring save deletes the plain text entry, so one that is there is newer.
 	if plain, ok, err := readPlain(id); ok || err != nil {
@@ -68,7 +70,7 @@ func moveLegacyCredential(id string) (string, error) {
 			return current, err
 		}
 		if err := writeCredential(credentialService, id, value); err != nil {
-			return "", fmt.Errorf("move saved credential to KaliumTerm: %w", err)
+			return "", fmt.Errorf(i18n.T("move saved credential to KaliumTerm: %w"), err)
 		}
 		// The new entry now shadows the old one, and Set clears it later.
 		if err := writeCredential(legacy, id, ""); err != nil {
@@ -84,10 +86,10 @@ func moveLegacyCredential(id string) (string, error) {
 // without a password tool the value goes in plain text in PlainDir.
 func Set(id, value string) error {
 	if !validCredentialID(id) {
-		return errors.New("invalid credential ID")
+		return errors.New(i18n.T("invalid credential ID"))
 	}
 	if !utf8.ValidString(value) {
-		return errors.New("credential must be valid UTF-8")
+		return errors.New(i18n.T("credential must be valid UTF-8"))
 	}
 	// A removal drops the plain text copy even if the keyring then fails.
 	if value == "" {
@@ -105,7 +107,7 @@ func Set(id, value string) error {
 	if value != "" {
 		// A plain text entry left behind would win over the one just saved.
 		if err := writePlain(id, ""); err != nil {
-			failed = fmt.Errorf("remove the old plain text credential: %w", err)
+			failed = fmt.Errorf(i18n.T("remove the old plain text credential: %w"), err)
 		}
 	}
 	// The old entries are superseded. After a removal they must go too, or one
@@ -113,7 +115,7 @@ func Set(id, value string) error {
 	for _, legacy := range legacyCredentialServices {
 		if err := writeCredential(legacy, id, ""); err != nil {
 			if value == "" {
-				failed = errors.Join(failed, fmt.Errorf("remove saved credential under the old name: %w", err))
+				failed = errors.Join(failed, fmt.Errorf(i18n.T("remove saved credential under the old name: %w"), err))
 				continue
 			}
 			log.Printf("remove credential %s under the old name: %v", id, err)

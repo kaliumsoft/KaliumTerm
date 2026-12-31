@@ -2,8 +2,12 @@
 
 package credential
 
-import "fmt"
+import (
+	"fmt"
+
+	"kaliumterm/i18n"
+)
 
 func ReadTermiusLocalKey() ([]byte, error) {
-	return nil, fmt.Errorf("%w (macOS requires a build with cgo)", ErrTermiusKeyUnavailable)
+	return nil, fmt.Errorf(i18n.T("%w (macOS requires a build with cgo)"), ErrTermiusKeyUnavailable)
 }

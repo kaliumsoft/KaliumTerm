@@ -6,13 +6,15 @@ import (
 	"io"
 	"sync"
 	"unicode/utf8"
+
+	"kaliumterm/i18n"
 )
 
 // connBacklog bounds the output a sessionConn holds for a reader that does
 // not keep up; older output is then dropped, as the session's buffer does.
 const connBacklog = 4 << 20
 
-const discardedNotice = "[Earlier output was discarded]\r\n"
+var discardedNotice = i18n.K("[Earlier output was discarded]\r\n")
 
 // sessionConn connects a terminal view to a session: Read returns the
 // session's output as it arrives (after the output buffered when it was
@@ -54,7 +56,7 @@ func (s *session) attach() *sessionConn {
 	output := s.output
 	c.mu.Lock()
 	if s.offset > 0 {
-		c.pending = append(c.pending, discardedNotice...)
+		c.pending = append(c.pending, i18n.T(discardedNotice)...)
 		// The buffer then starts wherever the session dropped output.
 		output = safeCut(output)
 	}
@@ -83,7 +85,7 @@ func (c *sessionConn) push(data []byte) {
 		all := append(c.pending, shown...)
 		// Drop down to half, so the next writes append instead of copying again.
 		kept := safeCut(all[len(all)-connBacklog/2:])
-		c.pending = append([]byte("\r\n"+discardedNotice), kept...)
+		c.pending = append([]byte("\r\n"+i18n.T(discardedNotice)), kept...)
 	} else {
 		c.pending = append(c.pending, shown...)
 	}
@@ -216,7 +218,7 @@ func (c *sessionConn) Write(p []byte) (int, error) {
 // gives it; the session's pseudo-terminal takes rows first.
 func (c *sessionConn) Resize(cols, rows int) error {
 	if cols <= 0 || rows <= 0 || cols > 0xffff || rows > 0xffff {
-		return fmt.Errorf("invalid terminal size %dx%d", cols, rows)
+		return fmt.Errorf(i18n.T("invalid terminal size %dx%d"), cols, rows)
 	}
 	if !c.interactive {
 		return nil

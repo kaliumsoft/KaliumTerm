@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"kaliumterm/credential"
+	"kaliumterm/i18n"
 	tr "kaliumterm/internal/sshtransport"
 	"kaliumterm/privatefile"
 	"kaliumterm/serial"
@@ -53,7 +55,7 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 	options.skipCloseConfirm = settings.SkipCloseConfirm
 	if options.RuleID != "" || options.HostID != "" {
 		if w.store == nil {
-			return fmt.Errorf("saved profiles are unavailable")
+			return errors.New(i18n.T("saved profiles are unavailable"))
 		}
 		data := w.store.Snapshot()
 		var rule *storage.Rule
@@ -65,11 +67,11 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 			}
 		}
 		if options.RuleID != "" && rule == nil {
-			return fmt.Errorf("forwarding rule not found")
+			return errors.New(i18n.T("forwarding rule not found"))
 		}
 		host, ok := w.store.Host(options.HostID)
 		if !ok {
-			return fmt.Errorf("saved host not found")
+			return errors.New(i18n.T("saved host not found"))
 		}
 		options.title = host.Label
 		options.Address = host.Address
@@ -86,7 +88,7 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 			options.Protocol = "ssh"
 		}
 		if rule != nil && options.Protocol != "ssh" {
-			return fmt.Errorf("forwarding requires an SSH host")
+			return errors.New(i18n.T("forwarding requires an SSH host"))
 		}
 		switch options.Protocol {
 		case storage.Protocol5250:
@@ -117,7 +119,7 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 			options.sshArgs = append(options.sshArgs, login.sshArgs...)
 			if host.JumpID != nil {
 				if *host.JumpID == "" {
-					return fmt.Errorf("missing SSH jump host")
+					return errors.New(i18n.T("missing SSH jump host"))
 				}
 				options.jumps, err = w.jumpChain(data, host, *host.JumpID)
 				if err != nil {
@@ -128,7 +130,7 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 			case "", "openssh":
 			case "builtin":
 				if strings.Contains(host.Address, "@") {
-					return fmt.Errorf("use a direct SSH address and separate username or select System OpenSSH")
+					return errors.New(i18n.T("use a direct SSH address and separate username or select System OpenSSH"))
 				}
 				options.nativeSSH, err = builtinOptions(*options)
 				if err != nil {
@@ -137,7 +139,7 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 				options.nativeSSH.Agent = host.SSHAgent
 				options.nativeSSH.Keepalive = time.Duration(min(settings.KeepaliveSecs, 3600)) * time.Second
 			default:
-				return fmt.Errorf("unknown SSH engine %q. Select System OpenSSH or Built-in SSH", host.SSHEngine)
+				return fmt.Errorf(i18n.T("unknown SSH engine %q. Select System OpenSSH or Built-in SSH"), host.SSHEngine)
 			}
 			if host.StartupSnippet != nil && rule == nil {
 				for _, snippet := range data.Snippets {
@@ -179,7 +181,7 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 		if options.Protocol == "ssh" && options.Destination == "" {
 			options.Destination = options.Address
 			if options.Destination == "" {
-				return fmt.Errorf("enter an SSH host")
+				return errors.New(i18n.T("enter an SSH host"))
 			}
 		}
 		user, address, _ := cutUser(options.Destination)
@@ -205,7 +207,7 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 			options.Port = 23
 		}
 		if options.Address == "" || strings.ContainsAny(options.Address, " \r\n\t") {
-			return fmt.Errorf("enter a Telnet hostname or IP address")
+			return errors.New(i18n.T("enter a Telnet hostname or IP address"))
 		}
 	case storage.Protocol3270:
 		options.latin1 = false
@@ -213,7 +215,7 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 			options.Port = storage.Default3270Port
 		}
 		if options.Address == "" || strings.ContainsAny(options.Address, " \r\n\t") {
-			return fmt.Errorf("enter a TN3270 hostname or IP address")
+			return errors.New(i18n.T("enter a TN3270 hostname or IP address"))
 		}
 	case storage.Protocol5250:
 		options.latin1 = false
@@ -221,7 +223,7 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 			options.Port = storage.Default5250Port
 		}
 		if options.Address == "" || strings.ContainsAny(options.Address, " \r\n\t") {
-			return fmt.Errorf("enter a TN5250 hostname or IP address")
+			return errors.New(i18n.T("enter a TN5250 hostname or IP address"))
 		}
 	case "serial":
 		if options.Baud == 0 {
@@ -231,12 +233,12 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 			options.Address = settings.Serial.Path
 		}
 		if options.Address == "" || options.Baud < 1 {
-			return fmt.Errorf("enter a serial device and baud rate")
+			return errors.New(i18n.T("enter a serial device and baud rate"))
 		}
 		options.serial = serial.Config{Device: options.Address, Baud: options.Baud, DataBits: int(settings.Serial.DataBits), StopBits: int(settings.Serial.StopBits), Parity: settings.Serial.Parity, Flow: settings.Serial.Flow}
 		options.latin1 = options.latin1 || settings.Serial.Latin1
 	default:
-		return fmt.Errorf("unknown connection protocol")
+		return errors.New(i18n.T("unknown connection protocol"))
 	}
 	return nil
 }
@@ -390,12 +392,12 @@ func (w *workspace) jumpChain(data storage.Data, origin storage.Host, id string)
 	var chain []sessionOptions
 	for id != "" {
 		if visited[id] || len(chain) >= 16 {
-			return nil, fmt.Errorf("invalid jump host chain")
+			return nil, errors.New(i18n.T("invalid jump host chain"))
 		}
 		visited[id] = true
 		host, ok := w.store.Host(id)
 		if !ok || host.Protocol != storage.ProtocolSSH {
-			return nil, fmt.Errorf("SSH jump host not found")
+			return nil, errors.New(i18n.T("SSH jump host not found"))
 		}
 		jump, err := w.sshLoginOptions(data, host)
 		if err != nil {
@@ -403,7 +405,7 @@ func (w *workspace) jumpChain(data storage.Data, origin storage.Host, id string)
 		}
 		if origin.SSHEngine == "builtin" {
 			if host.SSHEngine != "builtin" || strings.Contains(host.Address, "@") {
-				return nil, fmt.Errorf("select Built-in SSH and a direct address for jump host %s", host.Title())
+				return nil, fmt.Errorf(i18n.T("select Built-in SSH and a direct address for jump host %s"), host.Title())
 			}
 			jump.nativeSSH, err = builtinOptions(jump)
 			if err != nil {
@@ -412,7 +414,7 @@ func (w *workspace) jumpChain(data storage.Data, origin storage.Host, id string)
 			jump.nativeSSH.Agent = host.SSHAgent
 		}
 		if !destinationPattern.MatchString(jump.Destination) {
-			return nil, fmt.Errorf("invalid jump host address")
+			return nil, errors.New(i18n.T("invalid jump host address"))
 		}
 		if jump.Port != 0 {
 			jump.sshArgs = append(jump.sshArgs, "-o", fmt.Sprintf("Port=%d", jump.Port))
@@ -422,7 +424,7 @@ func (w *workspace) jumpChain(data storage.Data, origin storage.Host, id string)
 		if host.JumpID != nil {
 			id = *host.JumpID
 			if id == "" {
-				return nil, fmt.Errorf("missing SSH jump host")
+				return nil, errors.New(i18n.T("missing SSH jump host"))
 			}
 		}
 	}
@@ -480,7 +482,7 @@ func midrangeLogin(host storage.Host, identities []storage.Identity) (user, secr
 // is the 5250 one and is never offered to SSH.
 func (w *workspace) midrangeSSH(host storage.Host) (sessionOptions, error) {
 	if host.ForwardID != "" {
-		return sessionOptions{}, fmt.Errorf("this host is reached through a port forward: use Quick connect for its files")
+		return sessionOptions{}, errors.New(i18n.T("this host is reached through a port forward: use Quick connect for its files"))
 	}
 	login, err := w.sshLoginOptions(w.store.Snapshot(), host)
 	if err != nil {
@@ -512,7 +514,7 @@ func forwardRule(rule storage.Rule) (*tr.Forward, error) {
 		bind = "127.0.0.1"
 	}
 	if rule.BindPort == 0 || !validForwardHost(bind) {
-		return nil, fmt.Errorf("invalid forwarding bind address or port")
+		return nil, errors.New(i18n.T("invalid forwarding bind address or port"))
 	}
 	endpoint := net.JoinHostPort(bind, strconv.Itoa(int(rule.BindPort)))
 	f := &tr.Forward{Kind: strings.ToLower(string(rule.Kind)), Bind: endpoint}
@@ -522,12 +524,12 @@ func forwardRule(rule storage.Rule) (*tr.Forward, error) {
 	case "local", "remote":
 		dest := strings.Trim(rule.DestHost, "[]")
 		if !validForwardHost(dest) || rule.DestPort == 0 {
-			return nil, fmt.Errorf("invalid forwarding destination")
+			return nil, errors.New(i18n.T("invalid forwarding destination"))
 		}
 		f.Destination = net.JoinHostPort(dest, strconv.Itoa(int(rule.DestPort)))
 		return f, nil
 	default:
-		return nil, fmt.Errorf("unknown forwarding type")
+		return nil, errors.New(i18n.T("unknown forwarding type"))
 	}
 }
 
@@ -558,7 +560,7 @@ func saveRecord[T any](remove bool, id string, decode func(any) error, records *
 		}
 	}
 	if remove {
-		return fmt.Errorf("record not found")
+		return errors.New(i18n.T("record not found"))
 	}
 	*records = append(*records, value)
 	return nil

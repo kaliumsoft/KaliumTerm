@@ -6,6 +6,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"kaliumterm/i18n"
 	"kaliumterm/storage"
 )
 
@@ -20,7 +21,7 @@ func (a *nativeApp) osTile(hostID string, size float32) {
 	system, known := systemByID(a.home.systems.Peek()[hostID].OS)
 	tile := ui.Row().Role(ui.RoleImage).Style(s.Width(size), s.Height(size), s.Radius(size/4), s.Align(s.Center), s.Justify(s.Center))
 	if !known {
-		tile.Label("Unknown system").Style(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.TextMuted)).Children(func() {
+		tile.Label(i18n.T("Unknown system")).Style(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.TextMuted)).Children(func() {
 			ui.Icon(serverIcon).Style(s.Width(size*0.55), s.Height(size*0.55))
 		})
 		return
@@ -78,8 +79,8 @@ func (a *nativeApp) chooseSystem(hostID, system string) {
 // hostMenu is the menu of a host's card.
 func (a *nativeApp) hostMenu(host storage.Host) func(m *ui.Menu) {
 	return func(m *ui.Menu) {
-		m.Item("Connect").OnClick(func() { a.connectHost(host.ID) })
-		m.Item("Edit host").OnClick(func() {
+		m.Item(i18n.T("Connect")).OnClick(func() { a.connectHost(host.ID) })
+		m.Item(i18n.T("Edit host")).OnClick(func() {
 			for _, r := range records(a.data.Peek(), "hosts") {
 				if text(r["id"]) == host.ID {
 					a.editRecord("hosts", r)
@@ -94,8 +95,8 @@ func (a *nativeApp) hostMenu(host storage.Host) func(m *ui.Menu) {
 // iconMenu adds the Icon submenu, which chooses the system a host shows.
 func (a *nativeApp) iconMenu(m *ui.Menu, hostID string) {
 	current := a.home.systems.Peek()[hostID]
-	m.Submenu("Icon", func(m *ui.Menu) {
-		automatic := "Detect automatically"
+	m.Submenu(i18n.T("Icon"), func(m *ui.Menu) {
+		automatic := i18n.T("Detect automatically")
 		if system, ok := systemByID(current.OS); ok && !current.Chosen {
 			automatic += " (" + system.Label + ")"
 		}

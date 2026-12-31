@@ -10,6 +10,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 	tr "kaliumterm/internal/sshtransport"
+
+	"kaliumterm/i18n"
 )
 
 type terminal struct {
@@ -75,7 +77,7 @@ func (b Backend) Terminal(ctx context.Context, o tr.Options, out io.Writer) (tr.
 	if err != nil {
 		return nil, err
 	}
-	b.state("Opening terminal")
+	b.state(i18n.K("Opening terminal"))
 	timer := time.AfterFunc(cmp.Or(o.Timeout, 10*time.Second), func() { t.Close() })
 	defer timer.Stop()
 	s := t.session
@@ -87,7 +89,7 @@ func (b Backend) Terminal(ctx context.Context, o tr.Options, out io.Writer) (tr.
 		t.Close()
 		return nil, tr.Failure(tr.Unsupported, err)
 	}
-	b.state("Connected")
+	b.state(i18n.K("Connected"))
 	return t, nil
 }
 

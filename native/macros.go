@@ -15,6 +15,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"kaliumterm/i18n"
 	"kaliumterm/internal/vt5250"
 	"kaliumterm/storage"
 )
@@ -45,17 +46,17 @@ func (s tn5250Saved) macro(name string) int {
 
 func (s tn5250Saved) validate() error {
 	if len(s.Macros) > maxMacros {
-		return fmt.Errorf("there are more than %d macros", maxMacros)
+		return fmt.Errorf(i18n.T("there are more than %d macros"), maxMacros)
 	}
 	if !s.View.Valid() {
-		return errors.New("the decimal and grouping separators must differ")
+		return errors.New(i18n.T("the decimal and grouping separators must differ"))
 	}
 	if len(s.Keys) > maxKeyChanges {
-		return errors.New("there are too many key bindings")
+		return errors.New(i18n.T("there are too many key bindings"))
 	}
 	for key, binding := range s.Keys {
 		if binding != "" && !vt5250.KnownBinding(binding) {
-			return fmt.Errorf("key %q has an unknown action %q", key, binding)
+			return fmt.Errorf(i18n.T("key %q has an unknown action %q"), key, binding)
 		}
 	}
 	names := map[string]bool{}
@@ -64,11 +65,11 @@ func (s tn5250Saved) validate() error {
 			return err
 		}
 		if names[m.Name] {
-			return fmt.Errorf("a macro named %q already exists", m.Name)
+			return fmt.Errorf(i18n.T("a macro named %q already exists"), m.Name)
 		}
 		names[m.Name] = true
 		if len(m.Steps) > vt5250.MaxSteps || slices.ContainsFunc(m.Steps, func(s vt5250.Step) bool { return !s.Valid() }) {
-			return fmt.Errorf("macro %q has too many or unknown steps", m.Name)
+			return fmt.Errorf(i18n.T("macro %q has too many or unknown steps"), m.Name)
 		}
 	}
 	return nil
@@ -77,13 +78,13 @@ func (s tn5250Saved) validate() error {
 func checkMacroName(name string) error {
 	switch {
 	case name == "" || name != strings.TrimSpace(name):
-		return errors.New("enter a name")
+		return errors.New(i18n.T("enter a name"))
 	case utf8.RuneCountInString(name) > maxMacroName:
-		return fmt.Errorf("the name is longer than %d characters", maxMacroName)
+		return fmt.Errorf(i18n.T("the name is longer than %d characters"), maxMacroName)
 	case strings.ContainsFunc(name, unicode.IsControl):
-		return errors.New("the name has control characters")
+		return errors.New(i18n.T("the name has control characters"))
 	case name == noMacro:
-		return fmt.Errorf("%q cannot name a macro", noMacro)
+		return fmt.Errorf(i18n.T("%q cannot name a macro"), noMacro)
 	}
 	return nil
 }
@@ -99,7 +100,7 @@ type tn5250Cache struct {
 	err   error
 }
 
-var errNoStore = errors.New("saved profiles are unavailable")
+var errNoStore = i18n.Error("saved profiles are unavailable")
 
 // load reads the file again if it changed. The caller holds c.mu. An
 // unreadable file gives the defaults and the error.
@@ -134,7 +135,7 @@ func readTN5250(path string) (tn5250Saved, error) {
 	defer file.Close()
 	raw, err := io.ReadAll(io.LimitReader(file, maxTN5250File+1))
 	if err == nil && len(raw) > maxTN5250File {
-		err = errors.New("the file is too large")
+		err = errors.New(i18n.T("the file is too large"))
 	}
 	if err == nil {
 		err = json.Unmarshal(raw, &saved)
@@ -143,7 +144,7 @@ func readTN5250(path string) (tn5250Saved, error) {
 		err = saved.validate()
 	}
 	if err != nil {
-		return tn5250Saved{}, fmt.Errorf("5250 macros and keys in %s cannot be read; fix or move the file: %w", path, err)
+		return tn5250Saved{}, fmt.Errorf(i18n.T("5250 macros and keys in %s cannot be read; fix or move the file: %w"), path, err)
 	}
 	return saved, nil
 }
@@ -190,7 +191,7 @@ func (w *workspace) editTN5250(edit func(*tn5250Saved) error) error {
 		return err
 	}
 	if raw.Len() > maxTN5250File {
-		return errors.New("the macros are too large to save")
+		return errors.New(i18n.T("the macros are too large to save"))
 	}
 	if err := storage.ReplacePrivateFile(path, raw.Bytes()); err != nil {
 		return err
@@ -233,7 +234,7 @@ func (w *workspace) macroNames() []string {
 
 func (w *workspace) saveMacro(name string, steps []vt5250.Step) error {
 	if len(steps) == 0 {
-		return errors.New("nothing is recorded yet")
+		return errors.New(i18n.T("nothing is recorded yet"))
 	}
 	return w.editTN5250(func(s *tn5250Saved) error {
 		s.Macros = append(s.Macros, vt5250.Macro{Name: name, Steps: steps})
@@ -247,7 +248,7 @@ func (w *workspace) renameMacro(from, to string) error {
 	err := w.editTN5250(func(s *tn5250Saved) error {
 		i := s.macro(from)
 		if i < 0 {
-			return errors.New("the macro no longer exists")
+			return errors.New(i18n.T("the macro no longer exists"))
 		}
 		if to == "" {
 			s.Macros = slices.Delete(s.Macros, i, i+1)

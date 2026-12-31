@@ -13,6 +13,8 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"kaliumterm/i18n"
 )
 
 type linkDownload struct {
@@ -32,7 +34,7 @@ func (a *nativeApp) downloading() bool {
 
 func (a *nativeApp) startDownload(target fileTarget, title, name, cwd, folder string) {
 	d := &linkDownload{a: a, target: target, title: title, name: name, cwd: cwd, folder: folder,
-		status: ui.NewSignal("Connecting…"), busy: ui.NewSignal(true), progress: ui.NewSignal(transferProgress{})}
+		status: ui.NewSignal(i18n.T("Connecting…")), busy: ui.NewSignal(true), progress: ui.NewSignal(transferProgress{})}
 	a.downloads.Set(append(slices.Clone(a.downloads.Peek()), d))
 	d.start(nil)
 }
@@ -45,7 +47,7 @@ func (d *linkDownload) start(shared *fileSession) {
 	ctx, cancel := context.WithCancel(d.a.w.ctx)
 	d.cancel = cancel
 	d.busy.Set(true)
-	d.status.Set("Connecting…")
+	d.status.Set(i18n.T("Connecting…"))
 	d.progress.Set(transferProgress{})
 	d.path = ""
 	f := shared
@@ -86,10 +88,10 @@ func (d *linkDownload) start(shared *fileSession) {
 		}
 		var saved string
 		if err == nil && !entry.isFile() {
-			err = errors.New("This is not a regular file")
+			err = errors.New(i18n.T("This is not a regular file"))
 		}
 		if err == nil {
-			d.a.update(func() { d.status.Set("Downloading…") })
+			d.a.update(func() { d.status.Set(i18n.T("Downloading…")) })
 			report := throttled(func(p transferProgress) { d.a.update(func() { d.progress.Set(p) }) })
 			var received uint64
 			saved, err = downloadUnique(ctx, f, full, d.folder, entry.Name, func(n int) error {
@@ -102,14 +104,14 @@ func (d *linkDownload) start(shared *fileSession) {
 			d.busy.Set(false)
 			if err != nil {
 				if errors.Is(err, context.Canceled) {
-					d.status.Set("Download canceled")
+					d.status.Set(i18n.T("Download canceled"))
 				} else {
 					d.status.Set(plainText(err.Error()))
 				}
 				return
 			}
 			d.path = saved
-			d.status.Set("Downloaded " + plainText(filepath.Base(saved)))
+			d.status.Set(i18n.T("Downloaded %s", plainText(filepath.Base(saved))))
 		})
 	}()
 }
@@ -118,18 +120,18 @@ func (d *linkDownload) start(shared *fileSession) {
 func (d *linkDownload) waitForFiles() {
 	ctx, cancel := context.WithCancel(d.a.w.ctx)
 	d.cancel = cancel
-	d.status.Set("Waiting for the SFTP connection…")
+	d.status.Set(i18n.T("Waiting for the SFTP connection…"))
 	v := d.a.openFiles(d.target, d.title)
 	stop := context.AfterFunc(v.ctx, func() {
 		d.a.update(func() {
 			if ctx.Err() == nil {
 				cancel()
 				d.busy.Set(false)
-				d.status.Set("SFTP window closed")
+				d.status.Set(i18n.T("SFTP window closed"))
 			}
 		})
 	})
-	d.cancel = func() { cancel(); stop(); d.busy.Set(false); d.status.Set("Download canceled") }
+	d.cancel = func() { cancel(); stop(); d.busy.Set(false); d.status.Set(i18n.T("Download canceled")) }
 	v.whenListed(func() {
 		if ctx.Err() != nil {
 			return
@@ -143,7 +145,7 @@ func (d *linkDownload) waitForFiles() {
 // Publish with a hard link so even simultaneous downloads cannot replace an existing file.
 func downloadUnique(ctx context.Context, f *fileSession, remote, folder, name string, count func(int) error) (string, error) {
 	if !validLocalName(name) {
-		return "", fmt.Errorf("%q cannot be used as a name here", name)
+		return "", fmt.Errorf(i18n.T("%q cannot be used as a name here"), name)
 	}
 	temp, err := os.CreateTemp(folder, ".kaliumterm-download-*")
 	if err != nil {
@@ -222,15 +224,15 @@ func (a *nativeApp) downloadBar() {
 						return -1
 					}
 					return min(float64(p.Bytes)/float64(p.Size), 1)
-				}).Label("Download progress").Style(s.Width(100))
-				ui.Button("Cancel").OnClick(d.cancel)
+				}).Label(i18n.T("Download progress")).Style(s.Width(100))
+				ui.Button(i18n.T("Cancel")).OnClick(d.cancel)
 			}, func() {
 				if d.path != "" {
-					ui.Button("Show in folder").OnClick(func() { mygo.Shell.ShowItemInFolder(d.path) })
+					ui.Button(i18n.T("Show in folder")).OnClick(func() { mygo.Shell.ShowItemInFolder(d.path) })
 				} else {
-					ui.Button("Retry").OnClick(func() { d.start(nil) })
+					ui.Button(i18n.T("Retry")).OnClick(func() { d.start(nil) })
 				}
-				ui.Button("Dismiss").OnClick(d.dismiss)
+				ui.Button(i18n.T("Dismiss")).OnClick(d.dismiss)
 			})
 		})
 	})

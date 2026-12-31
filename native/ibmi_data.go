@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"kaliumterm/i18n"
 )
 
 const (
@@ -57,7 +59,7 @@ func memberRequest(source string) (ibmiRequest, error) {
 		member = "*FIRST"
 	}
 	if !ok || !ibmiName.MatchString(library) || !ibmiName.MatchString(file) || hasMember && !ibmiName.MatchString(member) {
-		return ibmiRequest{}, errors.New("enter LIBRARY/FILE or LIBRARY/FILE.MEMBER; each name has 1 to 10 letters, digits, _ $ # or @")
+		return ibmiRequest{}, errors.New(i18n.T("enter LIBRARY/FILE or LIBRARY/FILE.MEMBER; each name has 1 to 10 letters, digits, _ $ # or @"))
 	}
 	return ibmiRequest{from: library + "/" + file, member: member}, nil
 }
@@ -73,15 +75,15 @@ func queryRequest(text string) (ibmiRequest, error) {
 	fail := func(reason string) (ibmiRequest, error) { return ibmiRequest{}, errors.New(reason) }
 	text = strings.TrimSpace(strings.NewReplacer("\r", " ", "\n", " ", "\t", " ").Replace(text))
 	if len(text) > maxIBMiSQL {
-		return fail("the statement is too long")
+		return fail(i18n.T("the statement is too long"))
 	}
 	for _, r := range text {
 		if r < ' ' || r > '~' {
-			return fail("only printable ASCII can be sent; write other characters as UX'....'")
+			return fail(i18n.T("only printable ASCII can be sent; write other characters as UX'....'"))
 		}
 	}
 	if strings.Contains(strings.ToUpper(text), "QCMDEXC") {
-		return fail("QCMDEXC runs commands and cannot be used here")
+		return fail(i18n.T("QCMDEXC runs commands and cannot be used here"))
 	}
 	var quote byte
 	var bare strings.Builder // the statement without its quoted parts
@@ -98,10 +100,10 @@ func queryRequest(text string) (ibmiRequest, error) {
 			c = ' '
 			bare.WriteByte(c)
 		case c == '-' && strings.HasPrefix(text[i:], "--"), c == '/' && strings.HasPrefix(text[i:], "/*"):
-			return fail("comments cannot be used")
+			return fail(i18n.T("comments cannot be used"))
 		case c == ';':
 			if i != len(text)-1 {
-				return fail("only one statement can be run")
+				return fail(i18n.T("only one statement can be run"))
 			}
 			text = text[:i]
 		case c == '(':
@@ -109,7 +111,7 @@ func queryRequest(text string) (ibmiRequest, error) {
 			bare.WriteByte(c)
 		case c == ')':
 			if depth--; depth < 0 {
-				return fail("the parentheses do not match")
+				return fail(i18n.T("the parentheses do not match"))
 			}
 			bare.WriteByte(c)
 		default:
@@ -117,18 +119,18 @@ func queryRequest(text string) (ibmiRequest, error) {
 		}
 	}
 	if quote != 0 || depth != 0 {
-		return fail("a quote or parenthesis is not closed")
+		return fail(i18n.T("a quote or parenthesis is not closed"))
 	}
 	words := strings.FieldsFunc(strings.ToUpper(bare.String()), func(r rune) bool {
 		return !(r == '_' || r == '$' || r == '#' || r == '@' || unicode.IsLetter(r) || unicode.IsDigit(r))
 	})
 	if len(words) == 0 || words[0] != "SELECT" && words[0] != "WITH" {
-		return fail("enter a SELECT or WITH statement")
+		return fail(i18n.T("enter a SELECT or WITH statement"))
 	}
 	// FROM FINAL TABLE (INSERT …) and its relatives change data.
 	for _, word := range words {
 		if word == "INSERT" || word == "UPDATE" || word == "DELETE" || word == "MERGE" {
-			return fail(word + " cannot be used: only reading is allowed")
+			return fail(i18n.T("%s cannot be used: only reading is allowed", word))
 		}
 	}
 	return tempRequest("KTSQL", text), nil
@@ -149,10 +151,10 @@ func (w *limitedData) Write(p []byte) (int, error) {
 		return 0, err
 	}
 	if len(w.data)+len(p) > maxIBMiBytes {
-		return 0, fmt.Errorf("the result is larger than %s; select fewer records", fileSize(maxIBMiBytes))
+		return 0, fmt.Errorf(i18n.T("the result is larger than %s; select fewer records"), fileSize(maxIBMiBytes))
 	}
 	w.data = append(w.data, p...)
-	w.progress("Downloading… " + fileSize(uint64(len(w.data))))
+	w.progress(i18n.T("Downloading… %s", fileSize(uint64(len(w.data)))))
 	return len(p), nil
 }
 
@@ -160,14 +162,14 @@ func (w *limitedData) Write(p []byte) (int, error) {
 // and returns the table together with an error if that fails. ctx cancels by
 // closing the connection; the session stays, to clean up over another one.
 func (f *fileSession) ibmiFetch(ctx context.Context, r ibmiRequest, progress func(string)) (table *ibmiTable, err error) {
-	progress("Connecting…")
+	progress(i18n.T("Connecting…"))
 	c, err := f.ftpConnect()
 	if err != nil {
 		return nil, err
 	}
 	if !c.ibmi {
 		f.ftpDone(c)
-		return nil, errors.New("this server is not IBM i")
+		return nil, errors.New(i18n.T("this server is not IBM i"))
 	}
 	conn := c.conn
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
@@ -185,11 +187,11 @@ func (f *fileSession) ibmiFetch(ctx context.Context, r ibmiRequest, progress fun
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		progress(what + "…")
+		progress(i18n.T(what) + "…")
 		_, _, err := c.cmd(2, "RCMD "+format, args...)
 		var reply *textproto.Error
 		if errors.As(err, &reply) {
-			return fmt.Errorf("%s failed: %d %s", what, reply.Code, plainText(reply.Msg))
+			return fmt.Errorf(i18n.T("%s failed: %d %s"), i18n.T(what), reply.Code, plainText(reply.Msg))
 		}
 		return err
 	}
@@ -199,7 +201,7 @@ func (f *fileSession) ibmiFetch(ctx context.Context, r ibmiRequest, progress fun
 	_, _ = rand.Read(random)
 	dir := fmt.Sprintf("/tmp/kaliumterm-%x", random)
 	stream := dir + "/data.csv"
-	if err := command("Creating a temporary folder", "MKDIR DIR(%s) DTAAUT(*EXCLUDE) OBJAUT(*NONE)", clString(dir)); err != nil {
+	if err := command(i18n.K("Creating a temporary folder"), "MKDIR DIR(%s) DTAAUT(*EXCLUDE) OBJAUT(*NONE)", clString(dir)); err != nil {
 		return nil, err
 	}
 	created := false
@@ -217,7 +219,7 @@ func (f *fileSession) ibmiFetch(ctx context.Context, r ibmiRequest, progress fun
 		if c.broke {
 			again, failed := f.ftpConnect()
 			if failed != nil {
-				left = fmt.Errorf("%s may remain on the server: %w", dir, failed)
+				left = fmt.Errorf(i18n.T("%s may remain on the server: %w"), dir, failed)
 				return
 			}
 			defer f.ftpDone(again)
@@ -225,17 +227,17 @@ func (f *fileSession) ibmiFetch(ctx context.Context, r ibmiRequest, progress fun
 		}
 		_ = other.Remove(stream, false) // it may not have been made
 		if failed := other.Remove(dir, true); failed != nil {
-			left = fmt.Errorf("%s may remain on the server: %w", dir, failed)
+			left = fmt.Errorf(i18n.T("%s may remain on the server: %w"), dir, failed)
 		}
 	}()
 
 	if r.sql != "" {
-		if err := command("Running the query", "RUNSQL SQL(%s) COMMIT(*NONE)", clString(r.sql)); err != nil {
+		if err := command(i18n.K("Running the query"), "RUNSQL SQL(%s) COMMIT(*NONE)", clString(r.sql)); err != nil {
 			return nil, err
 		}
 		created = true
 	}
-	if err := command("Converting the data", "CPYTOIMPF FROMFILE(%s %s) TOSTMF(%s) MBROPT(*REPLACE) STMFCCSID(1208) RCDDLM(*CRLF) "+
+	if err := command(i18n.K("Converting the data"), "CPYTOIMPF FROMFILE(%s %s) TOSTMF(%s) MBROPT(*REPLACE) STMFCCSID(1208) RCDDLM(*CRLF) "+
 		`DTAFMT(*DLM) STRDLM('"') FLDDLM(',') DECPNT(*PERIOD) DATFMT(*ISO) TIMFMT(*ISO) RMVBLANK(*TRAILING) ADDCOLNAM(*SQL)`,
 		r.from, r.member, clString(stream)); err != nil {
 		return nil, err
@@ -261,7 +263,7 @@ func parseIBMiCSV(data string) (*ibmiTable, error) {
 			for data = data[1:]; ; {
 				i := strings.IndexByte(data, '"')
 				if i < 0 {
-					return nil, errors.New("the server's data ends inside a quoted field")
+					return nil, errors.New(i18n.T("the server's data ends inside a quoted field"))
 				}
 				text.WriteString(data[:i])
 				data = data[i+1:]
@@ -287,13 +289,13 @@ func parseIBMiCSV(data string) (*ibmiTable, error) {
 		}
 		if last {
 			if len(records) > maxIBMiRows {
-				return nil, fmt.Errorf("the result has more than %d records", maxIBMiRows)
+				return nil, fmt.Errorf(i18n.T("the result has more than %d records"), maxIBMiRows)
 			}
 			records, record = append(records, record), nil
 		}
 	}
 	if len(records) == 0 {
-		return nil, errors.New("the server returned no field names")
+		return nil, errors.New(i18n.T("the server returned no field names"))
 	}
 	t := &ibmiTable{rows: records[1:]}
 	for _, cell := range records[0] {
@@ -301,7 +303,7 @@ func parseIBMiCSV(data string) (*ibmiTable, error) {
 	}
 	for i, row := range t.rows {
 		if len(row) != len(t.names) {
-			return nil, fmt.Errorf("record %d has %d fields, not %d", i+1, len(row), len(t.names))
+			return nil, fmt.Errorf(i18n.T("record %d has %d fields, not %d"), i+1, len(row), len(t.names))
 		}
 	}
 	return t, nil
@@ -340,7 +342,7 @@ func spoolListRequest() ibmiRequest {
 // back safely, and counts those.
 func spoolEntries(t *ibmiTable) (entries []spoolEntry, skipped int, err error) {
 	if len(t.names) != 7 {
-		return nil, 0, errors.New("unexpected list of spooled files")
+		return nil, 0, errors.New(i18n.T("unexpected list of spooled files"))
 	}
 	for _, row := range t.rows {
 		number, err := strconv.Atoi(row[2].text)
@@ -361,7 +363,7 @@ func (e spoolEntry) valid() bool {
 
 func spoolTextRequest(e spoolEntry) (ibmiRequest, error) {
 	if !e.valid() {
-		return ibmiRequest{}, errors.New("this spooled file's name cannot be used")
+		return ibmiRequest{}, errors.New(i18n.T("this spooled file's name cannot be used"))
 	}
 	return tempRequest("KTSPD", fmt.Sprintf("SELECT ORDINAL_POSITION, SPOOLED_DATA FROM TABLE(SYSTOOLS.SPOOLED_FILE_DATA("+
 		"JOB_NAME => %s, SPOOLED_FILE_NAME => %s, SPOOLED_FILE_NUMBER => %d)) AS X", clString(e.job), clString(e.name), e.number)), nil
@@ -370,7 +372,7 @@ func spoolTextRequest(e spoolEntry) (ibmiRequest, error) {
 // spoolLines puts the text in order, with nothing but printable characters.
 func spoolLines(t *ibmiTable) ([]string, error) {
 	if len(t.names) != 2 {
-		return nil, errors.New("unexpected spooled file data")
+		return nil, errors.New(i18n.T("unexpected spooled file data"))
 	}
 	order := func(row []ibmiCell) int { n, _ := strconv.Atoi(row[0].text); return n }
 	slices.SortStableFunc(t.rows, func(a, b []ibmiCell) int { return order(a) - order(b) })

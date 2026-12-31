@@ -11,6 +11,8 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"kaliumterm/i18n"
 )
 
 const previewRows = 100
@@ -56,7 +58,7 @@ func (a *nativeApp) openIBMiData(target fileTarget, title string) *ibmiData {
 	}
 	v.frame = newWindowFrame(func() *mygo.Window { return v.window })
 	v.window = mygo.NewWindow(framed(mygo.WindowOptions{
-		Title: "IBM i data · " + title, Width: 1000, Height: 700, MinWidth: 640, MinHeight: 420,
+		Title: i18n.T("IBM i data · %s", title), Width: 1000, Height: 700, MinWidth: 640, MinHeight: 420,
 		Content: ui.View(d.view),
 	}))
 	v.frame.track(v.window)
@@ -98,7 +100,7 @@ func (d *ibmiData) run(op func(ctx context.Context, progress func(string)) (*ibm
 	done := make(chan struct{})
 	d.stop, d.done = stop, done
 	v.busy.Set(true)
-	d.status.Set("Starting…")
+	d.status.Set(i18n.T("Starting…"))
 	var last time.Time
 	var step string
 	progress := func(text string) {
@@ -122,7 +124,7 @@ func (d *ibmiData) run(op func(ctx context.Context, progress func(string)) (*ibm
 			v.busy.Set(false)
 			status := ""
 			if errors.Is(err, context.Canceled) {
-				status = "Canceled."
+				status = i18n.T("Canceled.")
 				if text := strings.TrimSpace(strings.Replace(err.Error(), context.Canceled.Error(), "", 1)); text != "" {
 					status += " " + text
 				}
@@ -147,7 +149,7 @@ func (d *ibmiData) fetch(title string, request ibmiRequest, err error) {
 		if table == nil {
 			return nil, err
 		}
-		r := &ibmiResult{title: fmt.Sprintf("%s: %s", title, plural(len(table.rows), "records")), table: table}
+		r := &ibmiResult{title: fmt.Sprintf("%s: %s", title, i18n.N("%d record", "%d records", len(table.rows))), table: table}
 		for range table.names {
 			r.keep = append(r.keep, ui.NewSignal(true))
 		}
@@ -162,7 +164,7 @@ func (d *ibmiData) exportMember() {
 
 func (d *ibmiData) runQuery() {
 	request, err := queryRequest(d.query.Peek())
-	d.fetch("Query", request, err)
+	d.fetch(i18n.T("Query"), request, err)
 }
 
 func (d *ibmiData) listSpools() {
@@ -175,9 +177,9 @@ func (d *ibmiData) listSpools() {
 		if bad != nil {
 			return nil, errors.Join(bad, err)
 		}
-		title := plural(len(entries), "spooled files")
+		title := i18n.N("%d spooled file", "%d spooled files", len(entries))
 		if skipped > 0 {
-			title += fmt.Sprintf(" (%d with unusual names are not listed)", skipped)
+			title += i18n.T(" (%d with unusual names are not listed)", skipped)
 		}
 		return &ibmiResult{title: title, spools: entries}, err
 	})
@@ -198,7 +200,7 @@ func (d *ibmiData) openSpool(e spoolEntry) {
 		if bad != nil {
 			return nil, errors.Join(bad, err)
 		}
-		return &ibmiResult{title: fmt.Sprintf("%s %d of job %s: %s", e.name, e.number, e.job, plural(len(lines), "lines")),
+		return &ibmiResult{title: i18n.T("%s %d of job %s: %s", e.name, e.number, e.job, i18n.N("%d line", "%d lines", len(lines))),
 			spool: lines, name: e.name}, err
 	})
 }
@@ -222,16 +224,16 @@ func spoolPDF(lines []string) []byte {
 func (d *ibmiData) save(title, name string, content func() ([]byte, error)) {
 	v := d.v
 	say := func(path string, err error) {
-		text := "Saved " + path
+		text := i18n.T("Saved %s", path)
 		if err != nil {
-			text = title + " failed: " + err.Error()
+			text = i18n.T("%s failed: %s", title, err.Error())
 		}
 		v.post(func() { d.status.Set(plainText(text)) })
 	}
 	saveAs(v.window, title, name, content, say, func(path string, replace func() error) {
 		v.post(func() {
-			v.ask(&filePrompt{title: "Replace the file?", message: plainText(path) + " exists. Its content is lost.",
-				buttons: []fileButton{{label: "Replace", danger: true, run: func(string) {
+			v.ask(&filePrompt{title: i18n.T("Replace the file?"), message: i18n.T("%s exists. Its content is lost.", plainText(path)),
+				buttons: []fileButton{{label: i18n.T("Replace"), danger: true, run: func(string) {
 					go func() { say(path, replace()) }()
 				}}}})
 		})
@@ -244,7 +246,7 @@ func (d *ibmiData) view() {
 	v.a.applyChrome(v.c)
 	ui.Column().Style(fillStyle, s.Background(s.Palette.Background)).Children(func() {
 		if v.frame != nil {
-			v.frame.titleBar(func() { ui.Text("IBM i data · " + v.title).Style(paneTitle) })
+			v.frame.titleBar(func() { ui.Text(i18n.T("IBM i data · %s", v.title)).Style(paneTitle) })
 		}
 		ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Padding(8), s.Gap(8)).Children(func() {
 			input := func(value *ui.Signal[string], label, placeholder, button string, run func()) {
@@ -253,14 +255,14 @@ func (d *ibmiData) view() {
 					ui.Button(button).Disabled(v.busy).OnClick(run)
 				})
 			}
-			input(d.source, "File member", "LIBRARY/FILE.MEMBER, such as QIWS/QCUSTCDT", "Load file", d.exportMember)
-			input(d.query, "SQL query", "SELECT … (one statement)", "Run query", d.runQuery)
+			input(d.source, i18n.T("File member"), i18n.T("LIBRARY/FILE.MEMBER, such as QIWS/QCUSTCDT"), i18n.T("Load file"), d.exportMember)
+			input(d.query, i18n.T("SQL query"), i18n.T("SELECT … (one statement)"), i18n.T("Run query"), d.runQuery)
 			ui.Row().Style(s.Gap(8), s.Width(s.Fill)).Children(func() {
-				ui.Button("List spooled files").Disabled(v.busy).OnClick(d.listSpools)
-				ui.Text(d.status.Get).Role(ui.RoleStatus).Label("Status").Style(s.Grow(1), s.MinWidth(0))
+				ui.Button(i18n.T("List spooled files")).Disabled(v.busy).OnClick(d.listSpools)
+				ui.Text(d.status.Get).Role(ui.RoleStatus).Label(i18n.T("Status")).Style(s.Grow(1), s.MinWidth(0))
 				ui.Show(v.busy.Get, func() {
-					ui.ProgressBar(func() float64 { return -1 }).Label("Progress").Style(s.Width(140))
-					ui.Button("Cancel").OnClick(func() { d.stop() })
+					ui.ProgressBar(func() float64 { return -1 }).Label(i18n.T("Progress")).Style(s.Width(140))
+					ui.Button(i18n.T("Cancel")).OnClick(func() { d.stop() })
 				})
 			})
 			ui.DynamicOn(d.result.Get, d.resultView)
@@ -281,13 +283,13 @@ func (d *ibmiData) resultView(r *ibmiResult) {
 		d.tableView(r, list, mono)
 	case r.spool != nil:
 		ui.Row().Style(s.Gap(8)).Children(func() {
-			ui.Button("Save as text…").OnClick(func() {
-				d.save("Save spooled file as text", r.name+".txt", func() ([]byte, error) {
+			ui.Button(i18n.T("Save as text…")).OnClick(func() {
+				d.save(i18n.T("Save spooled file as text"), r.name+".txt", func() ([]byte, error) {
 					return []byte(strings.Join(r.spool, "\n") + "\n"), nil
 				})
 			})
-			ui.Button("Save as PDF…").OnClick(func() {
-				d.save("Save spooled file as PDF", r.name+".pdf", func() ([]byte, error) { return spoolPDF(r.spool), nil })
+			ui.Button(i18n.T("Save as PDF…")).OnClick(func() {
+				d.save(i18n.T("Save spooled file as PDF"), r.name+".pdf", func() ([]byte, error) { return spoolPDF(r.spool), nil })
 			})
 		})
 		ui.ScrollView().Style(list).Children(func() {
@@ -298,9 +300,9 @@ func (d *ibmiData) resultView(r *ibmiResult) {
 		ui.ScrollView().Style(list).Children(func() {
 			for i, e := range r.spools {
 				ui.Row().Style(s.Gap(8), s.Width(s.Fill)).Children(func() {
-					ui.Button("Open").Label("Open spooled file " + strconv.Itoa(i+1)).Disabled(d.v.busy).
+					ui.Button(i18n.T("Open")).Label(i18n.T("Open spooled file %s", strconv.Itoa(i+1))).Disabled(d.v.busy).
 						OnClick(func() { d.openSpool(e) })
-					ui.Text(plainText(fmt.Sprintf("%s %d · %s · %s · %s pages · %s · %s", e.name, e.number, e.job,
+					ui.Text(plainText(i18n.T("%s %d · %s · %s · %s pages · %s · %s", e.name, e.number, e.job,
 						e.queue, e.pages, e.status, e.created))).Style(s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 				})
 			}
@@ -316,7 +318,7 @@ func (r *ibmiResult) selected() (*ibmiTable, error) {
 	}
 	t := r.table.pick(keep)
 	if len(t.names) == 0 {
-		return nil, errors.New("select at least one field")
+		return nil, errors.New(i18n.T("select at least one field"))
 	}
 	return t, nil
 }
@@ -338,9 +340,9 @@ func (d *ibmiData) tableView(r *ibmiResult, list, mono s.Attr) {
 				d.save(title, name, func() ([]byte, error) { return write(table) })
 			})
 		}
-		save("Save as CSV…", "Save as CSV", "export.csv", tableCSV)
-		save("Save as Excel…", "Save as Excel", "export.xlsx", tableXLSX)
-		save("Save as HTML…", "Save as HTML", "export.html", func(t *ibmiTable) ([]byte, error) { return tableHTML(t), nil })
+		save(i18n.T("Save as CSV…"), i18n.T("Save as CSV"), "export.csv", tableCSV)
+		save(i18n.T("Save as Excel…"), i18n.T("Save as Excel"), "export.xlsx", tableXLSX)
+		save(i18n.T("Save as HTML…"), i18n.T("Save as HTML"), "export.html", func(t *ibmiTable) ([]byte, error) { return tableHTML(t), nil })
 	})
 	ui.ScrollView().Style(list).Children(func() {
 		line := func(cells []string) {
@@ -355,7 +357,7 @@ func (d *ibmiData) tableView(r *ibmiResult, list, mono s.Attr) {
 			line(cells)
 		}
 		if len(r.table.rows) > previewRows {
-			ui.Text(fmt.Sprintf("The first %d records are shown; saving includes all.", previewRows)).Style(smallMuted)
+			ui.Text(i18n.T("The first %d records are shown; saving includes all.", previewRows)).Style(smallMuted)
 		}
 	})
 }
