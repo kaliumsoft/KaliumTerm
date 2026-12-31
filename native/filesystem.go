@@ -38,7 +38,22 @@ type sftpWire struct {
 // this long, and one left unused for as long.
 const sftpIdleTimeout = 2 * time.Minute
 
-// fileSession is the SFTP connection of one Files dialog, over SSH. It connects on first use, stays open between operations so that each
+// remoteClient is what a fileSession does over an SFTP or FTP connection.
+type remoteClient interface {
+	RealPath(name string) (string, error)
+	List(dir string) ([]sftpEntry, error)
+	Stat(name string) (sftpEntry, error)
+	Lstat(name string) (sftpEntry, error)
+	Mkdir(name string) error
+	Remove(name string, directory bool) error
+	Rename(name, next string) error
+	SetMode(name string, mode uint32) error
+	Download(name string, dst io.Writer) error
+	Upload(name string, src io.Reader, mode uint32) error
+}
+
+// fileSession is the SFTP connection of one Files dialog, over SSH, or its
+// FTP connections. It connects on first use, stays open between operations so that each
 // does not log in again, connects again after it failed or idled out, and
 // ends with Close.
 type fileSession struct {
@@ -54,6 +69,9 @@ type fileSession struct {
 	// ask asks the user to answer ssh's prompt, again if an answer was
 	// refused. Without it, or with ok false, the login ends.
 	ask func(ctx context.Context, prompt string, again bool) (secret string, ok bool)
+	// warn asks before a password goes over plain FTP; without it, none does.
+	warn func(context.Context) bool
+	ftp  ftpState // guarded by mu
 }
 
 type fileConn struct {
@@ -230,9 +248,17 @@ func (f *fileSession) drop(c *fileConn) {
 }
 
 // run does fn over the connection.
-func (f *fileSession) run(remote string, fn func(*sftpClient) error) error {
+func (f *fileSession) run(remote string, fn func(remoteClient) error) error {
 	if !validRemotePath(remote) {
 		return fmt.Errorf("Invalid remote path")
+	}
+	if f.target.FTP != "" {
+		c, err := f.ftpConnect()
+		if err != nil {
+			return err
+		}
+		defer f.ftpDone(c)
+		return fn(c)
 	}
 	conn, err := f.connect()
 	if err != nil {
@@ -252,7 +278,7 @@ func (f *fileSession) list(remote string) (current string, entries []sftpEntry, 
 	if remote == "" {
 		remote = "."
 	}
-	err = f.run(remote, func(c *sftpClient) error {
+	err = f.run(remote, func(c remoteClient) error {
 		var err error
 		if current, err = c.RealPath(remote); err != nil {
 			return err
@@ -265,7 +291,7 @@ func (f *fileSession) list(remote string) (current string, entries []sftpEntry, 
 
 // download copies a file to dst and returns its permission bits.
 func (f *fileSession) download(remote string, dst io.Writer, count func(int) error) (mode uint32, err error) {
-	err = f.run(remote, func(c *sftpClient) error {
+	err = f.run(remote, func(c remoteClient) error {
 		entry, err := c.Stat(remote)
 		if err != nil {
 			return err
@@ -285,16 +311,16 @@ func (f *fileSession) download(remote string, dst io.Writer, count func(int) err
 }
 
 func (f *fileSession) mkdir(remote string) error {
-	return f.run(remote, func(c *sftpClient) error { return c.Mkdir(remote) })
+	return f.run(remote, func(c remoteClient) error { return c.Mkdir(remote) })
 }
 
 func (f *fileSession) remove(remote string, directory bool) error {
-	return f.run(remote, func(c *sftpClient) error { return c.Remove(remote, directory) })
+	return f.run(remote, func(c remoteClient) error { return c.Remove(remote, directory) })
 }
 
 func (f *fileSession) rename(remote, next string) error {
 	if !validRemotePath(next) {
 		return errInvalidDestination
 	}
-	return f.run(remote, func(c *sftpClient) error { return c.Rename(remote, next) })
+	return f.run(remote, func(c remoteClient) error { return c.Rename(remote, next) })
 }

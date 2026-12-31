@@ -264,7 +264,7 @@ func findRemote(f *fileSession, name, cwd string) (full string, entry sftpEntry,
 	if short := linkPlace.ReplaceAllString(name, ""); short != name {
 		names = append(names, short)
 	}
-	err = f.run(".", func(c *sftpClient) error {
+	err = f.run(".", func(c remoteClient) error {
 		home, err := c.RealPath(".")
 		if err != nil {
 			return err

@@ -1,6 +1,7 @@
 package native
 
 import (
+	"cmp"
 	"maps"
 	"strings"
 
@@ -16,6 +17,7 @@ type sftpChoice struct {
 	key, title, detail string
 	hostID             string // saved host, for its icon
 	connected          bool
+	via                string // the FTP mode, "" for SFTP
 	target             fileTarget
 }
 
@@ -26,12 +28,13 @@ type sftpPicker struct {
 	filter      *ui.Signal[string]
 	destination *ui.Signal[string]
 	port        *ui.Signal[string]
+	mode        *ui.Signal[string] // "SFTP" or an FTP mode
 	problem     *ui.Signal[string]
 }
 
 func newSFTPPicker() *sftpPicker {
 	return &sftpPicker{open: ui.NewSignal(false), quick: ui.NewSignal(false), filter: ui.NewSignal(""),
-		destination: ui.NewSignal(""), port: ui.NewSignal(""), problem: ui.NewSignal("")}
+		destination: ui.NewSignal(""), port: ui.NewSignal(""), mode: ui.NewSignal("SFTP"), problem: ui.NewSignal("")}
 }
 
 // openSFTP asks which host to browse with SFTP.
@@ -62,6 +65,32 @@ func (a *nativeApp) sessionFiles(t *tab) (fileTarget, bool) {
 		destination = opts.Address
 	}
 	return fileTarget{Destination: destination, Port: opts.Port}, opts.Protocol == "ssh" && destination != ""
+}
+
+// midrangeFiles is where the files of a 5250 session's host are, over SFTP,
+// or over FTP.
+func (a *nativeApp) midrangeFiles(t *tab, ftp bool) (fileTarget, bool) {
+	opts := t.s.reconnect
+	if opts.HostID != "" {
+		for _, h := range a.data.Get().Hosts {
+			if h.ID == opts.HostID && h.Protocol == storage.Protocol5250 {
+				target := fileTarget{Host: h.ID}
+				if ftp {
+					target.FTP = cmp.Or(h.FTPSecurity, ftpExplicit)
+				}
+				return target, true
+			}
+		}
+		return fileTarget{}, false
+	}
+	// Through a forward, the address is this computer's, not the host's.
+	if opts.Protocol != storage.Protocol5250 || opts.ForwardID != "" || opts.Address == "" {
+		return fileTarget{}, false
+	}
+	if ftp {
+		return fileTarget{Destination: opts.Address, Port: opts.FTPPort, FTP: ftpExplicit}, true
+	}
+	return fileTarget{Destination: opts.Address, Port: cmp.Or(opts.SSHPort, storage.DefaultSSHPort)}, true
 }
 
 // typedPasswords are those typed in the connected sessions to target.
@@ -112,6 +141,15 @@ func (a *nativeApp) sftpChoices(filter string) []sftpChoice {
 			connected: true, target: fileTarget{Destination: destination, Port: opts.Port}})
 	}
 	for _, h := range a.data.Get().Hosts {
+		if h.Protocol == storage.Protocol5250 {
+			mode := cmp.Or(h.FTPSecurity, ftpExplicit)
+			out = append(out,
+				sftpChoice{key: "host:" + h.ID, title: h.Title(), detail: "SFTP · " + h.Address,
+					hostID: h.ID, target: fileTarget{Host: h.ID}},
+				sftpChoice{key: "ftp:" + h.ID, title: h.Title(), detail: mode + " · " + h.Address,
+					hostID: h.ID, via: mode, target: fileTarget{Host: h.ID, FTP: mode}})
+			continue
+		}
 		if h.Protocol != storage.ProtocolSSH && h.Protocol != "" {
 			continue
 		}
@@ -138,7 +176,7 @@ func (a *nativeApp) browse(c sftpChoice) {
 
 func (a *nativeApp) quickSFTP() {
 	p := a.sftp
-	_, target, err := connectRequest("SFTP", p.destination.Peek(), p.port.Peek())
+	_, target, err := connectRequest(p.mode.Peek(), p.destination.Peek(), p.port.Peek())
 	if err != nil {
 		p.problem.Set(err.Error())
 		return
@@ -161,12 +199,24 @@ func (a *nativeApp) sftpDialog() {
 		})
 		ui.Show(p.quick.Get, func() {
 			ui.Column().Style(sftpQuickStyle).Children(func() {
-				ui.Text("Browse files on any SSH server.").Style(smallMuted)
+				ui.Text("Browse files on any SSH or FTP server.").Style(smallMuted)
+				ui.Select(p.mode, []string{"SFTP", ftpExplicit, ftpImplicit, ftpPlain}).Label("Transfer protocol")
+				ui.Show(func() bool { return p.mode.Get() == ftpPlain }, func() {
+					ui.Text("Plain FTP sends your password and files unencrypted.").Style(errorText)
+				})
 				ui.Row().Style(toolbarStyle).Children(func() {
 					ui.TextInput(p.destination).Placeholder("user@host or config alias").MaxLength(320).OnSubmit(a.quickSFTP).
 						Label("SFTP destination").Style(s.Grow(1), s.MinWidth(160)).Focus()
-					ui.TextInput(p.port).Placeholder("22").OnSubmit(a.quickSFTP).Label("Port").Style(s.Width(70))
-					ui.Button("Connect").Label("Quick connect with SFTP").OnClick(a.quickSFTP)
+					ui.TextInput(p.port).Placeholder(func() string {
+						switch p.mode.Get() {
+						case ftpImplicit:
+							return "990"
+						case ftpExplicit, ftpPlain:
+							return "21"
+						}
+						return "22"
+					}()).OnSubmit(a.quickSFTP).Label("Port").Style(s.Width(70))
+					ui.Button("Connect").Label(func() string { return "Quick connect with " + p.mode.Get() }).OnClick(a.quickSFTP)
 				})
 				ui.Show(func() bool { return p.problem.Get() != "" }, func() { ui.Text(p.problem.Get).Style(errorText) })
 			})
@@ -201,7 +251,11 @@ func (a *nativeApp) sftpDialog() {
 }
 
 func (a *nativeApp) sftpRow(c sftpChoice) {
-	ui.ButtonBase().Label("Browse " + c.title).Style(splitChoice).OnClick(func() { a.browse(c) }).Children(func() {
+	label := "Browse " + c.title
+	if c.via != "" {
+		label += " with " + c.via
+	}
+	ui.ButtonBase().Label(label).Style(splitChoice).OnClick(func() { a.browse(c) }).Children(func() {
 		a.osTile(c.hostID, 28)
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 			ui.Text(c.title).Style(s.MaxLines(1))

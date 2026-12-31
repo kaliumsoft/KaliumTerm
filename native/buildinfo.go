@@ -18,7 +18,7 @@ func buildInfo() string {
 	}
 	fmt.Fprintf(&b, "Built with: %s\n", info.GoVersion)
 	for _, d := range info.Deps {
-		if strings.HasPrefix(d.Path, "github.com/egoist/mygo") || d.Path == "github.com/kaliumsoft/Kalium3270" {
+		if strings.HasPrefix(d.Path, "github.com/egoist/mygo") || d.Path == "github.com/kaliumsoft/Kalium3270" || d.Path == "github.com/kaliumsoft/Kalium5250" {
 			if d.Replace != nil {
 				fmt.Fprintf(&b, "%s: %s => %s (local replace)\n", d.Path, d.Version, d.Replace.Path)
 			} else {

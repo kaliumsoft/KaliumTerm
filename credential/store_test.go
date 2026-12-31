@@ -2,7 +2,10 @@ package credential
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
+	"runtime"
 	"testing"
 
 	"kaliumterm/storage"
@@ -146,5 +149,79 @@ func TestCredentialMigration(t *testing.T) {
 	entries["kryoterm/a"] = "older"
 	if err := Set("a", ""); !errors.Is(err, broken) || len(entries) != 0 {
 		t.Errorf("removal with a failing old name: %v, %v", err, entries)
+	}
+}
+
+func TestCredentialPlainTextWithoutPasswordTool(t *testing.T) {
+	PlainDir = t.TempDir()
+	t.Cleanup(func() { PlainDir = "" })
+	missing := fmt.Errorf("requires secret-tool: %w", exec.ErrNotFound)
+	fakeKeychain(t, map[string]error{"kaliumterm": missing})
+	saves := PlainSaves()
+	if err := Set("a", "secret"); err != nil || PlainSaves() != saves+1 {
+		t.Fatalf("save: %v", err)
+	}
+	if info, err := os.Stat(plainPath("a")); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
+		t.Fatalf("file: %v, %v", info, err)
+	}
+	if value, err := Get("a"); err != nil || value != "secret" {
+		t.Fatalf("read: %q, %v", value, err)
+	}
+	// A working keyring without the entry falls back to the file too.
+	entries := fakeKeychain(t, nil)
+	if value, err := Get("a"); err != nil || value != "secret" {
+		t.Fatalf("read after installing the tool: %q, %v", value, err)
+	}
+	if err := Set("a", "new"); err != nil || entries["kaliumterm/a"] != "new" {
+		t.Fatalf("keyring save: %v", err)
+	}
+	if _, ok, err := readPlain("a"); ok || err != nil {
+		t.Fatalf("plain text copy kept: %v", err)
+	}
+	fakeKeychain(t, map[string]error{"kaliumterm": missing})
+	if err := Set("a", "secret"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Set("a", ""); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if _, err := Get("a"); !errors.Is(err, errCredentialNotFound) {
+		t.Fatalf("read removed: %v", err)
+	}
+
+	locked := errors.New("locked")
+	fakeKeychain(t, map[string]error{"kaliumterm": locked})
+	if err := Set("a", "secret"); !errors.Is(err, locked) {
+		t.Fatalf("locked keyring: %v", err)
+	}
+	if _, ok, err := readPlain("a"); ok || err != nil {
+		t.Fatalf("locked keyring wrote plain text: %v", err)
+	}
+}
+
+func TestCredentialPlainEntryIsNewerThanKeyring(t *testing.T) {
+	PlainDir = t.TempDir()
+	t.Cleanup(func() { PlainDir = "" })
+	entries := fakeKeychain(t, nil)
+	entries["kaliumterm/a"] = "old"
+	if err := writePlain("a", "new"); err != nil {
+		t.Fatal(err)
+	}
+	if value, err := Get("a"); err != nil || value != "new" {
+		t.Fatalf("read: %q, %v", value, err)
+	}
+	// A folder that is not empty can be neither read nor removed.
+	if err := errors.Join(os.Remove(plainPath("a")), os.MkdirAll(plainPath("a")+"/x", 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	entries["kaliumterm/b"] = "other"
+	if value, err := Get("b"); err != nil || value != "other" {
+		t.Fatalf("another password affected: %q, %v", value, err)
+	}
+	if _, err := Get("a"); err == nil {
+		t.Fatal("unreadable plain text file not reported")
+	}
+	if err := Set("a", "newer"); err == nil {
+		t.Fatal("failed removal of the plain text entry not reported")
 	}
 }

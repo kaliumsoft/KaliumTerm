@@ -103,7 +103,7 @@ func (localFiles) join(dir, name string) string         { return filepath.Join(d
 func (localFiles) parent(dir string) string             { return filepath.Dir(dir) }
 
 func (f *fileSession) lstat(name string) (entry sftpEntry, err error) {
-	err = f.run(name, func(c *sftpClient) error {
+	err = f.run(name, func(c remoteClient) error {
 		entry, err = c.Lstat(name)
 		return err
 	})
@@ -111,7 +111,7 @@ func (f *fileSession) lstat(name string) (entry sftpEntry, err error) {
 }
 
 func (f *fileSession) chmod(name string, mode uint32) error {
-	return f.run(name, func(c *sftpClient) error { return c.SetMode(name, mode) })
+	return f.run(name, func(c remoteClient) error { return c.SetMode(name, mode) })
 }
 
 func (f *fileSession) join(dir, name string) string { return path.Join(dir, name) }
@@ -466,7 +466,7 @@ func uploadFrom(f *fileSession, local, remote string, mode uint32, count func(in
 		return err
 	}
 	defer file.Close()
-	return f.run(remote, func(c *sftpClient) error { return c.Upload(remote, countingReader{file, count}, mode) })
+	return f.run(remote, func(c remoteClient) error { return c.Upload(remote, countingReader{file, count}, mode) })
 }
 
 // downloadTo saves a remote file at name with its remote permissions,

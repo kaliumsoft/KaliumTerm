@@ -53,7 +53,7 @@ func (q *keyTarget) run() {
 			}
 			// A session that takes no input is ending; the terminal typed in
 			// is not concerned.
-			_ = q.s.writeInput(encodeInput(q.latin1, p))
+			_ = q.s.writeInputFrom(encodeInput(q.latin1, p), true)
 		}
 	}
 }

@@ -21,7 +21,7 @@ import (
 // change saved and applied to the open terminals at once.
 
 // settingsSections are the sections of the Settings sidebar.
-var settingsSections = []string{"Appearance", "Terminal", "Connections", "Serial"}
+var settingsSections = []string{"Appearance", "Terminal", "Connections", "Serial", "5250"}
 
 // terminalFontChoices are monospace fonts common on Windows, macOS and
 // Linux. The font box takes any installed family typed into it as well.
@@ -55,16 +55,17 @@ func localShellChoices() []string {
 // settingsState is the state of the Settings window, a window of its own
 // that can be moved away from the terminals it changes.
 type settingsState struct {
-	target  *ui.Signal[*tab]
-	open    *ui.Signal[bool]
-	section *ui.Signal[string]
-	problem *ui.Signal[string]
-	window  *mygo.Window
-	frame   *windowFrame
+	target   *ui.Signal[*tab]
+	open     *ui.Signal[bool]
+	section  *ui.Signal[string]
+	problem  *ui.Signal[string]
+	window   *mygo.Window
+	frame    *windowFrame
+	midrange *midrangeSettingsState // the 5250 section
 }
 
 func newSettingsState() *settingsState {
-	return &settingsState{target: ui.NewSignal[*tab](nil), open: ui.NewSignal(false), section: ui.NewSignal(settingsSections[0]), problem: ui.NewSignal("")}
+	return &settingsState{midrange: newMidrangeSettingsState(), target: ui.NewSignal[*tab](nil), open: ui.NewSignal(false), section: ui.NewSignal(settingsSections[0]), problem: ui.NewSignal("")}
 }
 
 // openSettings opens the Settings window, or brings it to the front.
@@ -226,6 +227,8 @@ func (a *nativeApp) settingsView() {
 								a.connectionSettings()
 							case "Serial":
 								a.serialSettings()
+							case "5250":
+								a.midrangeSettings()
 							default:
 								a.appearanceSettings()
 							}
@@ -381,7 +384,7 @@ func (a *nativeApp) connectionSettings() {
 	})
 	keepalive := setting(a, func(s storage.Settings) float64 { return float64(min(s.KeepaliveSecs, 3600)) },
 		func(s *storage.Settings, v float64) { s.KeepaliveSecs = uint64(v) })
-	settingRow("Keepalive interval", "Seconds between SSH keepalives; 0 turns them off.", func() {
+	settingRow("Keepalive interval", "Seconds between SSH and 5250 keepalives; 0 turns them off.", func() {
 		ui.NumberInput(keepalive, 0, 3600, 5).Label("Keepalive interval").Style(s.Width(140))
 	})
 

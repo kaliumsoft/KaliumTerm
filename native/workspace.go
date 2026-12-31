@@ -11,6 +11,7 @@ import (
 	"io"
 	"kaliumterm/internal/sshtransport"
 	"kaliumterm/internal/sshtransport/openssh"
+	"kaliumterm/internal/vt5250"
 	"log"
 	"net"
 	"os"
@@ -29,6 +30,7 @@ import (
 
 	kalium3270 "github.com/kaliumsoft/Kalium3270"
 	"github.com/kaliumsoft/Kalium3270/vt"
+	kalium5250 "github.com/kaliumsoft/Kalium5250"
 	"golang.org/x/text/encoding/charmap"
 
 	"kaliumterm/console"
@@ -110,15 +112,19 @@ type sessionOptions struct {
 	latin1           bool
 	skipCloseConfirm bool
 	localShell       string
-	mainframe        storage.Host // a saved TN3270 host's options
-	keyPath          string
-	telnetUser       string
-	userPrompts      string // extra Telnet prompts, as in the settings
-	passwordPrompts  string
-	jumps            []sessionOptions  // the jump hosts, the first one connected to directly
-	askpass          []string          // environment that has ssh ask this process for passwords
-	typed            map[string]string // passwords typed before, by askpassRequest.key
-	saveKeyTo        string            // a file to save the server's key in instead of checking it
+	mainframe        storage.Host // a saved TN3270 or TN5250 host's options
+	SSHPort, FTPPort uint16       // a Quick connect TN5250 host's file ports
+	keepAlive        time.Duration
+	// The user of a saved TN5250 host and the ID of the saved password.
+	signOnUser, signOnSecret string
+	keyPath                  string
+	telnetUser               string
+	userPrompts              string // extra Telnet prompts, as in the settings
+	passwordPrompts          string
+	jumps                    []sessionOptions  // the jump hosts, the first one connected to directly
+	askpass                  []string          // environment that has ssh ask this process for passwords
+	typed                    map[string]string // passwords typed before, by askpassRequest.key
+	saveKeyTo                string            // a file to save the server's key in instead of checking it
 }
 
 // logins are the connection and its jump hosts, each a server to log in to.
@@ -139,24 +145,9 @@ func (options sessionOptions) mainframeConfig(address string) (kalium3270.Config
 	host := options.mainframe
 	cfg := kalium3270.Config{Address: address, StartTLS: options.StartTLS, TerminalType: host.TN3270TermType,
 		Typeahead: host.Typeahead, NullSpace: host.NullSpace, DisableTN3270E: host.DisableTN3270E}
-	if options.StartTLS || options.Port == storage.Default3270Port {
-		cfg.TLS = &tls.Config{MinVersion: tls.VersionTLS12}
-	}
-	if cfg.TLS != nil {
-		cfg.TLS.InsecureSkipVerify = host.TLSInsecure // chosen for this host
-	}
 	var err error
-	switch host.TLSMin {
-	case "", "1.2":
-	case "1.1", "1.0":
-		if cfg.TLS != nil {
-			cfg.TLS.MinVersion, cfg.TLS.CipherSuites = tls.VersionTLS11, oldHostCiphers()
-			if host.TLSMin == "1.0" {
-				cfg.TLS.MinVersion = tls.VersionTLS10
-			}
-		}
-	default:
-		return cfg, fmt.Errorf("unknown TLS version %q", host.TLSMin)
+	if cfg.TLS, err = hostTLS(host, options.StartTLS || options.Port == storage.Default3270Port); err != nil {
+		return cfg, err
 	}
 	if host.Model != "" {
 		if cfg.Model, err = strconv.Atoi(host.Model); err != nil {
@@ -184,6 +175,92 @@ func (options sessionOptions) mainframeConfig(address string) (kalium3270.Config
 	}
 	return cfg, nil
 }
+
+// hostTLS is the TLS configuration of a TN3270 or TN5250 host, nil unless use.
+func hostTLS(host storage.Host, use bool) (*tls.Config, error) {
+	var config *tls.Config
+	if use {
+		config = &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: host.TLSInsecure} // chosen for this host
+	}
+	switch host.TLSMin {
+	case "", "1.2":
+	case "1.1", "1.0":
+		if config != nil {
+			config.MinVersion, config.CipherSuites = tls.VersionTLS11, oldHostCiphers()
+			if host.TLSMin == "1.0" {
+				config.MinVersion = tls.VersionTLS10
+			}
+		}
+	default:
+		return nil, fmt.Errorf("unknown TLS version %q", host.TLSMin)
+	}
+	return config, nil
+}
+
+// midrangeConfig is the TN5250 connection to address. Dial checks the values.
+func (options sessionOptions) midrangeConfig(address string) (kalium5250.Config, error) {
+	host := options.mainframe
+	// A 3270 host turned into a 5250 one may still list several LU names.
+	device, _, _ := strings.Cut(host.LUNames, ",")
+	cfg := kalium5250.Config{Address: address, DeviceName: strings.TrimSpace(device), StartTLS: options.StartTLS, Enhanced: host.Enhanced,
+		KeepAlive: options.keepAlive}
+	var err error
+	if cfg.TLS, err = hostTLS(host, options.StartTLS || options.Port == storage.Default5250Port); err != nil {
+		return cfg, err
+	}
+	switch host.Model {
+	case "", "0":
+	case "1":
+		cfg.Model = 1
+	default:
+		return cfg, fmt.Errorf("unknown 5250 model %q", host.Model)
+	}
+	if host.CodePage != "" {
+		if cfg.CCSID, err = strconv.Atoi(host.CodePage); err != nil {
+			return cfg, fmt.Errorf("unknown 5250 code page %q", host.CodePage)
+		}
+	}
+	if host.PrinterFile != "" {
+		cfg.Printer = &kalium5250.PrinterConfig{Transform: host.PrinterTransform, Font: host.PrinterFont}
+	} else if slices.Contains(midrangeDBCS, host.CodePage) && cfg.Model != 0 {
+		return cfg, fmt.Errorf("code page %s is double-byte, which needs model 0 (24×80): change the host's model", host.CodePage)
+	}
+	if host.AutoSignOn && cfg.Printer == nil {
+		cfg.SignOn, err = options.signOn()
+	}
+	return cfg, err
+}
+
+// signOn reads the saved password of an automatic sign-on. Errors never quote it.
+func (options sessionOptions) signOn() (*kalium5250.SignOnConfig, error) {
+	host := options.mainframe
+	level := 2
+	switch host.PasswordLevel {
+	case "", passwordMixed:
+	case passwordUpper:
+		level = 0
+	default: // never guess: a wrong level counts as a failed sign-on
+		return nil, fmt.Errorf("unknown password level %q: change it in the host", host.PasswordLevel)
+	}
+	var password string
+	if options.signOnUser != "" {
+		var err error
+		if password, err = credentialGet(options.signOnSecret); err != nil {
+			return nil, fmt.Errorf("automatic sign-on: read the saved password: %w", err)
+		}
+	}
+	if password == "" {
+		return nil, errors.New("automatic sign-on needs a user name and a saved password")
+	}
+	return &kalium5250.SignOnConfig{User: options.signOnUser, Password: password, PasswordLevel: level,
+		Program: host.SignOnProgram, Menu: host.SignOnMenu, Library: host.SignOnLibrary}, nil
+}
+
+var credentialGet = credential.Get
+
+// errSignOn marks a failed automatic sign-on, which is never tried again by
+// itself: the host disables a user after a few bad passwords.
+var errSignOn = errors.New("automatic sign-on failed (not retried)")
 
 // probe holds the arguments of `ssh -G` for the destination.
 func (options sessionOptions) probe() []string {
@@ -247,6 +324,7 @@ type workspace struct {
 	pending           int
 	starting          map[string]bool   // forwarding rules being started
 	ended             map[string]string // why a rule's forward last ended by itself; "" without an error
+	tn5250            tn5250Cache
 }
 
 func processCommand(ctx context.Context, program string, args []string, options sessionOptions) (*exec.Cmd, func(), error) {
@@ -334,7 +412,7 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 		title = "Local shell"
 	}
 	s := &session{info: sessionInfo{ID: id, Title: title, Latin1: options.latin1, SkipCloseConfirm: options.skipCloseConfirm}, cancel: cancel, local: options.Protocol == "" && options.Destination == "", reconnect: request, done: make(chan struct{})}
-	s.info.Interactive = options.Protocol == "telnet" || (options.Protocol == "3270" && options.mainframe.PrinterFile == "") || options.Protocol == "serial" || (options.Destination != "" && options.RuleID == "")
+	s.info.Interactive = options.Protocol == "telnet" || ((options.Protocol == "3270" || options.Protocol == "5250") && options.mainframe.PrinterFile == "") || options.Protocol == "serial" || (options.Destination != "" && options.RuleID == "")
 	if options.RuleID != "" {
 		s.ready = make(chan struct{})
 	}
@@ -342,7 +420,7 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 		s.prepared = options
 		s.states = make(chan string, 8)
 		s.challenges = make(chan *challenge)
-	} else if options.Destination != "" && options.Protocol != "telnet" && options.Protocol != "3270" && options.Protocol != "serial" {
+	} else if options.Destination != "" && options.Protocol != "telnet" && options.Protocol != "3270" && options.Protocol != "5250" && options.Protocol != "serial" {
 		s.sshProbe, s.prepared = options.probe(), options
 	}
 	if (s.sshProbe != nil && s.info.Interactive) || options.nativeSSH != nil {
@@ -387,6 +465,37 @@ func (w *workspace) create(openCtx context.Context, options, request sessionOpti
 			if err == nil {
 				terminal := vt.New(mainframe, 24, 80)
 				s.input = &mainframeTerminal{Terminal: terminal, host: mainframe}
+				context.AfterFunc(ctx, func() { _ = terminal.Close() })
+				wait = func() error {
+					if _, err := io.Copy(s, terminal); err != nil {
+						return err
+					}
+					return terminal.Wait()
+				}
+			}
+		case "5250":
+			address := net.JoinHostPort(strings.Trim(options.Address, "[]"), strconv.Itoa(int(options.Port)))
+			var cfg kalium5250.Config
+			var midrange *kalium5250.Session
+			if cfg, err = options.midrangeConfig(address); err == nil {
+				if cfg.Printer != nil {
+					s.input = printerInput{}
+					wait, err = openMidrangePrinter(ctx, cfg, options.mainframe.PrinterFile, s)
+					break
+				}
+				if midrange, err = dialMidrange(ctx, cfg); err != nil && cfg.SignOn != nil {
+					err = fmt.Errorf("%w: %w", errSignOn, err)
+				}
+			}
+			if err == nil {
+				terminal := vt5250.New(midrange, 24, 80)
+				terminal.DBCS = slices.Contains(midrangeDBCS, options.mainframe.CodePage)
+				terminal.CCSID = cfg.CCSID
+				terminal.Library = w
+				s.input = terminal
+				if options.mainframe.Macro != "" {
+					terminal.PlayOnConnect(options.mainframe.Macro)
+				}
 				context.AfterFunc(ctx, func() { _ = terminal.Close() })
 				wait = func() error {
 					if _, err := io.Copy(s, terminal); err != nil {
@@ -517,6 +626,20 @@ func dialMainframe(ctx context.Context, cfg kalium3270.Config) (*kalium3270.Sess
 	return mainframe, err
 }
 
+// dialMidrange is dialMainframe for TN5250.
+func dialMidrange(ctx context.Context, cfg kalium5250.Config) (*kalium5250.Session, error) {
+	timed, cancel := context.WithTimeout(ctx, mainframeTimeout)
+	defer cancel()
+	midrange, err := kalium5250.Dial(timed, cfg)
+	if err != nil && ctx.Err() == nil && errors.Is(timed.Err(), context.DeadlineExceeded) {
+		if cfg.StartTLS {
+			return nil, fmt.Errorf("no STARTTLS from %s after %s: clear Use STARTTLS if the host does not support it", cfg.Address, mainframeTimeout)
+		}
+		return nil, fmt.Errorf("no TN5250 answer from %s after %s", cfg.Address, mainframeTimeout)
+	}
+	return midrange, err
+}
+
 // connectionInterrupted reports whether to connect again. sentSaved is set
 // when a saved secret answered ssh: closed early after that, it was likely
 // refused, and must not be sent again and again.
@@ -527,6 +650,13 @@ func connectionInterrupted(options sessionOptions, err error, output []byte, sen
 	switch options.Protocol {
 	case "telnet":
 		return err != nil
+	case "5250":
+		// Reconnecting would send the saved password again.
+		if options.mainframe.AutoSignOn && options.mainframe.PrinterFile == "" {
+			return false
+		}
+		// As 3270: a printer's output errors would repeat.
+		return err != nil && !errors.Is(err, kalium5250.ErrPrinterOutput)
 	case "3270":
 		// A printer that cannot write its file would fail the same way again.
 		return err != nil && !errors.Is(err, kalium3270.ErrPrinterOutput)
@@ -630,6 +760,7 @@ func Run(version string, icon []byte, license string) {
 	if err := keepLog(store.Dir()); err != nil {
 		log.Print(err)
 	}
+	credential.PlainDir = store.Dir()
 	w := &workspace{ctx: ctx, sessions: make(map[string]*session), store: store}
 	if err := runNative(w, func() { stop(); w.waitSessions(5 * time.Second) }); err != nil {
 		console.ShowFatalError("KaliumTerm could not start", err.Error())

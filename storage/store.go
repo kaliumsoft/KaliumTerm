@@ -25,11 +25,13 @@ const (
 	ProtocolSSH       = "Ssh"
 	ProtocolTelnet    = "Telnet"
 	Protocol3270      = "3270"
+	Protocol5250      = "5250"
 	ProtocolSerial    = "Serial"
 	ProtocolLocal     = "Local"
 	DefaultSSHPort    = 22
 	DefaultTelnetPort = 23
 	Default3270Port   = 992
+	Default5250Port   = 992
 	MaxSessionLogs    = 500
 )
 
@@ -85,7 +87,9 @@ type Host struct {
 	// DownloadFolder is where an SSH host's files download to; "" is the
 	// folder of the settings.
 	DownloadFolder string `json:"download_folder,omitempty"`
-	// The rest are a TN3270 host's options; zero values are the defaults.
+	// The rest are a TN3270 host's options; zero values are the defaults. A
+	// TN5250 host shares Model, CodePage, LUNames (one device name, the
+	// first of a list), TLSMin, TLSInsecure and PrinterFile.
 	Model    string `json:"model,omitempty"`
 	CodePage string `json:"code_page,omitempty"`
 	// LUNames are comma-separated, tried in order.
@@ -100,7 +104,28 @@ type Host struct {
 	TLSMin string `json:"tls_min,omitempty"`
 	// TLSInsecure accepts any certificate, for this host only.
 	TLSInsecure bool `json:"tls_insecure,omitempty"`
-	// PrinterFile makes the host a 3287 printer that appends to this file.
+	// A TN5250 host's file access: the ports, 0 for SFTP's 22 and FTP's 21
+	// (990 for implicit TLS), and the FTP security, "" for explicit TLS.
+	SSHPort     uint16 `json:"ssh_port,omitempty"`
+	FTPPort     uint16 `json:"ftp_port,omitempty"`
+	FTPSecurity string `json:"ftp_security,omitempty"`
+	// Enhanced offers a TN5250 host the graphical interface: windows,
+	// selection fields and scroll bars.
+	Enhanced bool `json:"enhanced,omitempty"`
+	// Macro names the 5250 macro played on connecting.
+	Macro string `json:"macro,omitempty"`
+	// A TN5250 printer's host print transform type and model, such as
+	// "*HPII" (empty prints text), and IBMFONT value.
+	PrinterTransform string `json:"printer_transform,omitempty"`
+	PrinterFont      string `json:"printer_font,omitempty"`
+	// AutoSignOn signs a TN5250 host on with its user name and saved password.
+	// PasswordLevel is the host's QPWDLVL as the editor words it, "" for 2 or 3.
+	AutoSignOn    bool   `json:"auto_signon,omitempty"`
+	PasswordLevel string `json:"password_level,omitempty"`
+	SignOnProgram string `json:"signon_program,omitempty"`
+	SignOnMenu    string `json:"signon_menu,omitempty"`
+	SignOnLibrary string `json:"signon_library,omitempty"`
+	// PrinterFile makes the host a printer (3287, or 5250) that appends to this file.
 	PrinterFile      string `json:"printer_file,omitempty"`
 	PrinterAssociate bool   `json:"printer_associate,omitempty"`
 }

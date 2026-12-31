@@ -1,6 +1,7 @@
 package native
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"fmt"
@@ -46,6 +47,7 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 		options.workspaceKeys = data.KnownHosts
 	}
 	options.termType = settings.TermType
+	options.keepAlive = time.Duration(min(settings.KeepaliveSecs, 3600)) * time.Second
 	options.localShell = settings.LocalShell
 	options.userPrompts, options.passwordPrompts = settings.TelnetUserPrompts, settings.TelnetPasswordPrompts
 	options.skipCloseConfirm = settings.SkipCloseConfirm
@@ -87,6 +89,10 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 			return fmt.Errorf("forwarding requires an SSH host")
 		}
 		switch options.Protocol {
+		case storage.Protocol5250:
+			options.ForwardID = host.ForwardID
+			options.mainframe = host
+			options.signOnUser, options.signOnSecret = midrangeLogin(host, data.Identities)
 		case storage.Protocol3270:
 			options.ForwardID = host.ForwardID
 			options.mainframe = host
@@ -208,6 +214,14 @@ func (w *workspace) prepareSession(options *sessionOptions) error {
 		}
 		if options.Address == "" || strings.ContainsAny(options.Address, " \r\n\t") {
 			return fmt.Errorf("enter a TN3270 hostname or IP address")
+		}
+	case storage.Protocol5250:
+		options.latin1 = false
+		if options.Port == 0 {
+			options.Port = storage.Default5250Port
+		}
+		if options.Address == "" || strings.ContainsAny(options.Address, " \r\n\t") {
+			return fmt.Errorf("enter a TN5250 hostname or IP address")
 		}
 	case "serial":
 		if options.Baud == 0 {
@@ -447,6 +461,35 @@ func (w *workspace) sshLoginOptions(data storage.Data, host storage.Host) (sessi
 		options.credentials[2] = *keyID
 	}
 	return options, nil
+}
+
+// midrangeLogin is a TN5250 host's user name, its own or its identity's, and
+// the ID of the password saved with it: the identity's, unless the host names
+// another user, whose password must not be sent.
+func midrangeLogin(host storage.Host, identities []storage.Identity) (user, secretID string) {
+	user, secretID = host.Username, host.CredentialID()
+	for _, identity := range identities {
+		if host.IdentityID != nil && identity.ID == *host.IdentityID && (user == "" || strings.EqualFold(user, identity.Username)) {
+			user, secretID = identity.Username, identity.ID
+		}
+	}
+	return user, secretID
+}
+
+// midrangeSSH is SFTP to a saved TN5250 host's address. Its saved password
+// is the 5250 one and is never offered to SSH.
+func (w *workspace) midrangeSSH(host storage.Host) (sessionOptions, error) {
+	if host.ForwardID != "" {
+		return sessionOptions{}, fmt.Errorf("this host is reached through a port forward: use Quick connect for its files")
+	}
+	login, err := w.sshLoginOptions(w.store.Snapshot(), host)
+	if err != nil {
+		return login, err
+	}
+	o := sessionOptions{Protocol: "ssh", Destination: login.Destination, Port: cmp.Or(host.SSHPort, storage.DefaultSSHPort),
+		keyPath: login.keyPath, sshArgs: login.sshArgs, credentials: [3]string{"", login.credentials[1], login.credentials[2]}}
+	err = w.prepareSession(&o)
+	return o, err
 }
 
 func forwardingArgs(rule storage.Rule) ([]string, error) {

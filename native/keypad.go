@@ -3,9 +3,12 @@ package native
 import (
 	"cmp"
 	"fmt"
+	"slices"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"kaliumterm/internal/vt5250"
 )
 
 func (a *nativeApp) mainframeKeypad(t *tab) {
@@ -97,6 +100,82 @@ func (a *nativeApp) mainframeKeypad(t *tab) {
 						a.openHostFiles(t)
 					})
 				})
+			})
+		})
+	})
+}
+
+// midrangeKey is a button of the 5250 keypad.
+type midrangeKey struct{ name, label, action string }
+
+// midrangeKeys are the rows of the 5250 keypad: the four of the function and
+// editing keys, then the four of the attention and cursor keys.
+var midrangeKeys = func() (rows [8][]midrangeKey) {
+	for i, start := range []int{13, 1} {
+		for n := start; n < start+12; n++ {
+			rows[i] = append(rows[i], midrangeKey{fmt.Sprintf("F%d", n), fmt.Sprintf("Command function %d", n), fmt.Sprintf("f%d", n)})
+		}
+	}
+	rows[2] = []midrangeKey{{"Clear", "Clear", "clear"}, {"Help", "Help", "help"},
+		{"Sys Req", "System request", "sysreq"}, {"Attn", "Attention", "attn"},
+		{"Reset", "Reset", "reset"}, {"Print", "Print", "print"},
+		// The host rolls the text up to page down.
+		{"Roll Up", "Roll up (page down)", "roll-up"}, {"Roll Down", "Roll down (page up)", "roll-down"},
+		{"Roll Left", "Roll left", "roll-left"}, {"Roll Right", "Roll right", "roll-right"},
+		{"⇤", "Back tab", "backtab"}, {"↵", "New line", "newline"}}
+	rows[3] = []midrangeKey{{"Field Exit", "Field exit", "field-exit"}, {"Field −", "Field minus", "field-minus"},
+		{"Dup", "Duplicate", "dup"}, {"Erase EOF", "Erase to end of field", "erase-eof"},
+		{"Erase Input", "Erase input", "erase-input"}, {"Insert", "Toggle insert mode", "insert"},
+		{"Delete", "Delete character", "delete"}, {"⌫", "Backspace", "backspace"},
+		{"⇥", "Next field", "tab"}, {"Enter", "Enter", "enter"}}
+	for n := 1; n <= 3; n++ {
+		rows[4] = append(rows[4], midrangeKey{fmt.Sprintf("PA%d", n), fmt.Sprintf("Program attention %d", n), fmt.Sprintf("pa%d", n)})
+	}
+	rows[5] = []midrangeKey{{"⇠W", "Previous word", "prev-word"}, {"↑", "Cursor up", "up"}, {"W⇢", "Next word", "next-word"}}
+	rows[6] = []midrangeKey{{"←", "Cursor left", "left"}, {"↖", "First input field", "home"}, {"→", "Cursor right", "right"}}
+	rows[7] = []midrangeKey{{"↓", "Cursor down", "down"}}
+	return rows
+}()
+
+// midrangeKeypad is the 5250 keypad, laid out as the 3270 one.
+func (a *nativeApp) midrangeKeypad(t *tab, terminal *vt5250.Terminal) {
+	ui.Column().Label("5250 keypad").Style(s.Height(160), s.NoShrink(true), s.Width(s.Fill), s.Overflow(s.ScrollX),
+		s.Padding(8), s.Gap(4), s.Background(s.Palette.Surface), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border)).Children(func() {
+		row := func(width float32, keys []midrangeKey) {
+			ui.Row().Style(s.Gap(4), s.NoShrink(true)).Children(func() {
+				for _, k := range keys {
+					ui.Show(func() bool {
+						a.settings.midrange.version.Get() // changed in the settings
+						return !slices.Contains(a.w.View().HiddenKeys, k.action)
+					}, func() {
+						ui.Button(k.name).Label(k.label).Tooltip(func() string {
+							if t.closed.Get() {
+								return "The session has ended; reconnect to use the keypad"
+							}
+							return k.label
+						}).Style(s.Width(width), s.Height(28), s.Padding(0), s.FontSize(11), s.NoShrink(true)).
+							Disabled(t.closed).OnClick(func() {
+							a.show(t.id)
+							go terminal.Do(k.action) // a send may block
+						})
+					})
+				}
+			})
+		}
+		block := func(fn func()) {
+			ui.Column().Style(s.Gap(4), s.NoShrink(true), s.Align(s.Center)).Children(fn)
+		}
+		ui.Row().Style(s.Gap(16), s.NoShrink(true)).Children(func() {
+			block(func() {
+				row(48, midrangeKeys[0])
+				row(48, midrangeKeys[1])
+				row(66, midrangeKeys[2])
+				row(66, midrangeKeys[3])
+			})
+			block(func() {
+				for _, keys := range midrangeKeys[4:] {
+					row(48, keys)
+				}
 			})
 		})
 	})
