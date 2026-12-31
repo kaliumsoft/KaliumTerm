@@ -164,7 +164,7 @@ With no session open you see your saved hosts as cards.
 | Layout | Split side by side, top and bottom, or one pane |
 | Close | Goodbye |
 
-Shift with a right-click opens the terminal's own menu.
+Shift with a right-click opens the terminal's own menu. **Reset terminal**, there and in the tab's menu, puts back the terminal's modes when a killed program leaves them on, as when moving the mouse types `35;42;32M`. It keeps the scrollback and the connection, and sends nothing to the host. Press Enter after a reset, before you paste, so that the shell turns bracketed paste back on. It is not offered for 3270, 5250 screen or printer sessions.
 
 ### 2.8 Splits in depth
 

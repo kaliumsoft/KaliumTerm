@@ -479,7 +479,7 @@ func TestNativeViewSmoke(t *testing.T) {
 	}
 	wantMenu := "Rename tab…,Session settings…,Receive keystrokes,Duplicate session,Duplicate in new window,-,Move to new window,-,Layout,-,Close"
 	if tab := a.tab(info.ID); tab.term != nil {
-		wantMenu = "Copy,Paste,Select All,-,Find in terminal,-," + wantMenu
+		wantMenu = "Copy,Paste,Select All,-,Find in terminal,Reset terminal,-," + wantMenu
 	}
 	if menu := strings.Join(tt.Menu(), ","); menu != wantMenu {
 		t.Fatalf("tab menu: %s", menu)
@@ -518,6 +518,12 @@ func TestNativeViewSmoke(t *testing.T) {
 	}
 	if term := a.tab(info.ID).term; term != nil {
 		term.Feed([]byte("\r\nfind-dialog-marker 729\r\n"))
+		if err := tt.ChooseMenuItem("Reset terminal"); err != nil {
+			t.Fatal(err)
+		}
+		if err := tt.RightClick("Local shell"); err != nil {
+			t.Fatal(err)
+		}
 		if err := tt.ChooseMenuItem("Find in terminal"); err != nil {
 			t.Fatal(err)
 		}
