@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"sync"
 
+	"kaliumterm/i18n"
 	"kaliumterm/storage"
 )
 
@@ -126,13 +127,13 @@ func (w *workspace) readHostOS() map[string]hostOSRecord {
 // user chose; choosing "" goes back to detection.
 func (w *workspace) setHostOS(hostID, system string, chosen bool) (map[string]hostOSRecord, error) {
 	if w.hostOSPath() == "" {
-		return nil, errors.New("saved profiles are unavailable")
+		return nil, errors.New(i18n.T("saved profiles are unavailable"))
 	}
 	if _, ok := w.store.Host(hostID); !ok {
-		return nil, errors.New("saved host not found")
+		return nil, errors.New(i18n.T("saved host not found"))
 	}
 	if _, ok := systemByID(system); system != "" && !ok {
-		return nil, fmt.Errorf("unknown system %q", system)
+		return nil, fmt.Errorf(i18n.T("unknown system %q"), system)
 	}
 	hostOSMu.Lock()
 	defer hostOSMu.Unlock()

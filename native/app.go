@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kaliumterm/i18n"
 	"kaliumterm/internal/sshtransport"
 	"kaliumterm/internal/vt5250"
 	"slices"
@@ -178,7 +179,7 @@ func newNativeApp(w *workspace, loadErr error) *nativeApp {
 	a.sftp = newSFTPPicker()
 	a.frame = newWindowFrame(func() *mygo.Window { return a.win })
 	if loadErr != nil {
-		a.notice.Set("The terminal library could not be loaded: " + loadErr.Error())
+		a.notice.Set(i18n.T("The terminal library could not be loaded: %s", loadErr.Error()))
 	}
 	return a
 }
@@ -198,7 +199,7 @@ func runNative(w *workspace, shutdown func()) error {
 		})
 		go checkUpdate(w.ctx, a.win, a.w.store, false)
 		if loadErr != nil {
-			go mygo.Dialog.Error("KaliumTerm could not load its terminal", loadErr.Error()+"\n\nPut ghostty-vt.dll next to the executable, or connect to the internet once so that it can be downloaded.")
+			go mygo.Dialog.Error(i18n.T("KaliumTerm could not load its terminal"), loadErr.Error()+"\n\n"+i18n.T("Put ghostty-vt.dll next to the executable, or connect to the internet once so that it can be downloaded."))
 		}
 	})
 	err := mygo.App.Run()
@@ -242,14 +243,14 @@ func (a *nativeApp) menu() *mygo.Menu {
 	}
 	return mygo.NewMenu([]*mygo.MenuItem{
 		{Role: mygo.RoleAppMenu},
-		{Label: "File", Submenu: []*mygo.MenuItem{
-			{Label: "New local shell", Accelerator: "CmdOrCtrl+Shift+T", Click: run(func(a *nativeApp) { a.newLocalShell() })},
-			{Label: "Connect…", Accelerator: "CmdOrCtrl+Shift+N", Click: run((*nativeApp).openConnect)},
-			{Label: "Library", Accelerator: "CmdOrCtrl+Shift+L", Click: run((*nativeApp).openLibrary)},
-			{Label: "Settings…", Accelerator: "CmdOrCtrl+,", Click: run((*nativeApp).openSettings)},
-			{Label: "Sessions", Click: run(func(a *nativeApp) { a.sessionsOpen.Set(true) })},
+		{Label: i18n.T("File"), Submenu: []*mygo.MenuItem{
+			{Label: i18n.T("New local shell"), Accelerator: "CmdOrCtrl+Shift+T", Click: run(func(a *nativeApp) { a.newLocalShell() })},
+			{Label: i18n.T("Connect…"), Accelerator: "CmdOrCtrl+Shift+N", Click: run((*nativeApp).openConnect)},
+			{Label: i18n.T("Library"), Accelerator: "CmdOrCtrl+Shift+L", Click: run((*nativeApp).openLibrary)},
+			{Label: i18n.T("Settings…"), Accelerator: "CmdOrCtrl+,", Click: run((*nativeApp).openSettings)},
+			{Label: i18n.T("Sessions"), Click: run(func(a *nativeApp) { a.sessionsOpen.Set(true) })},
 			mygo.Separator(),
-			{Label: "Close tab", Accelerator: "CmdOrCtrl+Shift+W", Click: run(func(a *nativeApp) {
+			{Label: i18n.T("Close tab"), Accelerator: "CmdOrCtrl+Shift+W", Click: run(func(a *nativeApp) {
 				if t := a.target(); t != nil {
 					a.requestClose(t)
 				}
@@ -258,19 +259,19 @@ func (a *nativeApp) menu() *mygo.Menu {
 			{Role: mygo.RoleQuit},
 		}},
 		{Role: mygo.RoleEditMenu},
-		{Label: "Help", Submenu: []*mygo.MenuItem{
-			{Label: "About KaliumTerm", Click: run(func(a *nativeApp) { a.aboutOpen.Set(true) })},
+		{Label: i18n.T("Help"), Submenu: []*mygo.MenuItem{
+			{Label: i18n.T("About KaliumTerm"), Click: run(func(a *nativeApp) { a.aboutOpen.Set(true) })},
 		}},
-		{Label: "View", Submenu: []*mygo.MenuItem{
-			{Label: "Split side by side", Icon: sideBySideIcon, Click: run(func(a *nativeApp) { a.splitActive("horizontal") })},
-			{Label: "Split top and bottom", Icon: topAndBottomIcon, Click: run(func(a *nativeApp) { a.splitActive("vertical") })},
-			{Label: "Show one pane", Icon: onePaneIcon, Click: run(func(a *nativeApp) {
+		{Label: i18n.T("View"), Submenu: []*mygo.MenuItem{
+			{Label: i18n.T("Split side by side"), Icon: sideBySideIcon, Click: run(func(a *nativeApp) { a.splitActive("horizontal") })},
+			{Label: i18n.T("Split top and bottom"), Icon: topAndBottomIcon, Click: run(func(a *nativeApp) { a.splitActive("vertical") })},
+			{Label: i18n.T("Show one pane"), Icon: onePaneIcon, Click: run(func(a *nativeApp) {
 				if t := a.target(); t != nil {
 					a.showAlone(t.id)
 				}
 			})},
 			mygo.Separator(),
-			{Label: "Send keystrokes", Click: run(func(a *nativeApp) { a.keysOpen.Set(true) })},
+			{Label: i18n.T("Send keystrokes"), Click: run(func(a *nativeApp) { a.keysOpen.Set(true) })},
 		}},
 	})
 }
@@ -369,7 +370,7 @@ func (a *nativeApp) registerWithSettings(info sessionInfo, override *storage.Set
 	t.autoCloseSeconds = ui.NewSignal(0)
 	t.challenge = ui.NewSignal[*challenge](nil)
 	t.keyReview = ui.NewSignal[*hostKeyRequest](nil)
-	t.stage = ui.NewSignal("Connecting")
+	t.stage = ui.NewSignal(i18n.K("Connecting"))
 	t.connecting = ui.NewSignal(false)
 	t.retrying = ui.NewSignal(false)
 	t.override = ui.NewSignal(override)
@@ -491,7 +492,7 @@ func (a *nativeApp) attachTerminal(t *tab, prefs terminalPrefs) {
 	term, err := terminal.New(t.terminalOptions(prefs, conn))
 	if err != nil {
 		_ = conn.Close() // no terminal will read it
-		a.report(fmt.Errorf("terminal for %s: %w", t.title.Peek(), err))
+		a.report(fmt.Errorf(i18n.T("terminal for %s: %w"), t.title.Peek(), err))
 		return
 	}
 	t.conn, t.term = conn, term
@@ -511,7 +512,7 @@ func (t *tab) terminalOptions(prefs terminalPrefs, conn io.ReadWriteCloser) term
 			return true
 		}
 		if err != nil {
-			t.app.update(func() { t.app.report(fmt.Errorf("paste image: %w", err)) })
+			t.app.update(func() { t.app.report(fmt.Errorf(i18n.T("paste image: %w"), err)) })
 			return true
 		}
 		t.app.pasteImage(t, image)
@@ -605,7 +606,7 @@ func (a *nativeApp) remake(t *tab, prefs terminalPrefs) {
 	gate := newGatedConn(t.conn)
 	term, err := terminal.New(t.terminalOptions(prefs, gate))
 	if err != nil {
-		a.report(fmt.Errorf("terminal for %s: %w", t.title.Peek(), err))
+		a.report(fmt.Errorf(i18n.T("terminal for %s: %w"), t.title.Peek(), err))
 		return
 	}
 	old := t.term
@@ -715,10 +716,10 @@ func (a *nativeApp) quitBlocked(sessionEnding bool) bool {
 		return false
 	}
 	offers := a.folderOffers(a.group.tabs(), a.group.unsaved...)
-	ask := &confirmRequest{title: "Quit KaliumTerm?", ok: "Quit", destructive: true}
-	message := "Sessions are still running. Quitting ends them."
+	ask := &confirmRequest{title: i18n.T("Quit KaliumTerm?"), ok: i18n.T("Quit"), destructive: true}
+	message := i18n.T("Sessions are still running. Quitting ends them.")
 	if slices.ContainsFunc(a.group.windows, func(b *nativeApp) bool { return b.downloading() }) || slices.ContainsFunc(a.group.files, func(v *filesWindow) bool { return v.busy.Peek() }) {
-		message = "Files are still being transferred. Quitting stops the transfers and ends all sessions."
+		message = i18n.T("Files are still being transferred. Quitting stops the transfers and ends all sessions.")
 	} else if !slices.ContainsFunc(a.group.tabs(), (*tab).needsConfirm) {
 		if len(offers) == 0 {
 			return false
@@ -920,7 +921,7 @@ func (a *nativeApp) rememberSkipClose(t *tab) error {
 				return nil
 			}
 		}
-		return fmt.Errorf("saved host not found")
+		return errors.New(i18n.T("saved host not found"))
 	}); err != nil {
 		return err
 	}
@@ -970,9 +971,9 @@ func (a *nativeApp) view() {
 	ui.Column().Style(fillStyle, s.Background(s.Palette.Background)).OnDrop(func(d *draggedTab, _ ui.Point) { d.to = a }).Children(func() {
 		a.header()
 		ui.Show(func() bool { return a.notice.Get() != "" }, func() {
-			ui.Row().Style(noticeStyle).Label("Notice").Children(func() {
+			ui.Row().Style(noticeStyle).Label(i18n.T("Notice")).Children(func() {
 				ui.Text(a.notice).Style(s.Grow(1))
-				ui.Button("Dismiss").Style(s.TextColor(s.Palette.Text)).OnClick(func() { a.notice.Set("") })
+				ui.Button(i18n.T("Dismiss")).Style(s.TextColor(s.Palette.Text)).OnClick(func() { a.notice.Set("") })
 			})
 		})
 		a.keysStrip()
@@ -1007,22 +1008,22 @@ func (a *nativeApp) view() {
 
 func (a *nativeApp) header() {
 	a.frame.titleBar(func() {
-		ui.ButtonBase().Label("Menu").Tooltip("Menu").Style(iconButton).Menu(func(m *ui.Menu) {
-			m.Item("New local shell").OnClick(func() { a.newLocalShell() })
-			m.Item("Connect…").OnClick(a.openConnect)
-			m.Item("Library").OnClick(a.openLibrary)
-			m.Item("Sessions").OnClick(func() { a.sessionsOpen.Set(true) })
-			m.Item("Send keystrokes").OnClick(func() { a.keysOpen.Set(true) })
-			m.Item("Settings…").OnClick(a.openSettings)
-			m.Item("About KaliumTerm").OnClick(func() { a.aboutOpen.Set(true) })
+		ui.ButtonBase().Label(i18n.T("Menu")).Tooltip(i18n.T("Menu")).Style(iconButton).Menu(func(m *ui.Menu) {
+			m.Item(i18n.T("New local shell")).OnClick(func() { a.newLocalShell() })
+			m.Item(i18n.T("Connect…")).OnClick(a.openConnect)
+			m.Item(i18n.T("Library")).OnClick(a.openLibrary)
+			m.Item(i18n.T("Sessions")).OnClick(func() { a.sessionsOpen.Set(true) })
+			m.Item(i18n.T("Send keystrokes")).OnClick(func() { a.keysOpen.Set(true) })
+			m.Item(i18n.T("Settings…")).OnClick(a.openSettings)
+			m.Item(i18n.T("About KaliumTerm")).OnClick(func() { a.aboutOpen.Set(true) })
 		}).Children(func() { ui.Text("≡").Style(iconGlyph) })
-		ui.Button("Library").Style(chipStyle).OnClick(a.openLibrary)
+		ui.Button(i18n.T("Library")).Style(chipStyle).OnClick(a.openLibrary)
 		ui.Button("SFTP").Style(chipStyle).OnClick(a.openSFTP)
 		ui.Row().Style(headerDivider)
 		a.tabBar()
 		ui.Show(func() bool { return a.tab(a.active.Get()) != nil }, func() {
 			a.layoutButton()
-			ui.ButtonBase().Label("Send keystrokes").Tooltip("Send keystrokes").Style(iconButton).OnClick(func() { a.keysOpen.Set(true) }).
+			ui.ButtonBase().Label(i18n.T("Send keystrokes")).Tooltip(i18n.T("Send keystrokes")).Style(iconButton).OnClick(func() { a.keysOpen.Set(true) }).
 				Children(func() { ui.Text("⌨").Style(s.FontSize(18), s.LineHeight(1)) })
 		})
 	}, func() { a.newLocalShell() })
@@ -1054,10 +1055,10 @@ func (a *nativeApp) tabButton(t *tab) {
 		statusDot(t)
 		ui.Text(t.title).Style(tabTitle)
 		ui.Show(t.receiving, func() {
-			ui.Box().Role(ui.RoleImage).Label("Receives keystrokes").Tooltip("Receives keystrokes").Style(s.NoShrink(true)).
+			ui.Box().Role(ui.RoleImage).Label(i18n.T("Receives keystrokes")).Tooltip(i18n.T("Receives keystrokes")).Style(s.NoShrink(true)).
 				Children(func() { ui.Text("⌨").Style(s.FontSize(14), s.LineHeight(1), s.TextColor(s.Palette.Accent)) })
 		})
-		ui.ButtonBase().Label(func() string { return "Close " + t.title.Get() }).Tooltip("Close").Style(tabClose, s.When(current, tabCloseShown)).
+		ui.ButtonBase().Label(func() string { return i18n.T("Close %s", t.title.Get()) }).Tooltip(i18n.T("Close")).Style(tabClose, s.When(current, tabCloseShown)).
 			OnClick(func() { a.requestClose(t) }).Children(func() {
 			ui.Text("×").Style(s.FontSize(14), s.LineHeight(1))
 		})
@@ -1080,13 +1081,13 @@ func (a *nativeApp) joinTabs(p *ui.Painter, r ui.Rect, t *tab) {
 // statusDot is a session's state: green while it runs, grey once it has
 // ended. Assistive technology reads the session state.
 func statusDot(t *tab) {
-	ui.Box().Role(ui.RoleImage).Label(t.sessionState).Tooltip(func() string {
-		state := t.sessionState()
+	ui.Box().Role(ui.RoleImage).Label(func() string { return i18n.T(t.sessionState()) }).Tooltip(func() string {
+		state := i18n.T(t.sessionState())
 		if t.s != nil && t.s.prepared.nativeSSH != nil {
-			return previewEngine + " · " + state
+			return i18n.T(previewEngine) + " · " + state
 		}
 		if t.s != nil && t.s.sshProbe != nil {
-			return systemEngine + " · " + state
+			return i18n.T(systemEngine) + " · " + state
 		}
 		return state
 	}).
@@ -1096,16 +1097,16 @@ func statusDot(t *tab) {
 func (t *tab) sessionState() string {
 	switch {
 	case t.retrying.Get():
-		return "Reconnecting"
+		return i18n.K("Reconnecting")
 	case t.connecting.Get():
 		if t.stage != nil {
 			return t.stage.Get()
 		}
-		return "Connecting"
+		return i18n.K("Connecting")
 	case t.closed.Get():
-		return "Exited"
+		return i18n.K("Exited")
 	}
-	return "Running"
+	return i18n.K("Running")
 }
 
 // tabMenu is a session tab's secondary-click menu.
@@ -1114,20 +1115,20 @@ func (a *nativeApp) tabMenu(t *tab) func(m *ui.Menu) {
 		if t.term != nil {
 			t.term.EditMenu(m)
 			m.Separator()
-			m.Item("Find in terminal").OnClick(func() { a.findInTerminal(t) })
+			m.Item(i18n.T("Find in terminal")).OnClick(func() { a.findInTerminal(t) })
 			m.Separator()
 		}
-		m.Item("Rename tab…").OnClick(func() { a.renaming.Set(t) })
-		m.Item("Session settings…").OnClick(func() { a.openSettingsFor(t) })
-		receive := m.Item("Receive keystrokes").Checked(t.receiving.Peek()).Disabled(!t.info.Interactive).OnClick(func() { a.toggleReceiving(t) })
+		m.Item(i18n.T("Rename tab…")).OnClick(func() { a.renaming.Set(t) })
+		m.Item(i18n.T("Session settings…")).OnClick(func() { a.openSettingsFor(t) })
+		receive := m.Item(i18n.T("Receive keystrokes")).Checked(t.receiving.Peek()).Disabled(!t.info.Interactive).OnClick(func() { a.toggleReceiving(t) })
 		if !t.info.Interactive {
-			receive.Tooltip(nonInteractiveReason)
+			receive.Tooltip(i18n.T(nonInteractiveReason))
 		}
-		m.Item("Duplicate session").OnClick(func() { a.duplicateSession(t, false) })
-		m.Item("Duplicate in new window").OnClick(func() { a.duplicateSession(t, true) })
+		m.Item(i18n.T("Duplicate session")).OnClick(func() { a.duplicateSession(t, false) })
+		m.Item(i18n.T("Duplicate in new window")).OnClick(func() { a.duplicateSession(t, true) })
 		if target, ok := a.sessionFiles(t); ok {
 			_, connected := t.s.loggedIn()
-			m.Item("Start SFTP").Disabled(!connected).OnClick(func() {
+			m.Item(i18n.T("Start SFTP")).Disabled(!connected).OnClick(func() {
 				if t.s.prepared.nativeSSH != nil {
 					target.SessionID = t.info.ID
 				}
@@ -1135,16 +1136,16 @@ func (a *nativeApp) tabMenu(t *tab) func(m *ui.Menu) {
 			})
 		}
 		if target, ok := a.midrangeFiles(t, false); ok {
-			m.Item("Start SFTP").Disabled(t.closed.Peek()).OnClick(func() { a.openFiles(target, t.title.Get()) })
+			m.Item(i18n.T("Start SFTP")).Disabled(t.closed.Peek()).OnClick(func() { a.openFiles(target, t.title.Get()) })
 		}
 		if target, ok := a.midrangeFiles(t, true); ok {
-			m.Item("Start FTP").Disabled(t.closed.Peek()).OnClick(func() { a.openFiles(target, t.title.Get()) })
-			m.Item("IBM i data…").Disabled(t.closed.Peek()).OnClick(func() { a.openIBMiData(target, t.title.Get()) })
+			m.Item(i18n.T("Start FTP")).Disabled(t.closed.Peek()).OnClick(func() { a.openFiles(target, t.title.Get()) })
+			m.Item(i18n.T("IBM i data…")).Disabled(t.closed.Peek()).OnClick(func() { a.openIBMiData(target, t.title.Get()) })
 		}
 		m.Separator()
-		m.Item("Move to new window").Disabled(len(a.tabs.Peek()) < 2).OnClick(func() { a.detachTab(t, nil) })
+		m.Item(i18n.T("Move to new window")).Disabled(len(a.tabs.Peek()) < 2).OnClick(func() { a.detachTab(t, nil) })
 		if len(a.group.windows) > 1 {
-			m.Submenu("Move to window", func(m *ui.Menu) {
+			m.Submenu(i18n.T("Move to window"), func(m *ui.Menu) {
 				for _, b := range a.group.windows {
 					if b != a {
 						m.Item(b.name()).OnClick(func() { a.moveTab(t, b, nil) })
@@ -1153,9 +1154,9 @@ func (a *nativeApp) tabMenu(t *tab) func(m *ui.Menu) {
 			})
 		}
 		if t.stopRetry != nil {
-			m.Item("Stop reconnecting").OnClick(t.stopReconnecting)
+			m.Item(i18n.T("Stop reconnecting")).OnClick(t.stopReconnecting)
 		} else if t.closed.Peek() {
-			m.Item("Reconnect").OnClick(func() { a.reconnect(t, func() {}) })
+			m.Item(i18n.T("Reconnect")).OnClick(func() { a.reconnect(t, func() {}) })
 		}
 		if midrange, ok := t.s.input.(*vt5250.Terminal); ok {
 			a.screenMenu(m, t, midrange)
@@ -1163,28 +1164,28 @@ func (a *nativeApp) tabMenu(t *tab) func(m *ui.Menu) {
 		}
 		if _, mainframe := t.s.input.(*mainframeTerminal); mainframe {
 			reason := transferBlocked(t)
-			item := m.Item("IND$FILE transfer…").Disabled(reason != "").OnClick(func() { a.openTransfer(t) })
+			item := m.Item(i18n.T("IND$FILE transfer…")).Disabled(reason != "").OnClick(func() { a.openTransfer(t) })
 			if reason != "" {
 				item.Tooltip(reason)
 			}
-			files := m.Item("Host files (TSO)…").Disabled(t.closed.Peek()).OnClick(func() { a.openHostFiles(t) })
+			files := m.Item(i18n.T("Host files (TSO)…")).Disabled(t.closed.Peek()).OnClick(func() { a.openHostFiles(t) })
 			if t.closed.Peek() {
-				files.Tooltip("The session has ended; reconnect to see host files")
+				files.Tooltip(i18n.T("The session has ended; reconnect to see host files"))
 			}
 		}
 		m.Separator()
-		m.Submenu("Layout", func(m *ui.Menu) { a.layoutItems(m, t) })
+		m.Submenu(i18n.T("Layout"), func(m *ui.Menu) { a.layoutItems(m, t) })
 		m.Separator()
-		m.Item("Close").OnClick(func() { a.requestClose(t) })
+		m.Item(i18n.T("Close")).OnClick(func() { a.requestClose(t) })
 	}
 }
 
 // layoutItems are the layout choices for t, of its pane's Layout button and
 // its tab's menu.
 func (a *nativeApp) layoutItems(m *ui.Menu, t *tab) {
-	verb := "Split"
+	side, stacked := i18n.T("Split side by side"), i18n.T("Split top and bottom")
 	if a.tree(t.id) != nil {
-		verb = "Arrange"
+		side, stacked = i18n.T("Arrange side by side"), i18n.T("Arrange top and bottom")
 	}
 	split := func(orientation string) {
 		// A group on screen is arranged as it is, without moving the keyboard.
@@ -1193,9 +1194,9 @@ func (a *nativeApp) layoutItems(m *ui.Menu, t *tab) {
 		}
 		a.splitActive(orientation)
 	}
-	m.Item(verb + " side by side").Icon(sideBySideIcon).OnClick(func() { split("horizontal") })
-	m.Item(verb + " top and bottom").Icon(topAndBottomIcon).OnClick(func() { split("vertical") })
-	m.Item("Show one pane").Icon(onePaneIcon).OnClick(func() { a.showAlone(t.id) })
+	m.Item(side).Icon(sideBySideIcon).OnClick(func() { split("horizontal") })
+	m.Item(stacked).Icon(topAndBottomIcon).OnClick(func() { split("vertical") })
+	m.Item(i18n.T("Show one pane")).Icon(onePaneIcon).OnClick(func() { a.showAlone(t.id) })
 }
 
 func (a *nativeApp) layout(key layoutKey) {
@@ -1233,18 +1234,18 @@ func (a *nativeApp) endedBar(t *tab) {
 		ui.Row().Style(endedBarStyle).Children(func() {
 			ui.Text(func() string {
 				if seconds := t.autoCloseSeconds.Get(); seconds > 0 {
-					return fmt.Sprintf("Session ended. Closing in %ds", seconds)
+					return i18n.T("Session ended. Closing in %ds", seconds)
 				}
-				return "Session ended"
+				return i18n.T("Session ended")
 			}).Style(mutedText, s.Grow(1), s.MinWidth(0))
 			ui.Show(func() bool { return t.autoCloseSeconds.Get() > 0 }, func() {
-				ui.Button("Keep Open").OnClick(func() { a.cancelAutoClose(t) })
+				ui.Button(i18n.T("Keep Open")).OnClick(func() { a.cancelAutoClose(t) })
 			})
 			ui.Show(func() bool { return t.keyReview.Get() != nil }, func() {
-				ui.Button("Review host key").OnClick(func() { a.hostKey.Set(t.keyReview.Peek()) })
+				ui.Button(i18n.T("Review host key")).OnClick(func() { a.hostKey.Set(t.keyReview.Peek()) })
 			})
 			if t.s.prepared.nativeSSH != nil && t.s.failure != nil && t.keyReview.Peek() == nil {
-				ui.Button("Switch to System OpenSSH…").OnClick(func() {
+				ui.Button(i18n.T("Switch to System OpenSSH…")).OnClick(func() {
 					a.cancelAutoClose(t)
 					for _, r := range records(a.data.Peek(), "hosts") {
 						if text(r["id"]) == a.hostOf(t) {
@@ -1255,11 +1256,11 @@ func (a *nativeApp) endedBar(t *tab) {
 					}
 				})
 			}
-			ui.Button("Reconnect").Disabled(busy).OnClick(func() {
+			ui.Button(i18n.T("Reconnect")).Disabled(busy).OnClick(func() {
 				busy.Set(true)
 				a.reconnect(t, func() { busy.Set(false) })
 			})
-			ui.Button("Close now").OnClick(func() { a.closeAndOffer(t) })
+			ui.Button(i18n.T("Close now")).OnClick(func() { a.closeAndOffer(t) })
 		})
 	})
 }
@@ -1283,7 +1284,7 @@ func (a *nativeApp) sessionBody(t *tab) {
 		a.connectionScreen(t)
 	}, func() {
 		if t.term != nil {
-			view := terminal.View(t.term).Style(terminalArea).Label("Session output")
+			view := terminal.View(t.term).Style(terminalArea).Label(i18n.T("Session output"))
 			view.DrawOver(func(p *ui.Painter, r ui.Rect) { drawCRT(p, r, t.prefs.Palette) })
 			// No view.OnFocus: it would replace the terminal's own focus handler
 			// and leave the cursor drawn hollow. The pane follows its focus.
@@ -1303,15 +1304,15 @@ func (a *nativeApp) sessionBody(t *tab) {
 			}
 		} else {
 			ui.Column().Style(emptyStyle).Children(func() {
-				ui.Text("The terminal is unavailable.").Style(mutedText)
+				ui.Text(i18n.T("The terminal is unavailable.")).Style(mutedText)
 			})
 		}
 		if _, printer := t.s.input.(printerInput); !t.info.Interactive && !printer {
 			ui.Row().Style(commandRow).Children(func() {
-				input := ui.TextInput(t.command).Placeholder("Command").OnSubmit(func() { a.sendCommand(t) }).
-					Label(func() string { return "Command for " + t.title.Get() }).Disabled(t.closed).Style(s.Grow(1))
+				input := ui.TextInput(t.command).Placeholder(i18n.T("Command")).OnSubmit(func() { a.sendCommand(t) }).
+					Label(func() string { return i18n.T("Command for %s", t.title.Get()) }).Disabled(t.closed).Style(s.Grow(1))
 				a.takeKeyboard(input, t)
-				ui.Button("Send").Disabled(func() bool { return t.closed.Get() || t.sending.Get() }).
+				ui.Button(i18n.T("Send")).Disabled(func() bool { return t.closed.Get() || t.sending.Get() }).
 					OnClick(func() { a.sendCommand(t) })
 			})
 		}
@@ -1341,51 +1342,51 @@ var appVersion = "dev"
 
 func (a *nativeApp) aboutDialog() {
 	ui.Dialog(a.aboutOpen, func(panel ui.Element) {
-		panel.Label("About KaliumTerm").Style(dialogMedium)
-		ui.Text("About KaliumTerm").Style(titleStyle)
-		ui.Text("Version " + appVersion)
+		panel.Label(i18n.T("About KaliumTerm")).Style(dialogMedium)
+		ui.Text(i18n.T("About KaliumTerm")).Style(titleStyle)
+		ui.Text(i18n.T("Version %s", appVersion))
 		ui.Text(buildInfo()).Style(mutedText)
-		ui.Text("License").Style(titleStyle)
+		ui.Text(i18n.T("License")).Style(titleStyle)
 		ui.ScrollView().Style(s.MaxHeight(200)).Children(func() { ui.Text(licenseText).Style(mutedText) })
 		ui.Row().Style(buttonRow).Children(func() {
-			ui.Button("Copy").OnClick(func() {
+			ui.Button(i18n.T("Copy")).OnClick(func() {
 				ui.Current().WriteClipboard("KaliumTerm " + appVersion + "\n" + buildInfo())
 			})
-			ui.Button("Check for updates").OnClick(func() {
+			ui.Button(i18n.T("Check for updates")).OnClick(func() {
 				a.aboutOpen.Set(false)
 				go checkUpdate(context.Background(), a.win, a.w.store, true)
 			})
-			ui.PrimaryButton("OK").OnClick(func() { a.aboutOpen.Set(false) })
+			ui.PrimaryButton(i18n.T("OK")).OnClick(func() { a.aboutOpen.Set(false) })
 		})
 	})
 }
 
 func (a *nativeApp) sessionsDialog() {
 	ui.Dialog(a.sessionsOpen, func(panel ui.Element) {
-		panel.Label("Sessions").Style(dialogMedium)
-		ui.Text("Sessions").Style(titleStyle)
-		ui.Show(func() bool { return len(a.tabs.Get()) == 0 }, func() { ui.Text("No sessions").Style(mutedText) })
+		panel.Label(i18n.T("Sessions")).Style(dialogMedium)
+		ui.Text(i18n.T("Sessions")).Style(titleStyle)
+		ui.Show(func() bool { return len(a.tabs.Get()) == 0 }, func() { ui.Text(i18n.T("No sessions")).Style(mutedText) })
 		ui.For(a.tabs, func(t *tab) string { return t.id }, func(t *tab) {
 			ui.Row().Style(recordStyle).Children(func() {
 				ui.Text(t.title).Style(s.Grow(1))
-				ui.Text(t.sessionState).Style(mutedText)
-				ui.Button("Open").Label(func() string { return "Open " + t.title.Get() }).OnClick(func() {
+				ui.Text(func() string { return i18n.T(t.sessionState()) }).Style(mutedText)
+				ui.Button(i18n.T("Open")).Label(func() string { return i18n.T("Open %s", t.title.Get()) }).OnClick(func() {
 					a.sessionsOpen.Set(false)
 					a.pick(t.id)
 				})
-				ui.Button("Close").Label(func() string { return "Close " + t.title.Get() + " session" }).OnClick(func() { a.requestClose(t) })
+				ui.Button(i18n.T("Close")).Label(func() string { return i18n.T("Close %s session", t.title.Get()) }).OnClick(func() { a.requestClose(t) })
 			})
 		})
 		ui.Row().Style(buttonRow).Children(func() {
-			ui.Button("Done").OnClick(func() { a.sessionsOpen.Set(false) })
+			ui.Button(i18n.T("Done")).OnClick(func() { a.sessionsOpen.Set(false) })
 		})
 	})
 }
 
 func (a *nativeApp) renameDialog() {
 	ui.DialogFor(a.renaming, func(t *tab, panel ui.Element) {
-		panel.Label("Rename tab").Style(s.Width(420), s.Gap(12))
-		ui.Text("Rename tab").Style(titleStyle)
+		panel.Label(i18n.T("Rename tab")).Style(s.Width(420), s.Gap(12))
+		ui.Text(i18n.T("Rename tab")).Style(titleStyle)
 		name := ui.NewSignal(t.title.Peek())
 		save := func() {
 			title := strings.TrimSpace(name.Peek())
@@ -1396,11 +1397,11 @@ func (a *nativeApp) renameDialog() {
 			a.renaming.Set(nil)
 		}
 		ui.TextInput(name).Placeholder(t.info.Title).OnSubmit(save).
-			SetTextSelection(0, len([]rune(name.Peek()))).Label("Tab name").Focus()
-		ui.Text("Leave blank to restore the original name.").Style(mutedText)
+			SetTextSelection(0, len([]rune(name.Peek()))).Label(i18n.T("Tab name")).Focus()
+		ui.Text(i18n.T("Leave blank to restore the original name.")).Style(mutedText)
 		ui.Row().Style(buttonRow).Children(func() {
-			ui.Button("Cancel").OnClick(func() { a.renaming.Set(nil) })
-			ui.PrimaryButton("Rename").OnClick(save)
+			ui.Button(i18n.T("Cancel")).OnClick(func() { a.renaming.Set(nil) })
+			ui.PrimaryButton(i18n.T("Rename")).OnClick(save)
 		})
 	})
 }
@@ -1408,19 +1409,19 @@ func (a *nativeApp) renameDialog() {
 // closeDialog asks before closing a running session.
 func (a *nativeApp) closeDialog() {
 	ui.DialogFor(a.closing, func(t *tab, panel ui.Element) {
-		panel.Label("Close session").Style(s.Width(420), s.Gap(12))
+		panel.Label(i18n.T("Close session")).Style(s.Width(420), s.Gap(12))
 		dontAsk := ui.NewSignal(false)
 		problem := ui.NewSignal("")
-		ui.Text(func() string { return "Close " + t.title.Get() + "?" }).Style(titleStyle)
-		ui.Text("The session is still running. Closing it ends the connection or program.").Style(mutedText)
-		ui.Checkbox(dontAsk, "Don't ask again")
+		ui.Text(func() string { return i18n.T("Close %s?", t.title.Get()) }).Style(titleStyle)
+		ui.Text(i18n.T("The session is still running. Closing it ends the connection or program.")).Style(mutedText)
+		ui.Checkbox(dontAsk, i18n.T("Don't ask again"))
 		folder := &confirmRequest{}
 		saveFolder := a.folderCheck(folder, a.folderOffers([]*tab{t}))
 		folder.checkbox()
 		ui.Show(func() bool { return problem.Get() != "" }, func() { ui.Text(problem).Style(errorText) })
 		ui.Row().Style(buttonRow).Children(func() {
-			ui.Button("Cancel").OnClick(func() { a.closing.Set(nil) })
-			ui.PrimaryButton("Close").Label("Confirm close").OnClick(func() {
+			ui.Button(i18n.T("Cancel")).OnClick(func() { a.closing.Set(nil) })
+			ui.PrimaryButton(i18n.T("Close")).Label(i18n.T("Confirm close")).OnClick(func() {
 				if dontAsk.Peek() {
 					if err := a.rememberSkipClose(t); err != nil {
 						problem.Set(err.Error())
@@ -1466,10 +1467,10 @@ func (a *nativeApp) confirmDialog() {
 			if r.extra != "" {
 				ui.Button(r.extra).OnClick(r.onExtra)
 			}
-			ui.Button(cmp.Or(r.cancel, "Cancel")).OnClick(func() { a.confirming.Set(nil) })
+			ui.Button(cmp.Or(r.cancel, i18n.T("Cancel"))).OnClick(func() { a.confirming.Set(nil) })
 			ok := r.ok
 			if ok == "" {
-				ok = "OK"
+				ok = i18n.T("OK")
 			}
 			button := ui.PrimaryButton(ok)
 			if r.destructive {

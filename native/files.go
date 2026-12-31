@@ -14,6 +14,8 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"kaliumterm/i18n"
 )
 
 // filesWindow is the two-pane file manager, after Norton Commander: this
@@ -134,7 +136,7 @@ func (a *nativeApp) newFilesWindow(target fileTarget, title string) *filesWindow
 			rows: ui.NewSignalFunc([]sftpEntry(nil), nil), order: ui.NewSignal(ui.SortOrder{Column: "Name"}),
 			cursor: ui.NewSignal(""), marks: ui.NewSet[string](), status: ui.NewSignal("")}
 	}
-	v.left, v.right = pane("This computer", localFiles{}), pane(title, v.session)
+	v.left, v.right = pane(i18n.T("This computer"), localFiles{}), pane(title, v.session)
 	v.active = ui.NewSignal(v.left)
 	v.session.challenge = v.askChallenge
 	v.session.secrets, v.session.ask = a.typedPasswords(target), v.askSecret
@@ -176,8 +178,8 @@ func (v *filesWindow) closeBlocked() bool {
 	if v.closeOK || v.a.group.quitOK || !v.busy.Peek() {
 		return false
 	}
-	v.ask(&filePrompt{title: "Stop the transfers?", message: "Files are still being transferred. Closing this window stops them.",
-		buttons: []fileButton{{label: "Close window", danger: true, run: func(string) { v.closeOK = true; v.close() }}}})
+	v.ask(&filePrompt{title: i18n.T("Stop the transfers?"), message: i18n.T("Files are still being transferred. Closing this window stops them."),
+		buttons: []fileButton{{label: i18n.T("Close window"), danger: true, run: func(string) { v.closeOK = true; v.close() }}}})
 	return true
 }
 
@@ -212,7 +214,7 @@ func (p *filePane) other() *filePane {
 func (p *filePane) browse(dir, on string) {
 	p.generation++
 	generation := p.generation
-	p.status.Set("Loading…")
+	p.status.Set(i18n.T("Loading…"))
 	go func() {
 		current, entries, err := p.files.list(dir)
 		p.v.post(func() {
@@ -227,7 +229,7 @@ func (p *filePane) browse(dir, on string) {
 					p.v.held, p.v.pending = p.v.pending, nil
 				}
 				if errors.Is(err, errSeparate) {
-					p.v.ask(&filePrompt{title: "Open a separate connection?", message: err.Error() + ". Connect again using Built-in SSH?", buttons: []fileButton{{label: "Connect separately", run: func(string) {
+					p.v.ask(&filePrompt{title: i18n.T("Open a separate connection?"), message: i18n.T("%s. Connect again using Built-in SSH?", err.Error()), buttons: []fileButton{{label: i18n.T("Connect separately"), run: func(string) {
 						go func() {
 							f := p.v.session
 							f.mu.Lock()
@@ -419,7 +421,7 @@ func (p *filePane) key(k ui.KeyEvent) bool {
 // place names the computer a pane is on, in a sentence.
 func (p *filePane) place() string {
 	if p == p.v.left {
-		return "this computer"
+		return i18n.T("this computer")
 	}
 	return plainText(p.v.title)
 }
@@ -444,7 +446,7 @@ type fileAction struct {
 
 // toLabel is label with the computer of the pane across from p.
 func toLabel(label string, p *filePane) string {
-	return label + " to " + shortName(p.other().place(), 20)
+	return i18n.T("%s to %s", label, shortName(p.other().place(), 20))
 }
 
 func (v *filesWindow) button(action fileAction) {
@@ -456,9 +458,9 @@ func (v *filesWindow) button(action fileAction) {
 		Tooltip(func() string {
 			to := v.active.Get().other()
 			to.rows.Get() // set by each listing, after dir
-			tip := action.label + " to " + to.place()
+			tip := i18n.T("%s to %s", action.label, to.place())
 			if to.dir != "" {
-				tip = action.label + " to " + plainText(to.dir) + " on " + to.place()
+				tip = i18n.T("%s to %s on %s", action.label, plainText(to.dir), to.place())
 			}
 			return tip
 		})
@@ -466,13 +468,13 @@ func (v *filesWindow) button(action fileAction) {
 
 func (v *filesWindow) actions() []fileAction {
 	return []fileAction{
-		{key: ui.KeyF2, label: "F2 Rename", run: v.rename},
-		{key: ui.KeyF3, label: "F3 Info", run: v.info},
-		{key: ui.KeyF5, label: "F5 Copy", run: func() { v.transfer(transferCopy) }, to: true},
-		{key: ui.KeyF6, label: "F6 Move", run: func() { v.transfer(transferMove) }, to: true},
-		{key: ui.KeyF7, label: "F7 New folder", run: v.newFolder},
-		{key: ui.KeyF8, label: "F8 Delete", run: v.delete},
-		{key: ui.KeyF10, label: "F10 Close", run: v.close},
+		{key: ui.KeyF2, label: i18n.T("F2 Rename"), run: v.rename},
+		{key: ui.KeyF3, label: i18n.T("F3 Info"), run: v.info},
+		{key: ui.KeyF5, label: i18n.T("F5 Copy"), run: func() { v.transfer(transferCopy) }, to: true},
+		{key: ui.KeyF6, label: i18n.T("F6 Move"), run: func() { v.transfer(transferMove) }, to: true},
+		{key: ui.KeyF7, label: i18n.T("F7 New folder"), run: v.newFolder},
+		{key: ui.KeyF8, label: i18n.T("F8 Delete"), run: v.delete},
+		{key: ui.KeyF10, label: i18n.T("F10 Close"), run: v.close},
 	}
 }
 
@@ -496,7 +498,7 @@ func (v *filesWindow) rename() {
 	if dir == "" || name == ".." || p.index(name) < 0 {
 		return
 	}
-	v.ask(&filePrompt{title: "Rename", message: "New name", asks: true, name: name, buttons: []fileButton{{label: "Rename", run: func(next string) {
+	v.ask(&filePrompt{title: i18n.T("Rename"), message: i18n.T("New name"), asks: true, name: name, buttons: []fileButton{{label: i18n.T("Rename"), run: func(next string) {
 		if next != name {
 			p.change(func() error { return renameEntry(p.files, dir, name, next) }, next)
 		}
@@ -509,7 +511,7 @@ func (v *filesWindow) newFolder() {
 	if dir == "" {
 		return
 	}
-	v.ask(&filePrompt{title: "New folder", message: "Folder name", asks: true, buttons: []fileButton{{label: "Create", run: func(name string) {
+	v.ask(&filePrompt{title: i18n.T("New folder"), message: i18n.T("Folder name"), asks: true, buttons: []fileButton{{label: i18n.T("Create"), run: func(name string) {
 		p.change(func() error {
 			if err := validateFilename(name); err != nil {
 				return err
@@ -524,7 +526,7 @@ func describe(items []sftpEntry) string {
 	if len(items) == 1 {
 		return items[0].Name
 	}
-	return fmt.Sprintf("%d items", len(items))
+	return i18n.T("%d items", len(items))
 }
 
 func (v *filesWindow) delete() {
@@ -534,12 +536,12 @@ func (v *filesWindow) delete() {
 		return
 	}
 	job := &transferJob{kind: transferDelete, from: p.files, fromDir: p.dir, items: items}
-	count, where := "1 item", p.files.join(p.dir, items[0].Name)
+	count, where := i18n.T("1 item"), p.files.join(p.dir, items[0].Name)
 	if len(items) > 1 {
 		count, where = describe(items), p.dir
 	}
-	v.ask(&filePrompt{title: "Delete", lines: []textLine{{text: "Delete " + count + " on " + p.place() + "?"}, {plainText(where), true},
-		{text: "Folders are deleted with everything in them. This cannot be undone."}}, buttons: []fileButton{{label: "Delete", danger: true, run: func(string) { v.start(job) }}}})
+	v.ask(&filePrompt{title: i18n.T("Delete"), lines: []textLine{{text: i18n.T("Delete %s on %s?", count, p.place())}, {plainText(where), true},
+		{text: i18n.T("Folders are deleted with everything in them. This cannot be undone.")}}, buttons: []fileButton{{label: i18n.T("Delete"), danger: true, run: func(string) { v.start(job) }}}})
 }
 
 func (v *filesWindow) transfer(kind transferKind) {
@@ -552,9 +554,9 @@ func (v *filesWindow) offer(kind transferKind, from fileSystem, dir string, item
 	if len(items) == 0 || to.dir == "" {
 		return
 	}
-	verb := "Copy"
+	verb := i18n.T("Copy")
 	if kind == transferMove {
-		verb = "Move"
+		verb = i18n.T("Move")
 	}
 	job := &transferJob{kind: kind, from: from, to: to.files, fromDir: dir, toDir: to.dir, items: items, conflict: v.conflict}
 	source := to.other() // the two sides are this computer and the host
@@ -562,19 +564,16 @@ func (v *filesWindow) offer(kind transferKind, from fileSystem, dir string, item
 	if len(items) > 1 {
 		fromPath, toPath = dir, to.dir
 	}
-	lines := []textLine{{text: "From " + source.place() + ":"}, {plainText(fromPath), true}}
+	lines := []textLine{{text: i18n.T("From %s:", source.place())}, {plainText(fromPath), true}}
 	if len(items) > 1 {
 		lines = append(lines, textLine{text: describe(items)})
 	}
-	lines = append(lines, textLine{text: "To " + to.place() + ":"}, textLine{plainText(toPath), true})
+	lines = append(lines, textLine{text: i18n.T("To %s:", to.place())}, textLine{plainText(toPath), true})
 	if kind == transferMove {
-		what := "It"
-		if len(items) > 1 {
-			what = "They"
-		}
-		lines = append(lines, textLine{text: what + " will be deleted from " + source.place() + " after the copy finishes."})
+		lines = append(lines, textLine{text: i18n.N("It will be deleted from %s after the copy finishes.",
+			"They will be deleted from %s after the copy finishes.", len(items), source.place())})
 	}
-	v.ask(&filePrompt{title: verb + " to " + shortName(to.place(), 40), lines: lines,
+	v.ask(&filePrompt{title: i18n.T("%s to %s", verb, shortName(to.place(), 40)), lines: lines,
 		buttons: []fileButton{{label: verb, run: func(string) { v.start(job) }}}})
 }
 
@@ -629,23 +628,23 @@ func (p *filePane) menu(m *ui.Menu, e sftpEntry, _ int) {
 		p.marks.Clear()
 	}
 	if e.IsDir || e.isLink() {
-		m.Item("Open").OnClick(func() { p.open(e) })
+		m.Item(i18n.T("Open")).OnClick(func() { p.open(e) })
 	}
 	if e.Name != ".." {
-		m.Item(toLabel("Copy", p) + "…").OnClick(func() { v.transfer(transferCopy) })
-		m.Item(toLabel("Move", p) + "…").OnClick(func() { v.transfer(transferMove) })
+		m.Item(toLabel(i18n.T("Copy"), p) + "…").OnClick(func() { v.transfer(transferCopy) })
+		m.Item(toLabel(i18n.T("Move"), p) + "…").OnClick(func() { v.transfer(transferMove) })
 		m.Separator()
-		m.Item("Rename…").OnClick(v.rename)
-		m.Item("Delete…").OnClick(v.delete)
-		m.Item("File info").OnClick(v.info)
+		m.Item(i18n.T("Rename…")).OnClick(v.rename)
+		m.Item(i18n.T("Delete…")).OnClick(v.delete)
+		m.Item(i18n.T("File info")).OnClick(v.info)
 	}
 	m.Separator()
 	p.folderMenu(m)
 }
 
 func (p *filePane) folderMenu(m *ui.Menu) {
-	m.Item("New folder…").OnClick(func() { p.v.active.Set(p); p.v.newFolder() })
-	m.Item("Refresh").OnClick(p.refresh)
+	m.Item(i18n.T("New folder…")).OnClick(func() { p.v.active.Set(p); p.v.newFolder() })
+	m.Item(i18n.T("Refresh")).OnClick(p.refresh)
 }
 
 // info shows what the listing says about the entry at the cursor.
@@ -660,27 +659,27 @@ func (v *filesWindow) info() {
 }
 
 func fileInfo(e sftpEntry, path string) string {
-	kind := "Special file"
+	kind := i18n.T("Special file")
 	switch {
 	case e.IsDir:
-		kind = "Folder"
+		kind = i18n.T("Folder")
 	case e.isLink():
-		kind = "Symbolic link"
+		kind = i18n.T("Symbolic link")
 	case e.isFile():
-		kind = "File"
+		kind = i18n.T("File")
 	}
-	lines := []string{"Path: " + path, "Type: " + kind}
+	lines := []string{i18n.T("Path: %s", path), i18n.T("Type: %s", kind)}
 	if e.isFile() {
-		lines = append(lines, fmt.Sprintf("Size: %s (%d bytes)", fileSize(e.Size), e.Size))
+		lines = append(lines, i18n.T("Size: %s (%d bytes)", fileSize(e.Size), e.Size))
 	}
 	if e.Modified != 0 {
-		lines = append(lines, "Modified: "+time.Unix(int64(e.Modified), 0).Format("2006-01-02 15:04:05"))
+		lines = append(lines, i18n.T("Modified: %s", time.Unix(int64(e.Modified), 0).Format("2006-01-02 15:04:05")))
 	}
 	if mode := e.Mode & 0o7777; mode != 0 {
-		lines = append(lines, fmt.Sprintf("Permissions: %s (%04o)", os.FileMode(mode & 0o777).String()[1:], mode))
+		lines = append(lines, i18n.T("Permissions: %s (%04o)", os.FileMode(mode & 0o777).String()[1:], mode))
 	}
 	if e.Owner != "" {
-		lines = append(lines, "Owner: "+e.Owner)
+		lines = append(lines, i18n.T("Owner: %s", e.Owner))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -695,14 +694,14 @@ func (v *filesWindow) conflict(ctx context.Context, name string) (conflictAnswer
 		if ctx.Err() != nil {
 			return
 		}
-		lines := []textLine{{text: "This already exists on " + v.dest + ":"}, {plainText(name), true}}
+		lines := []textLine{{text: i18n.T("This already exists on %s:", v.dest)}, {plainText(name), true}}
 		// A library file system member cannot be uploaded beside and renamed.
 		if v.target.FTP != "" && strings.HasPrefix(strings.ToUpper(name), "/QSYS.LIB/") {
-			lines = append(lines, textLine{text: "The member is written in place: if the upload fails, it is left incomplete."})
+			lines = append(lines, textLine{text: i18n.T("The member is written in place: if the upload fails, it is left incomplete.")})
 		}
-		v.ask(&filePrompt{title: "File exists", lines: lines, canceled: func() { answers <- nil },
-			buttons: []fileButton{button("Skip", conflictAnswer{}), button("Skip all", conflictAnswer{all: true}),
-				button("Overwrite", conflictAnswer{overwrite: true}), button("Overwrite all", conflictAnswer{overwrite: true, all: true})}})
+		v.ask(&filePrompt{title: i18n.T("File exists"), lines: lines, canceled: func() { answers <- nil },
+			buttons: []fileButton{button(i18n.T("Skip"), conflictAnswer{}), button(i18n.T("Skip all"), conflictAnswer{all: true}),
+				button(i18n.T("Overwrite"), conflictAnswer{overwrite: true}), button(i18n.T("Overwrite all"), conflictAnswer{overwrite: true, all: true})}})
 	})
 	select {
 	case answer := <-answers:
@@ -720,14 +719,14 @@ func (v *filesWindow) conflict(ctx context.Context, name string) (conflictAnswer
 func (v *filesWindow) askSecret(ctx context.Context, prompt string, again bool) (string, bool) {
 	message := prompt
 	if again {
-		message = "That was not accepted. " + prompt
+		message = i18n.T("That was not accepted. %s", prompt)
 	}
 	return v.askChallenge(ctx, message, false)
 }
 func (v *filesWindow) askChallenge(ctx context.Context, message string, echo bool) (string, bool) {
 	answers := make(chan *string, 1)
-	p := &filePrompt{title: "Log in to " + v.title, message: message, asks: true, secret: !echo, canceled: func() { answers <- nil },
-		buttons: []fileButton{{label: "Log in", run: func(secret string) { answers <- &secret }}}}
+	p := &filePrompt{title: i18n.T("Log in to %s", v.title), message: message, asks: true, secret: !echo, canceled: func() { answers <- nil },
+		buttons: []fileButton{{label: i18n.T("Log in"), run: func(secret string) { answers <- &secret }}}}
 	v.post(func() {
 		if ctx.Err() == nil {
 			v.ask(p)
@@ -756,10 +755,10 @@ func (v *filesWindow) warnPlain(ctx context.Context) bool {
 	answers := make(chan bool, 1)
 	v.post(func() {
 		if ctx.Err() == nil {
-			v.ask(&filePrompt{title: "Connect without encryption?",
-				message:  "Plain FTP sends your user name, password and files unencrypted: anyone on the network can read them.",
+			v.ask(&filePrompt{title: i18n.T("Connect without encryption?"),
+				message:  i18n.T("Plain FTP sends your user name, password and files unencrypted: anyone on the network can read them."),
 				canceled: func() { answers <- false },
-				buttons:  []fileButton{{label: "Send unencrypted", danger: true, run: func(string) { answers <- true }}}})
+				buttons:  []fileButton{{label: i18n.T("Send unencrypted"), danger: true, run: func(string) { answers <- true }}}})
 		}
 	})
 	select {
@@ -827,27 +826,36 @@ func (v *filesWindow) next() {
 }
 
 func transferResult(job *transferJob, dest string, err error) string {
-	done := string(job.kind)
+	done := i18n.T(string(job.kind))
 	if dest != "" {
-		done += " to " + dest
+		done += i18n.T(" to %s", dest)
 	}
 	switch {
 	case errors.Is(err, context.Canceled):
-		return done + " was canceled. Finished files were kept."
+		return i18n.T("%s was canceled. Finished files were kept.", done)
 	case err != nil:
-		return done + " stopped: " + err.Error()
+		return i18n.T("%s stopped: %s", done, err.Error())
 	case job.state.Skipped > 0:
-		return fmt.Sprintf("%s finished. Skipped %d existing files, links or special files.", done, job.state.Skipped)
+		return i18n.T("%s finished. Skipped %d existing files, links or special files.", done, job.state.Skipped)
 	}
-	return done + " finished."
+	return i18n.T("%s finished.", done)
 }
 
 // The view.
 
+// translatedColumns is columns with their titles in the interface's language.
+func translatedColumns(columns []ui.TableColumn) []ui.TableColumn {
+	columns = slices.Clone(columns)
+	for i := range columns {
+		columns[i].Title = i18n.T(columns[i].Title)
+	}
+	return columns
+}
+
 var fileColumns = []ui.TableColumn{
-	{Title: "Name", Sortable: true, MinWidth: 120},
-	{Title: "Size", Sortable: true, Width: 90, Align: s.End},
-	{Title: "Modified", Sortable: true, Width: 140},
+	{Title: i18n.K("Name"), ID: "Name", Sortable: true, MinWidth: 120},
+	{Title: i18n.K("Size"), ID: "Size", Sortable: true, Width: 90, Align: s.End},
+	{Title: i18n.K("Modified"), ID: "Modified", Sortable: true, Width: 140},
 }
 
 var (
@@ -900,7 +908,7 @@ func (v *filesWindow) view() {
 			for _, action := range actions {
 				v.button(action)
 			}
-			ui.Button("Refresh").OnClick(func() { v.active.Peek().refresh() })
+			ui.Button(i18n.T("Refresh")).OnClick(func() { v.active.Peek().refresh() })
 		})
 	})
 	v.promptDialog()
@@ -930,11 +938,11 @@ func (p *filePane) view() {
 	pane.Children(func() {
 		heading := p.label
 		if p == v.right {
-			heading = "Server: " + plainText(p.label)
+			heading = i18n.T("Server: %s", plainText(p.label))
 		}
 		ui.Text(heading).Style(paneTitle, s.Grow(0))
-		ui.TextInput(p.path).OnSubmit(func() { p.browse(strings.TrimSpace(p.path.Peek()), "") }).Label("Folder on " + p.label)
-		table := ui.Table(p.rows, func(e sftpEntry) string { return e.Name }, fileColumns, p.cell).
+		ui.TextInput(p.path).OnSubmit(func() { p.browse(strings.TrimSpace(p.path.Peek()), "") }).Label(i18n.T("Folder on %s", p.label))
+		table := ui.Table(p.rows, func(e sftpEntry) string { return e.Name }, translatedColumns(fileColumns), p.cell).
 			Sort(p.order).Select(p.cursor).OnActivate(p.open).RowHeight(26).
 			CellMenu(p.menu).DragRows(func(rows []int) any { return p.drag(rows[0]) }).
 			DragLabel(func(rows []int) string {
@@ -943,7 +951,7 @@ func (p *filePane) view() {
 				}
 				return ""
 			}).
-			RowLabel(func(e sftpEntry) string { return e.Name }).Label("Files on "+p.label).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
+			RowLabel(func(e sftpEntry) string { return e.Name }).Label(i18n.T("Files on %s", p.label)).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
 		table.OnKey(p.key)
 		table.Rows.SelectionColor(s.Palette.SurfacePressed) // the muted and accent texts are not readable on the accent
 		p.table = table
@@ -971,7 +979,7 @@ func (p *filePane) cell(e sftpEntry, col int) {
 		ui.Text(name).Style(s.SingleLine(true), marked)
 	case 1:
 		if e.IsDir {
-			ui.Text("Folder").Style(smallMuted)
+			ui.Text(i18n.T("Folder")).Style(smallMuted)
 		} else {
 			ui.Text(fileSize(e.Size)).Style(marked)
 		}
@@ -998,9 +1006,9 @@ func (p *filePane) summary() string {
 		}
 	}
 	if count > 0 {
-		return fmt.Sprintf("%d marked, %s", count, fileSize(size))
+		return i18n.T("%d marked, %s", count, fileSize(size))
 	}
-	return fmt.Sprintf("%d items", max(len(rows)-1, 0))
+	return i18n.T("%d items", max(len(rows)-1, 0))
 }
 
 func (v *filesWindow) transferBar() {
@@ -1013,19 +1021,19 @@ func (v *filesWindow) transferBar() {
 				p := v.progress.Get()
 				what := p.Name
 				if v.dest != "" {
-					what += " to " + shortName(v.dest, 40)
+					what += i18n.T(" to %s", shortName(v.dest, 40))
 				}
-				text := fmt.Sprintf("%s %s · %d/%d files", v.kind.Get(), what, p.Files, p.Total)
+				text := i18n.T("%s %s · %d/%d files", i18n.T(string(v.kind.Get())), what, p.Files, p.Total)
 				if p.PendingDirs > 0 {
-					text = fmt.Sprintf("%s %s · %d files · %s", v.kind.Get(), what, p.Files, fileSize(p.Bytes))
+					text = i18n.T("%s %s · %d files · %s", i18n.T(string(v.kind.Get())), what, p.Files, fileSize(p.Bytes))
 				} else if p.Size > 0 {
-					text += " · " + fileSize(p.Bytes) + " of " + fileSize(p.Size)
+					text += i18n.T(" · %s of %s", fileSize(p.Bytes), fileSize(p.Size))
 				}
 				if n := v.queued.Get(); n > 0 {
-					text += fmt.Sprintf(" · %d queued", n)
+					text += i18n.T(" · %d queued", n)
 				}
 				return text
-			}).Label("Transfer").Role(ui.RoleStatus).Style(s.Grow(1), s.MinWidth(200))
+			}).Label(i18n.T("Transfer")).Role(ui.RoleStatus).Style(s.Grow(1), s.MinWidth(200))
 			ui.Show(v.busy.Get, func() {
 				ui.ProgressBar(func() float64 {
 					p := v.progress.Get()
@@ -1038,8 +1046,8 @@ func (v *filesWindow) transferBar() {
 						return float64(p.Files) / float64(p.Total)
 					}
 					return -1
-				}).Label("Transfer progress").Style(s.Width(180))
-				ui.Button("Cancel").Label("Cancel transfer").OnClick(func() { v.stopJob() })
+				}).Label(i18n.T("Transfer progress")).Style(s.Width(180))
+				ui.Button(i18n.T("Cancel")).Label(i18n.T("Cancel transfer")).OnClick(func() { v.stopJob() })
 			})
 		})
 	})
@@ -1084,10 +1092,10 @@ func (v *filesWindow) promptDialog() {
 		}
 		ui.Row().Style(buttonRow, s.Wrap(true)).Children(func() {
 			if len(p.buttons) == 0 {
-				ui.PrimaryButton("Close").OnClick(func() { v.prompt.Set(nil) }).Focus()
+				ui.PrimaryButton(i18n.T("Close")).OnClick(func() { v.prompt.Set(nil) }).Focus()
 				return
 			}
-			ui.Button("Cancel").OnClick(func() { v.prompt.Set(nil) })
+			ui.Button(i18n.T("Cancel")).OnClick(func() { v.prompt.Set(nil) })
 			for i, b := range p.buttons {
 				newButton := ui.Button[string]
 				if i == 0 {

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	kalium3270 "github.com/kaliumsoft/Kalium3270"
+
+	"kaliumterm/i18n"
 )
 
 // Drives a TSO session at its READY prompt. Nothing is sent to a screen that is
@@ -29,7 +31,7 @@ var (
 	tsoLimit = 20 * time.Second
 )
 
-var errUnrecognized = errors.New("Unrecognized screen, see the terminal")
+var errUnrecognized = i18n.Error("Unrecognized screen, see the terminal")
 
 // screenRows are the screen's lines, without trailing blanks.
 func screenRows(sc kalium3270.Screen) []string {
@@ -182,11 +184,11 @@ func parseHostName(name string) (dataset, member string, err error) {
 	if found {
 		var closed bool
 		if member, closed = strings.CutSuffix(member, ")"); !closed || !tsoMember.MatchString(member) {
-			return "", "", errors.New("A member name is 1 to 8 of A-Z, 0-9, @, # and $, not starting with a digit")
+			return "", "", errors.New(i18n.T("A member name is 1 to 8 of A-Z, 0-9, @, # and $, not starting with a digit"))
 		}
 	}
 	if !validDataset(dataset) {
-		return "", "", errors.New("A dataset name is up to 44 characters, in parts of 1 to 8 of A-Z, 0-9, @, #, $ and - split by dots, none starting with a digit")
+		return "", "", errors.New(i18n.T("A dataset name is up to 44 characters, in parts of 1 to 8 of A-Z, 0-9, @, #, $ and - split by dots, none starting with a digit"))
 	}
 	return dataset, member, nil
 }
@@ -220,7 +222,7 @@ func hostError(lines []string) error {
 // tsoDatasets lists the non-VSAM datasets under prefix.
 func tsoDatasets(ctx context.Context, h mainframeScreen, prefix string) ([]string, error) {
 	if !validDataset(prefix) {
-		return nil, fmt.Errorf("%q is not a dataset name prefix", prefix)
+		return nil, fmt.Errorf(i18n.T("%q is not a dataset name prefix"), prefix)
 	}
 	lines, err := tsoCommand(ctx, h, "LISTCAT LEVEL("+prefix+")")
 	if err != nil {
@@ -249,7 +251,7 @@ type tsoDataset struct {
 func tsoMembers(ctx context.Context, h mainframeScreen, dataset string) (tsoDataset, error) {
 	var d tsoDataset
 	if !validDataset(dataset) {
-		return d, fmt.Errorf("%q is not a dataset name", dataset)
+		return d, fmt.Errorf(i18n.T("%q is not a dataset name"), dataset)
 	}
 	lines, err := tsoCommand(ctx, h, "LISTDS '"+dataset+"' MEMBERS")
 	if err != nil {
@@ -282,7 +284,7 @@ func tsoMembers(ctx context.Context, h mainframeScreen, dataset string) (tsoData
 // said about it.
 func tsoDelete(ctx context.Context, h mainframeScreen, name string) ([]string, error) {
 	if _, _, err := parseHostName(name); err != nil || name != strings.ToUpper(strings.TrimSpace(name)) {
-		return nil, fmt.Errorf("%q is not a dataset or member name", name)
+		return nil, fmt.Errorf(i18n.T("%q is not a dataset or member name"), name)
 	}
 	return tsoCommand(ctx, h, "DELETE '"+name+"'")
 }

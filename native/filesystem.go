@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kaliumterm/i18n"
 	"kaliumterm/internal/sshtransport"
 	"maps"
 	"strings"
@@ -107,7 +108,7 @@ func (f *fileSession) connect() (*fileConn, error) {
 		return nil, err
 	}
 	if f.target.SessionID != "" && options.nativeSSH == nil {
-		return fail(errors.New("SSH engine changed. Reopen Files from the saved host"))
+		return fail(errors.New(i18n.T("SSH engine changed. Reopen Files from the saved host")))
 	}
 	if options.nativeSSH != nil {
 		var ask builtinPrompt
@@ -156,7 +157,7 @@ func (f *fileSession) connect() (*fileConn, error) {
 		if reason := problem.String(); reason != "" {
 			err = errors.New(reason)
 		}
-		err = fmt.Errorf("Could not open the SSH file subsystem: %w", err)
+		err = fmt.Errorf(i18n.T("Could not open the SSH file subsystem: %w"), err)
 		if key, found := detectHostKeyProblem(problem); found {
 			login.remember() // what logged in to the jump hosts
 			options.typed = maps.Clone(f.secrets)
@@ -177,7 +178,7 @@ type hostKeyError struct {
 	options sessionOptions
 }
 
-var errLoginCanceled = errors.New("Login canceled. Refresh to try again")
+var errLoginCanceled = i18n.Error("Login canceled. Refresh to try again")
 
 // fileLogin answers what ssh asks while one connection logs in.
 type fileLogin struct {
@@ -250,7 +251,7 @@ func (f *fileSession) drop(c *fileConn) {
 // run does fn over the connection.
 func (f *fileSession) run(remote string, fn func(remoteClient) error) error {
 	if !validRemotePath(remote) {
-		return fmt.Errorf("Invalid remote path")
+		return errors.New(i18n.T("Invalid remote path"))
 	}
 	if f.target.FTP != "" {
 		c, err := f.ftpConnect()
@@ -303,7 +304,7 @@ func (f *fileSession) download(remote string, dst io.Writer, count func(int) err
 		var received uint64
 		err = c.Download(remote, countingWriter{dst, func(n int) error { received += uint64(n); return count(n) }})
 		if err == nil && entry.sizeKnown && received != entry.Size {
-			return fmt.Errorf("size mismatch: received %d bytes, expected %d. Destination unchanged", received, entry.Size)
+			return fmt.Errorf(i18n.T("size mismatch: received %d bytes, expected %d. Destination unchanged"), received, entry.Size)
 		}
 		return err
 	})

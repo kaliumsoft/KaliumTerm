@@ -17,13 +17,15 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"kaliumterm/i18n"
 )
 
 // The ways to FTP, as shown and saved.
-const (
-	ftpExplicit = "FTPS explicit" // AUTH TLS
-	ftpImplicit = "FTPS implicit"
-	ftpPlain    = "Plain FTP"
+var (
+	ftpExplicit = i18n.K("FTPS explicit") // AUTH TLS
+	ftpImplicit = i18n.K("FTPS implicit")
+	ftpPlain    = i18n.K("Plain FTP")
 )
 
 func isFTP(mode string) bool { return mode == ftpExplicit || mode == ftpImplicit || mode == ftpPlain }
@@ -33,7 +35,7 @@ const (
 	maxFTPEntries = 200_000
 )
 
-var errFTPLogin = errors.New("the server refused the login")
+var errFTPLogin = i18n.Error("the server refused the login")
 
 // ftpConn ends a connection that stays silent, and one of a canceled session.
 type ftpConn struct {
@@ -102,11 +104,11 @@ func dialFTP(ctx context.Context, address string, config *tls.Config, implicit b
 	}
 	if config != nil && !implicit {
 		if _, _, err := c.cmd(234, "AUTH TLS"); err != nil {
-			return fail(fmt.Errorf("the server does not offer TLS: %w", err))
+			return fail(fmt.Errorf(i18n.T("the server does not offer TLS: %w"), err))
 		}
 		// Anything already read would be taken as protected.
 		if c.text.R.Buffered() > 0 {
-			return fail(errors.New("unexpected data before TLS"))
+			return fail(errors.New(i18n.T("unexpected data before TLS")))
 		}
 		secured := tls.Client(raw, config)
 		if err := secured.HandshakeContext(ctx); err != nil {
@@ -135,7 +137,7 @@ func (c *ftpClient) fail(err error) error {
 func (c *ftpClient) cmd(want int, format string, args ...any) (int, string, error) {
 	line := fmt.Sprintf(format, args...)
 	if strings.ContainsAny(line, "\r\n\x00") {
-		return 0, "", errors.New("a name or password with a line break cannot be used over FTP")
+		return 0, "", errors.New(i18n.T("a name or password with a line break cannot be used over FTP"))
 	}
 	if err := c.text.PrintfLine("%s", line); err != nil {
 		return 0, "", c.fail(err)
@@ -156,14 +158,14 @@ func (c *ftpClient) login(user, password string) error {
 	case code == 530:
 		return fmt.Errorf("%w: %s", errFTPLogin, plainText(message))
 	case code != 230 && code != 232:
-		return fmt.Errorf("FTP login: %d %s", code, plainText(message))
+		return fmt.Errorf(i18n.T("FTP login: %d %s"), code, plainText(message))
 	}
 	if c.tls != nil {
 		if _, _, err := c.cmd(2, "PBSZ 0"); err != nil {
 			return err
 		}
 		if _, _, err := c.cmd(2, "PROT P"); err != nil {
-			return fmt.Errorf("the server does not encrypt data connections: %w", err)
+			return fmt.Errorf(i18n.T("the server does not encrypt data connections: %w"), err)
 		}
 	}
 	if _, _, err := c.cmd(2, "TYPE I"); err != nil {
@@ -178,7 +180,7 @@ func (c *ftpClient) login(user, password string) error {
 		// Name format 1 is IFS paths, which also reach /QSYS.LIB members;
 		// list format 1 is the Unix one.
 		if _, _, err := c.cmd(2, "SITE NAMEFMT 1"); err != nil {
-			return fmt.Errorf("IBM i refused IFS path names: %w", err)
+			return fmt.Errorf(i18n.T("IBM i refused IFS path names: %w"), err)
 		}
 		if _, _, err := c.cmd(2, "SITE LISTFMT 1"); err != nil && c.broke {
 			return err
@@ -222,7 +224,7 @@ func (c *ftpClient) pwd() (string, error) {
 			break
 		}
 	}
-	return "", errors.New("the server did not report an absolute folder path")
+	return "", errors.New(i18n.T("the server did not report an absolute folder path"))
 }
 
 var (
@@ -252,7 +254,7 @@ func (c *ftpClient) passive() (ftpConn, error) {
 		}
 	}
 	if port < 1 || port > 65535 {
-		return ftpConn{}, errors.New("invalid passive mode reply")
+		return ftpConn{}, errors.New(i18n.T("invalid passive mode reply"))
 	}
 	return dialFTPConn(c.ctx, net.JoinHostPort(c.ip, strconv.Itoa(port)))
 }
@@ -273,7 +275,7 @@ func (c *ftpClient) transfer(upload bool, fn func(net.Conn) error, format string
 		secured := tls.Client(raw, c.tls)
 		if err := secured.HandshakeContext(c.ctx); err != nil {
 			c.broke = true
-			return fmt.Errorf("TLS on the data connection: %w", err)
+			return fmt.Errorf(i18n.T("TLS on the data connection: %w"), err)
 		}
 		data = secured
 	}
@@ -313,7 +315,7 @@ func (c *ftpClient) List(dir string) ([]sftpEntry, error) {
 	var raw []byte
 	err := c.transfer(false, func(data net.Conn) (err error) {
 		if raw, err = io.ReadAll(io.LimitReader(data, maxFTPListing+1)); err == nil && len(raw) > maxFTPListing {
-			err = errors.New("the folder listing is too large")
+			err = errors.New(i18n.T("the folder listing is too large"))
 		}
 		return err
 	}, "%s", command)
@@ -329,14 +331,14 @@ func (c *ftpClient) List(dir string) ([]sftpEntry, error) {
 		e, ok := parse(line, time.Now())
 		if !ok {
 			// A file left out here would later be overwritten without asking.
-			return nil, fmt.Errorf("the server's folder listing is not understood: %s", plainText(line))
+			return nil, fmt.Errorf(i18n.T("the server's folder listing is not understood: %s"), plainText(line))
 		}
 		// A name with a path in it could reach outside the folder.
 		if validateFilename(e.Name) != nil {
 			continue
 		}
 		if len(entries) >= maxFTPEntries {
-			return nil, errors.New("the folder has too many entries")
+			return nil, errors.New(i18n.T("the folder has too many entries"))
 		}
 		entries = append(entries, e)
 	}
@@ -475,7 +477,7 @@ func (c *ftpClient) Upload(name string, src io.Reader, _ uint32) error {
 		}
 		var reply *textproto.Error
 		if removed != nil && !(errors.As(removed, &reply) && reply.Code == 550) {
-			err = fmt.Errorf("%w (an incomplete %s may remain)", err, tmp)
+			err = fmt.Errorf(i18n.T("%w (an incomplete %s may remain)"), err, tmp)
 		}
 		return err
 	}
@@ -499,7 +501,7 @@ func (c *ftpClient) Upload(name string, src io.Reader, _ uint32) error {
 	}
 	if err := c.Rename(tmp, name); err != nil {
 		if back := c.Rename(backup, name); back != nil {
-			return fmt.Errorf("%w (the old file is now %s)", err, backup)
+			return fmt.Errorf(i18n.T("%w (the old file is now %s)"), err, backup)
 		}
 		_ = c.Remove(tmp, false)
 		return err

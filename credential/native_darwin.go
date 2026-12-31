@@ -144,6 +144,8 @@ import (
 	"slices"
 	"unicode/utf8"
 	"unsafe"
+
+	"kaliumterm/i18n"
 )
 
 func readKeychainPassword(service, id string, maxSize int) ([]byte, error) {
@@ -165,7 +167,7 @@ func readKeychainPassword(service, id string, maxSize int) ([]byte, error) {
 		defer clear(raw)
 		return slices.Clone(raw), nil
 	default:
-		return nil, fmt.Errorf("read macOS Keychain credential (status %d)", status)
+		return nil, fmt.Errorf(i18n.T("read macOS Keychain credential (status %d)"), status)
 	}
 }
 
@@ -176,14 +178,14 @@ func readNativeCredential(service, id string) (string, error) {
 	}
 	defer clear(raw)
 	if !utf8.Valid(raw) {
-		return "", errors.New("macOS Keychain credential contains invalid UTF-8")
+		return "", errors.New(i18n.T("macOS Keychain credential contains invalid UTF-8"))
 	}
 	return string(raw), nil
 }
 
 func writeNativeCredential(service, id, value string) error {
 	if uint64(len(value)) > math.MaxUint32 {
-		return errors.New("credential is too long for macOS Keychain")
+		return errors.New(i18n.T("credential is too long for macOS Keychain"))
 	}
 	serviceName := C.CString(service)
 	defer C.free(unsafe.Pointer(serviceName))
@@ -195,5 +197,5 @@ func writeNativeCredential(service, id, value string) error {
 	if status == C.errSecSuccess || (value == "" && status == C.errSecItemNotFound) {
 		return nil
 	}
-	return fmt.Errorf("write macOS Keychain credential (status %d)", status)
+	return fmt.Errorf(i18n.T("write macOS Keychain credential (status %d)"), status)
 }

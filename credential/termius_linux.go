@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os/exec"
 	"time"
+
+	"kaliumterm/i18n"
 )
 
 func ReadTermiusLocalKey() ([]byte, error) {
@@ -14,7 +16,7 @@ func ReadTermiusLocalKey() ([]byte, error) {
 	data, err := cmd.Output()
 	if err != nil || len(data) == 0 || len(data) > 1024 {
 		clear(data)
-		return nil, fmt.Errorf("%w (Secret Service and secret-tool are required)", ErrTermiusKeyUnavailable)
+		return nil, fmt.Errorf(i18n.T("%w (Secret Service and secret-tool are required)"), ErrTermiusKeyUnavailable)
 	}
 	return data, nil
 }

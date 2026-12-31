@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"sync/atomic"
 
+	"kaliumterm/i18n"
 	"kaliumterm/privatefile"
 )
 
@@ -26,9 +27,9 @@ func PlainSaves() int64 { return plainSaves.Load() }
 
 // PlainWarning tells the user where plain text secrets are.
 func PlainWarning() string {
-	message := "Saved in plain text, not encrypted, in " + plainFolder() + "."
+	message := i18n.T("Saved in plain text, not encrypted, in %s.", plainFolder())
 	if runtime.GOOS == "linux" {
-		message += " Install secret-tool (package libsecret-tools), then save the password again to keep it in the system keyring."
+		message += i18n.T(" Install secret-tool (package libsecret-tools), then save the password again to keep it in the system keyring.")
 	}
 	return message
 }
@@ -54,7 +55,7 @@ func readPlain(id string) (string, bool, error) {
 		return "", false, nil
 	}
 	if err != nil {
-		return "", false, fmt.Errorf("read saved password: %w", err)
+		return "", false, fmt.Errorf(i18n.T("read saved password: %w"), err)
 	}
 	return string(raw), true, nil
 }

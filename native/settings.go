@@ -1,6 +1,7 @@
 package native
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -14,6 +15,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"kaliumterm/i18n"
 	"kaliumterm/storage"
 )
 
@@ -21,7 +23,7 @@ import (
 // change saved and applied to the open terminals at once.
 
 // settingsSections are the sections of the Settings sidebar.
-var settingsSections = []string{"Appearance", "Terminal", "Connections", "Serial", "5250"}
+var settingsSections = []string{i18n.K("Appearance"), i18n.K("Terminal"), i18n.K("Connections"), i18n.K("Serial"), "5250"}
 
 // terminalFontChoices are monospace fonts common on Windows, macOS and
 // Linux. The font box takes any installed family typed into it as well.
@@ -33,7 +35,7 @@ var terminalFontChoices = []string{
 var (
 	termTypeChoices = []string{"xterm-256color", "xterm", "screen-256color", "tmux-256color", "linux", "vt220", "vt100"}
 	baudChoices     = []string{"300", "1200", "2400", "4800", "9600", "19200", "38400", "57600", "115200", "230400", "460800", "921600"}
-	themeModes      = []string{"Dark", "Light", "Match system"}
+	themeModes      = []string{i18n.K("Dark"), i18n.K("Light"), i18n.K("Match system")}
 )
 
 // localShellChoices are the common shells installed here. The shell box
@@ -90,7 +92,7 @@ func (a *nativeApp) openSettingsFor(t *tab) {
 	}
 	st.frame = newWindowFrame(func() *mygo.Window { return st.window })
 	window := mygo.NewWindow(framed(mygo.WindowOptions{
-		Title: "Settings", Width: 900, Height: 680, MinWidth: 640, MinHeight: 420,
+		Title: i18n.T("Settings"), Width: 900, Height: 680, MinWidth: 640, MinHeight: 420,
 		Content: ui.View(a.settingsView),
 	}))
 	st.window = window
@@ -136,7 +138,7 @@ func (a *nativeApp) saveSettings(edit func(*storage.Settings), failed func()) {
 		}
 		a.update(func() {
 			if err != nil {
-				a.settings.problem.Set("The settings could not be saved: " + err.Error())
+				a.settings.problem.Set(i18n.T("The settings could not be saved: %s", err.Error()))
 				if failed != nil {
 					failed()
 				}
@@ -200,22 +202,22 @@ func (a *nativeApp) settingsView() {
 		frame = newWindowFrame(func() *mygo.Window { return nil })
 	}
 	ui.Column().Style(fillStyle, s.Background(s.Palette.Background)).Children(func() {
-		frame.titleBar(func() { ui.Text("Settings").Style(titleStyle); ui.Spacer() })
+		frame.titleBar(func() { ui.Text(i18n.T("Settings")).Style(titleStyle); ui.Spacer() })
 		ui.DynamicOn(st.target.Get, func(t *tab) {
 			sections := settingsSections
 			if t != nil {
 				sections = settingsSections[:2]
 				ui.Row().Style(toolbarStyle).Children(func() {
-					ui.Text(func() string { return "Session settings · " + t.title.Get() }).Style(titleStyle, s.Grow(1), s.MinWidth(0))
-					ui.Button("Use global settings").OnClick(func() { t.override.Set(nil); a.applyTab(t, a.prefs) })
+					ui.Text(func() string { return i18n.T("Session settings · %s", t.title.Get()) }).Style(titleStyle, s.Grow(1), s.MinWidth(0))
+					ui.Button(i18n.T("Use global settings")).OnClick(func() { t.override.Set(nil); a.applyTab(t, a.prefs) })
 				})
 			}
 			ui.Row().Style(settingsBody).Children(func() {
 				ui.Sidebar(st.section, func() {
 					for _, section := range sections {
-						ui.SidebarItem(section, nil, section)
+						ui.SidebarItem(section, nil, i18n.T(section))
 					}
-				}).Label("Settings sections").Style(settingsSidebar)
+				}).Label(i18n.T("Settings sections")).Style(settingsSidebar)
 				// A ScrollView per section: each shows from the top.
 				ui.DynamicOn(st.section.Get, func(section string) {
 					ui.ScrollView().Style(settingsPane).Children(func() {
@@ -242,7 +244,7 @@ func (a *nativeApp) settingsView() {
 				ui.Text(st.problem).Style(errorText, s.Grow(1), s.MinWidth(0))
 			})
 			ui.Spacer()
-			ui.Button("Done").Label("Close settings").OnClick(a.closeSettings)
+			ui.Button(i18n.T("Done")).Label(i18n.T("Close settings")).OnClick(a.closeSettings)
 		})
 	})
 }
@@ -250,7 +252,7 @@ func (a *nativeApp) settingsView() {
 func (a *nativeApp) appearanceSettings() {
 	t := a.settings.target.Peek()
 	if t == nil {
-		settingsHeading("Interface")
+		settingsHeading(i18n.T("Interface"))
 		mode := setting(a, func(s storage.Settings) int {
 			switch {
 			case s.UIFollowSystem:
@@ -260,78 +262,92 @@ func (a *nativeApp) appearanceSettings() {
 			}
 			return 0
 		}, func(s *storage.Settings, mode int) { s.UIFollowSystem, s.LightUI = mode == 2, mode == 1 })
-		settingRow("Theme", "The colors of the window around the terminals.", func() {
-			ui.Segmented(mode, themeModes...).Label("Interface theme")
+		settingRow(i18n.T("Theme"), i18n.T("The colors of the window around the terminals."), func() {
+			ui.Segmented(mode, trAll(themeModes)...).Label(i18n.T("Interface theme"))
 		})
-
+		a.languageSetting()
 	}
-	settingsHeading("Terminal theme")
+	settingsHeading(i18n.T("Terminal theme"))
 	scheme := setting(a, func(s storage.Settings) string { return paletteNamed(s.ColorScheme).Name },
 		func(s *storage.Settings, name string) { s.ColorScheme = name })
-	ui.Row().Style(themeGrid).Role(ui.RoleRadioGroup).Label("Terminal theme").Children(func() {
+	ui.Row().Style(themeGrid).Role(ui.RoleRadioGroup).Label(i18n.T("Terminal theme")).Children(func() {
 		for _, palette := range terminalPalettes {
 			themeCard(palette, scheme)
 		}
 	})
 
-	settingsHeading("Font")
+	settingsHeading(i18n.T("Font"))
 	family := setting(a, func(s storage.Settings) string { return s.FontFamily }, func(s *storage.Settings, f string) { s.FontFamily = f })
-	settingRow("Font family", "Any installed font; characters it lacks come from Consolas or Menlo.", func() {
-		ui.Combobox(family, terminalFontChoices).Placeholder("Consolas (default)").Label("Font family").Style(s.Width(220))
+	settingRow(i18n.T("Font family"), i18n.T("Any installed font; characters it lacks come from Consolas or Menlo."), func() {
+		ui.Combobox(family, terminalFontChoices).Placeholder(i18n.T("Consolas (default)")).Label(i18n.T("Font family")).Style(s.Width(220))
 	})
 	size := setting(a, func(s storage.Settings) float64 { return float64(max(10, min(32, s.FontSize))) },
 		func(s *storage.Settings, v float64) { s.FontSize = float32(v) })
-	settingRow("Font size", "", func() {
-		numberStepper(size, 10, 32, 1, "Font size", func(v float64) string { return fmt.Sprintf("%g pt", v) })
+	settingRow(i18n.T("Font size"), "", func() {
+		numberStepper(size, 10, 32, 1, i18n.T("Font size"), func(v float64) string { return fmt.Sprintf("%g pt", v) })
 	})
 	lineHeight := setting(a, func(s storage.Settings) float64 { return float64(max(1, min(2, s.LineHeight))) },
 		func(s *storage.Settings, v float64) { s.LineHeight = float32(v) })
-	settingRow("Line height", "", func() {
-		numberStepper(lineHeight, 1, 2, 0.1, "Line height", func(v float64) string { return fmt.Sprintf("%.1f×", v) })
+	settingRow(i18n.T("Line height"), "", func() {
+		numberStepper(lineHeight, 1, 2, 0.1, i18n.T("Line height"), func(v float64) string { return fmt.Sprintf("%.1f×", v) })
 	})
 	ligatures := setting(a, func(s storage.Settings) bool { return s.Ligatures }, func(s *storage.Settings, on bool) { s.Ligatures = on })
-	settingSwitch("Ligatures", "Join symbols such as -> and != in fonts that have them, as Fira Code and Cascadia Code.", ligatures)
+	settingSwitch(i18n.T("Ligatures"), i18n.T("Join symbols such as -> and != in fonts that have them, as Fira Code and Cascadia Code."), ligatures)
 
-	settingsHeading("Preview")
+	settingsHeading(i18n.T("Preview"))
 	ui.DynamicOn(func() terminalPrefs { return terminalPrefsOf(a.currentSettings(t)) }, terminalPreview)
 }
 
 func (a *nativeApp) terminalSettings() {
-	settingsHeading("Cursor")
+	settingsHeading(i18n.T("Cursor"))
 	cursor := choiceSetting(a, []string{"Block", "Bar", "Underline"},
 		func(s storage.Settings) string { return s.Cursor }, func(s *storage.Settings, c string) { s.Cursor = c })
-	settingRow("Cursor shape", "", func() {
-		ui.Segmented(cursor, "Block", "Bar", "Underline").Label("Cursor shape")
+	settingRow(i18n.T("Cursor shape"), "", func() {
+		ui.Segmented(cursor, i18n.T("Block"), i18n.T("Bar"), i18n.T("Underline")).Label(i18n.T("Cursor shape"))
 	})
 	blink := setting(a, func(s storage.Settings) bool { return s.CursorBlink }, func(s *storage.Settings, on bool) { s.CursorBlink = on })
-	settingSwitch("Blinking cursor", "", blink)
+	settingSwitch(i18n.T("Blinking cursor"), "", blink)
 
-	settingsHeading("Mouse and clipboard")
+	settingsHeading(i18n.T("Mouse and clipboard"))
 	copySelect := setting(a, func(s storage.Settings) bool { return s.CopyOnSelect }, func(s *storage.Settings, on bool) { s.CopyOnSelect = on })
-	settingSwitch("Copy on select", "Selecting text copies it to the clipboard.", copySelect)
+	settingSwitch(i18n.T("Copy on select"), i18n.T("Selecting text copies it to the clipboard."), copySelect)
 	paste := setting(a, func(s storage.Settings) bool { return s.RightClickPaste }, func(s *storage.Settings, on bool) { s.RightClickPaste = on })
-	settingSwitch("Right-click paste", "A right-click pastes; without copy on select it copies a selection first.", paste)
+	settingSwitch(i18n.T("Right-click paste"), i18n.T("A right-click pastes; without copy on select it copies a selection first."), paste)
 	links := setting(a, func(s storage.Settings) bool { return s.OpenLinks }, func(s *storage.Settings, on bool) { s.OpenLinks = on })
-	settingSwitch("Open links", "Ctrl+click an http or https link to open it in the browser, or a file path in an SSH session to download it.", links)
+	settingSwitch(i18n.T("Open links"), i18n.T("Ctrl+click an http or https link to open it in the browser, or a file path in an SSH session to download it."), links)
 	if a.settings.target.Peek() == nil {
 		a.downloadFolderSetting()
 	}
 	clipboard := setting(a, func(s storage.Settings) bool { return s.ClipboardWrite }, func(s *storage.Settings, on bool) { s.ClipboardWrite = on })
-	settingSwitch("Programs can copy", "Let programs, such as tmux or vim over SSH, set the clipboard. Only for hosts you trust.", clipboard)
+	settingSwitch(i18n.T("Programs can copy"), i18n.T("Let programs, such as tmux or vim over SSH, set the clipboard. Only for hosts you trust."), clipboard)
 
-	settingsHeading("Scrollback")
+	settingsHeading(i18n.T("Scrollback"))
 	scrollback := setting(a, func(s storage.Settings) float64 { return float64(min(s.Scrollback, 100_000)) },
 		func(s *storage.Settings, v float64) { s.Scrollback = uint(v) })
-	settingRow("Scrollback lines", "Lines kept above the screen, up to 100,000.", func() {
-		ui.NumberInput(scrollback, 0, 100_000, 1000).Label("Scrollback lines").Style(s.Width(140))
+	settingRow(i18n.T("Scrollback lines"), i18n.T("Lines kept above the screen, up to 100,000."), func() {
+		ui.NumberInput(scrollback, 0, 100_000, 1000).Label(i18n.T("Scrollback lines")).Style(s.Width(140))
 	})
 
 	if a.settings.target.Peek() != nil {
 		return
 	}
-	settingsHeading("Sessions")
+	settingsHeading(i18n.T("Sessions"))
 	ask := setting(a, func(s storage.Settings) bool { return !s.SkipCloseConfirm }, func(s *storage.Settings, on bool) { s.SkipCloseConfirm = !on })
-	settingSwitch("Confirm closing", "Ask before closing a running session. Saved hosts can also skip it one by one.", ask)
+	settingSwitch(i18n.T("Confirm closing"), i18n.T("Ask before closing a running session. Saved hosts can also skip it one by one."), ask)
+}
+
+// languageSetting chooses the language of the interface, "" for the system's.
+func (a *nativeApp) languageSetting() {
+	language := setting(a, func(s storage.Settings) string { return s.Language }, func(s *storage.Settings, code string) { s.Language = code })
+	codes, names := []string{""}, map[string]string{"": i18n.T("System default")}
+	for _, l := range i18n.Languages() {
+		codes = append(codes, l.Code)
+		names[l.Code] = l.Name
+	}
+	settingRow(i18n.T("Language"), i18n.T("Takes effect after restarting KaliumTerm."), func() {
+		ui.SelectNamed(language, codes, func(code string) string { return cmp.Or(names[code], code) }).
+			Label(i18n.T("Language")).Style(s.Width(220))
+	})
 }
 
 // downloadFolderSetting is a global setting: sessions do not have their own.
@@ -342,14 +358,14 @@ func (a *nativeApp) downloadFolderSetting() {
 	}
 	ui.Row().Style(settingRowStyle).Children(func() {
 		ui.Column().Style(settingText).Children(func() {
-			ui.Text("Download folder")
+			ui.Text(i18n.T("Download folder"))
 			ui.Text(func() string {
 				folder, missing, err := downloadFolder(saved())
 				switch {
 				case err != nil:
 					return err.Error()
 				case missing:
-					return plainText(saved()) + " is not there. Downloads go to " + plainText(folder)
+					return i18n.T("%s is not there. Downloads go to %s", plainText(saved()), plainText(folder))
 				}
 				return plainText(folder)
 			}).Style(smallMuted, s.BreakAll(true))
@@ -358,7 +374,7 @@ func (a *nativeApp) downloadFolderSetting() {
 			folderButtons(saved, func() {
 				from, _, _ := downloadFolder(saved())
 				a.chooseFolder(a.settings.window, from, save)
-			}, func() { save("") }, "The system's Downloads folder is already in use.", "Download to the system's Downloads folder.")
+			}, func() { save("") }, i18n.T("The system's Downloads folder is already in use."), i18n.T("Download to the system's Downloads folder."))
 		})
 	})
 }
@@ -366,8 +382,8 @@ func (a *nativeApp) downloadFolderSetting() {
 // folderButtons choose a download folder, or go back to the default one,
 // which the second is disabled for while unused.
 func folderButtons(saved func() string, choose, useDefault func(), unused, back string) {
-	ui.Button("Choose…").Label("Choose download folder").OnClick(choose)
-	ui.Button("Use default").Disabled(func() bool { return saved() == "" }).
+	ui.Button(i18n.T("Choose…")).Label(i18n.T("Choose download folder")).OnClick(choose)
+	ui.Button(i18n.T("Use default")).Disabled(func() bool { return saved() == "" }).
 		Tooltip(func() string {
 			if saved() == "" {
 				return unused
@@ -377,63 +393,65 @@ func folderButtons(saved func() string, choose, useDefault func(), unused, back 
 }
 
 func (a *nativeApp) connectionSettings() {
-	settingsHeading("SSH and Telnet")
+	settingsHeading(i18n.T("SSH and Telnet"))
 	termType := setting(a, func(s storage.Settings) string { return s.TermType }, func(s *storage.Settings, t string) { s.TermType = t })
-	settingRow("Terminal type", "The TERM a server is told, when a host sets none.", func() {
-		ui.Combobox(termType, termTypeChoices).Label("Terminal type").Style(s.Width(220))
+	settingRow(i18n.T("Terminal type"), i18n.T("The TERM a server is told, when a host sets none."), func() {
+		ui.Combobox(termType, termTypeChoices).Label(i18n.T("Terminal type")).Style(s.Width(220))
 	})
 	keepalive := setting(a, func(s storage.Settings) float64 { return float64(min(s.KeepaliveSecs, 3600)) },
 		func(s *storage.Settings, v float64) { s.KeepaliveSecs = uint64(v) })
-	settingRow("Keepalive interval", "Seconds between SSH and 5250 keepalives; 0 turns them off.", func() {
-		ui.NumberInput(keepalive, 0, 3600, 5).Label("Keepalive interval").Style(s.Width(140))
+	settingRow(i18n.T("Keepalive interval"), i18n.T("Seconds between SSH and 5250 keepalives; 0 turns them off."), func() {
+		ui.NumberInput(keepalive, 0, 3600, 5).Label(i18n.T("Keepalive interval")).Style(s.Width(140))
 	})
 
-	settingsHeading("Telnet login")
+	settingsHeading(i18n.T("Telnet login"))
 	userPrompts := setting(a, func(s storage.Settings) string { return s.TelnetUserPrompts }, func(s *storage.Settings, p string) { s.TelnetUserPrompts = p })
-	settingRow("Extra username prompts", "Answered with the host's username, besides login, username and user. Separate them with commas.", func() {
-		ui.TextInput(userPrompts).Placeholder("Benutzer, User ID").Label("Extra username prompts").Style(s.Width(260))
+	settingRow(i18n.T("Extra username prompts"), i18n.T("Answered with the host's username, besides login, username and user. Separate them with commas."), func() {
+		ui.TextInput(userPrompts).Placeholder(i18n.T("Benutzer, User ID")).Label(i18n.T("Extra username prompts")).Style(s.Width(260))
 	})
 	passwordPrompts := setting(a, func(s storage.Settings) string { return s.TelnetPasswordPrompts }, func(s *storage.Settings, p string) { s.TelnetPasswordPrompts = p })
-	settingRow("Extra password prompts", "Answered with the host's saved password, besides password. Telnet sends both unencrypted.", func() {
-		ui.TextInput(passwordPrompts).Placeholder("Kennwort, Passcode").Label("Extra password prompts").Style(s.Width(260))
+	settingRow(i18n.T("Extra password prompts"), i18n.T("Answered with the host's saved password, besides password. Telnet sends both unencrypted."), func() {
+		ui.TextInput(passwordPrompts).Placeholder(i18n.T("Kennwort, Passcode")).Label(i18n.T("Extra password prompts")).Style(s.Width(260))
 	})
 
-	settingsHeading("Local terminal")
+	settingsHeading(i18n.T("Local terminal"))
 	shells := localShellChoices()
 	shell := setting(a, func(s storage.Settings) string { return s.LocalShell }, func(s *storage.Settings, p string) { s.LocalShell = p })
-	settingRow("Shell", "The program a local shell runs; empty for the system's.", func() {
-		suggestInput(shell, func() []string { return shells }).Placeholder("System default").Label("Local shell").Style(s.Width(260))
+	settingRow(i18n.T("Shell"), i18n.T("The program a local shell runs; empty for the system's."), func() {
+		suggestInput(shell, func() []string { return shells }).Placeholder(i18n.T("System default")).Label(i18n.T("Local shell")).Style(s.Width(260))
 	})
 }
 
 func (a *nativeApp) serialSettings() {
-	settingsHeading("Serial defaults")
+	settingsHeading(i18n.T("Serial defaults"))
 	path := setting(a, func(s storage.Settings) string { return s.Serial.Path }, func(s *storage.Settings, p string) { s.Serial.Path = p })
-	settingRow("Device", "", func() {
-		ui.TextInput(path).Placeholder("COM3 or /dev/ttyUSB0").Label("Serial device").Style(s.Width(220))
+	settingRow(i18n.T("Device"), "", func() {
+		ui.TextInput(path).Placeholder(i18n.T("COM3 or /dev/ttyUSB0")).Label(i18n.T("Serial device")).Style(s.Width(220))
 	})
 	baud := setting(a, func(s storage.Settings) string { return strconv.FormatUint(uint64(s.Serial.Baud), 10) }, func(s *storage.Settings, v string) {
 		if n, err := strconv.ParseUint(v, 10, 32); err == nil && n > 0 {
 			s.Serial.Baud = uint32(n)
 		}
 	})
-	settingRow("Baud rate", "", func() {
-		ui.Combobox(baud, baudChoices).Label("Baud rate").Style(s.Width(140))
+	settingRow(i18n.T("Baud rate"), "", func() {
+		ui.Combobox(baud, baudChoices).Label(i18n.T("Baud rate")).Style(s.Width(140))
 	})
 	dataBits := choiceSetting(a, []string{"5", "6", "7", "8"}, func(s storage.Settings) string { return strconv.Itoa(int(s.Serial.DataBits)) },
 		func(s *storage.Settings, v string) { n, _ := strconv.ParseUint(v, 10, 8); s.Serial.DataBits = uint8(n) })
-	settingRow("Data bits", "", func() { ui.Segmented(dataBits, "5", "6", "7", "8").Label("Data bits") })
+	settingRow(i18n.T("Data bits"), "", func() { ui.Segmented(dataBits, "5", "6", "7", "8").Label(i18n.T("Data bits")) })
 	stopBits := choiceSetting(a, []string{"1", "2"}, func(s storage.Settings) string { return strconv.Itoa(int(s.Serial.StopBits)) },
 		func(s *storage.Settings, v string) { n, _ := strconv.ParseUint(v, 10, 8); s.Serial.StopBits = uint8(n) })
-	settingRow("Stop bits", "", func() { ui.Segmented(stopBits, "1", "2").Label("Stop bits") })
+	settingRow(i18n.T("Stop bits"), "", func() { ui.Segmented(stopBits, "1", "2").Label(i18n.T("Stop bits")) })
 	parity := choiceSetting(a, []string{"None", "Even", "Odd"}, func(s storage.Settings) string { return s.Serial.Parity },
 		func(s *storage.Settings, v string) { s.Serial.Parity = v })
-	settingRow("Parity", "", func() { ui.Segmented(parity, "None", "Even", "Odd").Label("Parity") })
+	settingRow(i18n.T("Parity"), "", func() { ui.Segmented(parity, i18n.T("None"), i18n.T("Even"), i18n.T("Odd")).Label(i18n.T("Parity")) })
 	flow := choiceSetting(a, []string{"None", "Hardware", "Software"}, func(s storage.Settings) string { return s.Serial.Flow },
 		func(s *storage.Settings, v string) { s.Serial.Flow = v })
-	settingRow("Flow control", "", func() { ui.Segmented(flow, "None", "Hardware", "Software").Label("Flow control") })
+	settingRow(i18n.T("Flow control"), "", func() {
+		ui.Segmented(flow, i18n.T("None"), i18n.T("Hardware"), i18n.T("Software")).Label(i18n.T("Flow control"))
+	})
 	latin1 := setting(a, func(s storage.Settings) bool { return s.Serial.Latin1 }, func(s *storage.Settings, on bool) { s.Serial.Latin1 = on })
-	settingSwitch("Latin-1", "Read and write Latin-1 text rather than UTF-8.", latin1)
+	settingSwitch(i18n.T("Latin-1"), i18n.T("Read and write Latin-1 text rather than UTF-8."), latin1)
 }
 
 func settingsHeading(title string) {
@@ -465,11 +483,11 @@ func numberStepper(value *ui.Signal[float64], lo, hi, step float64, label string
 		}
 	}
 	ui.Row().Group().Role(ui.RoleGroup).Label(label).Style(stepperStyle).Children(func() {
-		ui.ButtonBase().Label("Decrease " + strings.ToLower(label)).Style(stepperButton).
+		ui.ButtonBase().Label(i18n.T("Decrease %s", strings.ToLower(label))).Style(stepperButton).
 			Disabled(func() bool { return value.Get() <= lo }).OnClick(stepBy(-1)).
 			Children(func() { ui.Text("−").Style(stepperGlyph) })
 		ui.Text(func() string { return format(value.Get()) }).Style(stepperValue)
-		ui.ButtonBase().Label("Increase " + strings.ToLower(label)).Style(stepperButton).
+		ui.ButtonBase().Label(i18n.T("Increase %s", strings.ToLower(label))).Style(stepperButton).
 			Disabled(func() bool { return value.Get() >= hi }).OnClick(stepBy(1)).
 			Children(func() { ui.Text("+").Style(stepperGlyph) })
 	})
@@ -524,7 +542,7 @@ func terminalPreview(prefs terminalPrefs) {
 	line := func(fn func()) {
 		ui.Row().Style(s.Height(font.Size*1.3*font.LineHeight), s.Align(s.Center)).Children(fn)
 	}
-	ui.Column().Label("Preview").Style(previewStyle, s.Background(s.Hex("#"+palette.Background)), s.Font(font.Family),
+	ui.Column().Label(i18n.T("Preview")).Style(previewStyle, s.Background(s.Hex("#"+palette.Background)), s.Font(font.Family),
 		s.FontSize(font.Size), s.TextColor(fg)).
 		DrawOver(func(p *ui.Painter, r ui.Rect) { drawCRT(p, r, palette.Name) }).Children(func() {
 		line(func() {

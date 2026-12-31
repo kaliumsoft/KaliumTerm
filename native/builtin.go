@@ -15,6 +15,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"kaliumterm/credential"
+	"kaliumterm/i18n"
 	tr "kaliumterm/internal/sshtransport"
 	"kaliumterm/internal/sshtransport/builtin"
 )
@@ -103,7 +104,7 @@ func (w *workspace) builtinBackend(ask, challenge builtinPrompt) builtin.Backend
 			if password && len(tries[id]) > 0 {
 				return "", rejected
 			}
-			return "", errors.New("no credential available")
+			return "", errors.New(i18n.T("no credential available"))
 		},
 	}
 }
@@ -193,15 +194,15 @@ func (w *workspace) runBuiltin(ctx context.Context, s *session, p *pendingTermin
 func builtinOptions(o sessionOptions) (*tr.Options, error) {
 	user, host, _ := cutUser(o.Destination)
 	if user == "" || host == "" || !validForwardHost(host) {
-		return nil, tr.Failure(tr.Unsupported, errors.New("built-in SSH needs a direct host and username"))
+		return nil, tr.Failure(tr.Unsupported, errors.New(i18n.T("built-in SSH needs a direct host and username")))
 	}
 	if !destinationPattern.MatchString(o.Destination) {
-		return nil, fmt.Errorf("invalid SSH destination")
+		return nil, errors.New(i18n.T("invalid SSH destination"))
 	}
 	result := &tr.Options{Host: host, User: user, Port: o.Port, KeyPath: o.keyPath, Credentials: o.credentials, Term: o.termType}
 	for _, j := range o.jumps {
 		if j.nativeSSH == nil {
-			return nil, fmt.Errorf("select Built-in SSH for every jump host")
+			return nil, errors.New(i18n.T("select Built-in SSH for every jump host"))
 		}
 		result.Jumps = append(result.Jumps, *j.nativeSSH)
 	}
@@ -239,7 +240,7 @@ func (w *workspace) connectionKey(o sessionOptions) [32]byte {
 	return [32]byte(h.Sum(nil))
 }
 
-var errSeparate = errors.New("Cannot reuse the terminal connection")
+var errSeparate = i18n.Error("Cannot reuse the terminal connection")
 
 func (w *workspace) sharedFiles(ctx context.Context, target fileTarget, o sessionOptions) (io.ReadWriteCloser, error) {
 	s := w.lookup(target.SessionID)

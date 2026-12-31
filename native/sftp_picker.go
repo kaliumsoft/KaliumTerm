@@ -8,6 +8,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"kaliumterm/i18n"
 	"kaliumterm/storage"
 )
 
@@ -133,7 +134,7 @@ func (a *nativeApp) sftpChoices(filter string) []sftpChoice {
 		if destination == "" {
 			continue
 		}
-		title, detail := t.title.Get(), "Open session"
+		title, detail := t.title.Get(), i18n.T("Open session")
 		if title != destination {
 			detail += " · " + destination
 		}
@@ -195,18 +196,18 @@ func (a *nativeApp) sftpDialog() {
 		panel.Label("SFTP").Style(dialogMedium)
 		ui.Row().Style(toolbarStyle).Children(func() {
 			ui.Text("SFTP").Style(titleStyle, s.Grow(1))
-			ui.Button("Quick connect").OnClick(func() { p.problem.Set(""); p.quick.Set(!p.quick.Peek()) })
+			ui.Button(i18n.T("Quick connect")).OnClick(func() { p.problem.Set(""); p.quick.Set(!p.quick.Peek()) })
 		})
 		ui.Show(p.quick.Get, func() {
 			ui.Column().Style(sftpQuickStyle).Children(func() {
-				ui.Text("Browse files on any SSH or FTP server.").Style(smallMuted)
-				ui.Select(p.mode, []string{"SFTP", ftpExplicit, ftpImplicit, ftpPlain}).Label("Transfer protocol")
+				ui.Text(i18n.T("Browse files on any SSH or FTP server.")).Style(smallMuted)
+				ui.SelectNamed(p.mode, []string{"SFTP", ftpExplicit, ftpImplicit, ftpPlain}, translate).Label(i18n.T("Transfer protocol"))
 				ui.Show(func() bool { return p.mode.Get() == ftpPlain }, func() {
-					ui.Text("Plain FTP sends your password and files unencrypted.").Style(errorText)
+					ui.Text(i18n.T("Plain FTP sends your password and files unencrypted.")).Style(errorText)
 				})
 				ui.Row().Style(toolbarStyle).Children(func() {
-					ui.TextInput(p.destination).Placeholder("user@host or config alias").MaxLength(320).OnSubmit(a.quickSFTP).
-						Label("SFTP destination").Style(s.Grow(1), s.MinWidth(160)).Focus()
+					ui.TextInput(p.destination).Placeholder(i18n.T("user@host or config alias")).MaxLength(320).OnSubmit(a.quickSFTP).
+						Label(i18n.T("SFTP destination")).Style(s.Grow(1), s.MinWidth(160)).Focus()
 					ui.TextInput(p.port).Placeholder(func() string {
 						switch p.mode.Get() {
 						case ftpImplicit:
@@ -215,22 +216,22 @@ func (a *nativeApp) sftpDialog() {
 							return "21"
 						}
 						return "22"
-					}()).OnSubmit(a.quickSFTP).Label("Port").Style(s.Width(70))
-					ui.Button("Connect").Label(func() string { return "Quick connect with " + p.mode.Get() }).OnClick(a.quickSFTP)
+					}()).OnSubmit(a.quickSFTP).Label(i18n.T("Port")).Style(s.Width(70))
+					ui.Button(i18n.T("Connect")).Label(func() string { return i18n.T("Quick connect with %s", i18n.T(p.mode.Get())) }).OnClick(a.quickSFTP)
 				})
 				ui.Show(func() bool { return p.problem.Get() != "" }, func() { ui.Text(p.problem.Get).Style(errorText) })
 			})
 		})
-		ui.TextInput(p.filter).Placeholder("Search hosts").Label("Search SFTP hosts")
+		ui.TextInput(p.filter).Placeholder(i18n.T("Search hosts")).Label(i18n.T("Search SFTP hosts"))
 		ui.ScrollView().Style(sftpListStyle).Children(func() {
 			ui.Dynamic(func() {
 				choices := a.sftpChoices(p.filter.Get())
 				if len(choices) == 0 {
 					ui.Untrack(func() struct{} {
 						if p.filter.Peek() != "" {
-							ui.Text("No hosts match.").Style(mutedText)
+							ui.Text(i18n.T("No hosts match.")).Style(mutedText)
 						} else {
-							ui.Text("No SSH hosts yet. Use Quick connect, or add a host in the Library.").Style(mutedText)
+							ui.Text(i18n.T("No SSH hosts yet. Use Quick connect, or add a host in the Library.")).Style(mutedText)
 						}
 						return struct{}{}
 					})
@@ -245,15 +246,15 @@ func (a *nativeApp) sftpDialog() {
 			})
 		})
 		ui.Row().Style(buttonRow).Children(func() {
-			ui.Button("Cancel").Label("Close SFTP").OnClick(func() { p.open.Set(false) })
+			ui.Button(i18n.T("Cancel")).Label(i18n.T("Close SFTP")).OnClick(func() { p.open.Set(false) })
 		})
 	})
 }
 
 func (a *nativeApp) sftpRow(c sftpChoice) {
-	label := "Browse " + c.title
+	label := i18n.T("Browse %s", c.title)
 	if c.via != "" {
-		label += " with " + c.via
+		label += i18n.T(" with %s", c.via)
 	}
 	ui.ButtonBase().Label(label).Style(splitChoice).OnClick(func() { a.browse(c) }).Children(func() {
 		a.osTile(c.hostID, 28)
@@ -262,7 +263,7 @@ func (a *nativeApp) sftpRow(c sftpChoice) {
 			ui.Text(c.detail).Style(smallMuted, s.MaxLines(1))
 		})
 		if c.connected {
-			ui.Text("Connected").Style(cardBadge)
+			ui.Text(i18n.T("Connected")).Style(cardBadge)
 		}
 	})
 }

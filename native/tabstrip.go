@@ -6,6 +6,8 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"kaliumterm/i18n"
 )
 
 // The tab strip scrolls without a scroll bar. An arrow at either end shows
@@ -44,11 +46,11 @@ func (a *nativeApp) tabBar() {
 	})
 	bar.OnScroll(a.wheelTabs).Children(func() {
 		a.tabArrow(tabsLeft)
-		ui.Row().Style(tabStripStyle).Label("Sessions").Role(ui.RoleTabList).TrackScroll(a.strip.scroll).Scrollbars(false).Children(func() {
+		ui.Row().Style(tabStripStyle).Label(i18n.T("Sessions")).Role(ui.RoleTabList).TrackScroll(a.strip.scroll).Scrollbars(false).Children(func() {
 			ui.For(a.tabs.Get, func(t *tab) string { return t.id }, a.tabButton)
 		})
 		a.tabArrow(tabsRight)
-		ui.ButtonBase().Label("New connection").Tooltip("Open Library").Style(iconButton, s.MarginLeft(newTabMargin)).
+		ui.ButtonBase().Label(i18n.T("New connection")).Tooltip(i18n.T("Open Library")).Style(iconButton, s.MarginLeft(newTabMargin)).
 			OnClick(func() { a.library.collection.Set("Hosts"); a.library.filter.Set(""); a.openLibrary() }).Children(func() { ui.Text("+").Style(iconGlyph) })
 	})
 
@@ -150,9 +152,9 @@ func (a *nativeApp) wheelTabs(ev ui.ScrollEvent) bool {
 }
 
 func (a *nativeApp) tabArrow(side tabSide) {
-	label, glyph, align := "More tabs to the left", "‹", s.Start
+	label, glyph, align := i18n.T("More tabs to the left"), "‹", s.Start
 	if side == tabsRight {
-		label, glyph, align = "More tabs to the right", "›", s.End
+		label, glyph, align = i18n.T("More tabs to the right"), "›", s.End
 	}
 	c := ui.Current()
 	shown := func() bool { return len(a.hiddenTabs(side)) > 0 }
@@ -180,7 +182,7 @@ func (a *nativeApp) tabArrow(side tabSide) {
 		_, overflow := a.tabView()
 		return !overflow
 	}).Children(func() {
-		ui.ButtonBase().Label(label).Tooltip(label+". Hold to list them").KeepFocus().
+		ui.ButtonBase().Label(label).Tooltip(i18n.T("%s. Hold to list them", label)).KeepFocus().
 			Style(iconButton, tabArrowButton, s.When(func() bool { return !shown() }, s.Invisible(true))).
 			OnPress(func(down bool) {
 				stop()

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"kaliumterm/i18n"
 )
 
 func secretTool(args []string, value string) (string, error) {
@@ -27,10 +29,10 @@ func secretTool(args []string, value string) (string, error) {
 		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && len(exitErr.Stderr) == 0 && args[0] != "store" {
 			return "", errCredentialNotFound
 		}
-		return "", fmt.Errorf("Linux Secret Service requires secret-tool and an unlocked keyring: %w", err)
+		return "", fmt.Errorf(i18n.T("Linux Secret Service requires secret-tool and an unlocked keyring: %w"), err)
 	}
 	if !utf8.Valid(raw) {
-		return "", errors.New("Secret Service credential contains invalid UTF-8")
+		return "", errors.New(i18n.T("Secret Service credential contains invalid UTF-8"))
 	}
 	return string(raw), nil
 }
@@ -54,7 +56,7 @@ func writeNativeCredential(service, id, value string) error {
 		return err
 	}
 	if len(value) >= 8192 || strings.ContainsRune(value, 0) {
-		return errors.New("credential exceeds secret-tool input limits")
+		return errors.New(i18n.T("credential exceeds secret-tool input limits"))
 	}
 	args := append([]string{"store", "--label=KaliumTerm", "--"}, attributes...)
 	// Match the application attribute on items made by earlier versions when replacing them.

@@ -1,0 +1,14 @@
+{
+	"%s %s canceled; see the terminal": "%s %s cancelled; see the terminal",
+	"%s was canceled. Finished files were kept.": "%s was cancelled. Finished files were kept.",
+	"Canceled.": "Cancelled.",
+	"Download canceled": "Download cancelled",
+	"License": "Licence",
+	"Login canceled. Refresh to try again": "Login cancelled. Refresh to try again",
+	"Terminal appearance, behavior and connection defaults.": "Terminal appearance, behaviour and connection defaults.",
+	"The colors of the window around the terminals.": "The colours of the window around the terminals.",
+	"Unrecognized screen, see the terminal": "Unrecognised screen, see the terminal",
+	"Upload canceled": "Upload cancelled",
+	"_name": "English (UK)",
+	"serialize saved data: %w": "serialise saved data: %w"
+}

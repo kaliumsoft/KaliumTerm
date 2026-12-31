@@ -12,6 +12,8 @@ import (
 	"unicode/utf8"
 
 	kalium5250 "github.com/kaliumsoft/Kalium5250"
+
+	"kaliumterm/i18n"
 )
 
 // View is the user's choices about the screen, the mouse and the keypad. The
@@ -319,7 +321,7 @@ func commandLine(sc kalium5250.Screen) (int, string) {
 	const elsewhere = "Put the cursor on a command line (after ===>) first"
 	switch {
 	case sc.Lock != kalium5250.Unlocked:
-		return 0, "The keyboard is locked"
+		return 0, i18n.T("The keyboard is locked")
 	case sc.Cursor >= len(sc.Cells) || !sc.Cells[sc.Cursor].Input:
 		return 0, elsewhere
 	}

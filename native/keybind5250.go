@@ -6,6 +6,8 @@ import (
 
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
+
+	"kaliumterm/i18n"
 )
 
 // specialKeys are the names vt5250 gives the keys that type nothing.
@@ -24,10 +26,10 @@ var symbolKeys = map[ui.Key]string{
 	ui.KeyBackslash: "\\", ui.KeyBackquote: "`",
 }
 
-const (
-	refuseText = "That key types text. Add Ctrl or Alt."
-	refuseSame = "A 5250 session cannot tell that combination from another key."
-	refuseApp  = "KaliumTerm or the terminal takes that key itself."
+var (
+	refuseText = i18n.K("That key types text. Add Ctrl or Alt.")
+	refuseSame = i18n.K("A 5250 session cannot tell that combination from another key.")
+	refuseApp  = i18n.K("KaliumTerm or the terminal takes that key itself.")
 )
 
 // appKey reports a key the app's menu or the terminal keeps.
@@ -52,7 +54,7 @@ func appKey(mods ui.Modifiers, key ui.Key) bool {
 // cannot be bound.
 func keyName(mods ui.Modifiers, key ui.Key) (name, refusal string) {
 	if appKey(mods, key) {
-		return "", refuseApp
+		return "", i18n.T(refuseApp)
 	}
 	prefix := func(key string) string {
 		if mods&ui.Shift != 0 {
@@ -70,15 +72,15 @@ func keyName(mods ui.Modifiers, key ui.Key) (name, refusal string) {
 		switch key {
 		case ui.KeyBackspace, ui.KeyEscape:
 			if mods != 0 {
-				return "", refuseSame
+				return "", i18n.T(refuseSame)
 			}
 		case ui.KeyTab:
 			if mods != 0 && mods != ui.Shift {
-				return "", refuseSame
+				return "", i18n.T(refuseSame)
 			}
 		case ui.KeyEnter:
 			if mods&ui.Alt != 0 {
-				return "", refuseSame
+				return "", i18n.T(refuseSame)
 			}
 		}
 		return prefix(special), ""
@@ -94,11 +96,11 @@ func keyName(mods ui.Modifiers, key ui.Key) (name, refusal string) {
 		char = "Space"
 	}
 	if char == "" {
-		return "", "That key cannot be bound."
+		return "", i18n.T("That key cannot be bound.")
 	}
 	switch mods {
 	case 0, ui.Shift:
-		return "", refuseText
+		return "", i18n.T(refuseText)
 	case ui.Ctrl:
 		// Ctrl+H, I and M are Backspace, Tab and Enter.
 		if letter && !strings.ContainsAny(char, "HIM") {
@@ -117,5 +119,5 @@ func keyName(mods ui.Modifiers, key ui.Key) (name, refusal string) {
 			return "Alt+Shift+" + char, ""
 		}
 	}
-	return "", refuseSame
+	return "", i18n.T(refuseSame)
 }

@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"kaliumterm/i18n"
 )
 
 // SFTP v3 over the authenticated SSH subsystem (draft-ietf-secsh-filexfer-02).
@@ -86,14 +88,14 @@ type sftpReply struct {
 
 func newSFTPClient(wire io.ReadWriter) (*sftpClient, error) {
 	if err := writeSFTPPacket(wire, sftpInit, binary.BigEndian.AppendUint32(nil, sftpVersionNumber)); err != nil {
-		return nil, fmt.Errorf("send SFTP startup packet: %w", err)
+		return nil, fmt.Errorf(i18n.T("send SFTP startup packet: %w"), err)
 	}
 	kind, payload, err := readSFTPPacket(wire)
 	if err != nil {
-		return nil, fmt.Errorf("read SFTP startup response: %w", err)
+		return nil, fmt.Errorf(i18n.T("read SFTP startup response: %w"), err)
 	}
 	if kind != sftpVersion || len(payload) < 4 || binary.BigEndian.Uint32(payload) != sftpVersionNumber {
-		return nil, errors.New("server did not negotiate SFTP version 3")
+		return nil, errors.New(i18n.T("server did not negotiate SFTP version 3"))
 	}
 	c := &sftpClient{wire: wire, pending: map[uint32]chan sftpReply{}, window: sftpWindow}
 	for d := (&sftpDecoder{remain: payload[4:]}); len(d.remain) > 0 && d.err == nil; {
@@ -110,7 +112,7 @@ func (c *sftpClient) readLoop() {
 	for {
 		kind, data, err := readSFTPPacket(c.wire)
 		if err == nil && len(data) < 4 {
-			err = errors.New("truncated SFTP response")
+			err = errors.New(i18n.T("truncated SFTP response"))
 		}
 		if err != nil {
 			c.fail(err)
@@ -122,7 +124,7 @@ func (c *sftpClient) readLoop() {
 		delete(c.pending, id)
 		c.mu.Unlock()
 		if ch == nil {
-			c.fail(errors.New("SFTP response did not match its request"))
+			c.fail(errors.New(i18n.T("SFTP response did not match its request")))
 			return
 		}
 		ch <- sftpReply{kind: kind, data: data[4:]}
@@ -153,7 +155,7 @@ func (c *sftpClient) broken() bool {
 
 func writeSFTPPacket(w io.Writer, kind byte, payload []byte) error {
 	if len(payload) >= sftpMaxPacket {
-		return errors.New("SFTP request exceeds the packet size limit")
+		return errors.New(i18n.T("SFTP request exceeds the packet size limit"))
 	}
 	packet := binary.BigEndian.AppendUint32(make([]byte, 0, len(payload)+5), uint32(len(payload)+1))
 	packet = append(append(packet, kind), payload...)
@@ -171,7 +173,7 @@ func readSFTPPacket(r io.Reader) (byte, []byte, error) {
 	}
 	length := binary.BigEndian.Uint32(header[:])
 	if length == 0 || length > sftpMaxPacket {
-		return 0, nil, errors.New("invalid SFTP packet length")
+		return 0, nil, errors.New(i18n.T("invalid SFTP packet length"))
 	}
 	packet := make([]byte, length)
 	if _, err := io.ReadFull(r, packet); err != nil {
@@ -190,7 +192,7 @@ func (d *sftpDecoder) consume(count uint32) []byte {
 		return nil
 	}
 	if uint64(count) > uint64(len(d.remain)) {
-		d.err = errors.New("truncated SFTP response")
+		d.err = errors.New(i18n.T("truncated SFTP response"))
 		return nil
 	}
 	part := d.remain[:count]
@@ -221,7 +223,7 @@ func (d *sftpDecoder) finish() error {
 		return d.err
 	}
 	if len(d.remain) != 0 {
-		return errors.New("unexpected data at end of SFTP response")
+		return errors.New(i18n.T("unexpected data at end of SFTP response"))
 	}
 	return nil
 }
@@ -233,7 +235,7 @@ func sftpString(dst []byte, value string) []byte {
 
 func sftpPath(name string) ([]byte, error) {
 	if name == "" || len(name) > 32768 || strings.IndexByte(name, 0) >= 0 {
-		return nil, errors.New("invalid SFTP path")
+		return nil, errors.New(i18n.T("invalid SFTP path"))
 	}
 	return sftpString(nil, name), nil
 }
@@ -245,9 +247,9 @@ type sftpStatusError struct {
 
 func (e *sftpStatusError) Error() string {
 	if e.message != "" {
-		return fmt.Sprintf("SFTP status %d: %s", e.code, e.message)
+		return i18n.T("SFTP status %d: %s", e.code, e.message)
 	}
-	return fmt.Sprintf("SFTP status %d", e.code)
+	return i18n.T("SFTP status %d", e.code)
 }
 
 func (e *sftpStatusError) Is(err error) bool {
@@ -304,10 +306,10 @@ func parseSFTPReply(reply sftpReply, want byte) (*sftpDecoder, error) {
 			return nil, &sftpStatusError{code: code, message: message}
 		}
 		if want != sftpStatus {
-			return nil, errors.New("SFTP server returned success without the requested data")
+			return nil, errors.New(i18n.T("SFTP server returned success without the requested data"))
 		}
 	} else if reply.kind != want {
-		return nil, fmt.Errorf("unexpected SFTP response type %d", reply.kind)
+		return nil, fmt.Errorf(i18n.T("unexpected SFTP response type %d"), reply.kind)
 	}
 	return decoder, nil
 }
@@ -329,7 +331,7 @@ func decodeSFTPAttrs(d *sftpDecoder, name string) sftpEntry {
 	}
 	if flags&2 != 0 {
 		uid, gid := d.uint32(), d.uint32()
-		entry.Owner = fmt.Sprintf("user %d, group %d", uid, gid)
+		entry.Owner = i18n.T("user %d, group %d", uid, gid)
 	}
 	if flags&4 != 0 {
 		entry.Mode = d.uint32()
@@ -342,7 +344,7 @@ func decodeSFTPAttrs(d *sftpDecoder, name string) sftpEntry {
 	if flags&0x80000000 != 0 {
 		count := d.uint32()
 		if uint64(count)*8 > uint64(len(d.remain)) {
-			d.err = errors.New("invalid SFTP attribute count")
+			d.err = errors.New(i18n.T("invalid SFTP attribute count"))
 		}
 		for i := uint32(0); i < count && d.err == nil; i++ {
 			_ = d.blob()
@@ -356,7 +358,7 @@ func decodeSFTPNames(d *sftpDecoder) ([]sftpEntry, error) {
 	count := d.uint32()
 	// Each entry needs at least two string lengths and the attributes mask.
 	if uint64(count)*12 > uint64(len(d.remain)) {
-		return nil, errors.New("invalid SFTP name count")
+		return nil, errors.New(i18n.T("invalid SFTP name count"))
 	}
 	entries := make([]sftpEntry, 0, count)
 	for i := uint32(0); i < count && d.err == nil; i++ {
@@ -390,7 +392,7 @@ func (c *sftpClient) RealPath(name string) (string, error) {
 		return "", err
 	}
 	if len(names) != 1 || names[0].Name == "" {
-		return "", errors.New("server did not return a canonical SFTP path")
+		return "", errors.New(i18n.T("server did not return a canonical SFTP path"))
 	}
 	return names[0].Name, nil
 }
@@ -398,7 +400,7 @@ func (c *sftpClient) RealPath(name string) (string, error) {
 func decodeSFTPHandle(d *sftpDecoder) (string, error) {
 	raw := d.blob()
 	if len(raw) > 256 {
-		return "", errors.New("invalid SFTP handle size")
+		return "", errors.New(i18n.T("invalid SFTP handle size"))
 	}
 	return string(raw), d.finish()
 }
@@ -434,7 +436,7 @@ func (c *sftpClient) List(name string) (entries []sftpEntry, err error) {
 		}
 		total += len(batch)
 		if len(batch) == 0 || total > 100_000 {
-			return nil, errors.New("invalid or oversized SFTP directory listing")
+			return nil, errors.New(i18n.T("invalid or oversized SFTP directory listing"))
 		}
 		for _, entry := range batch {
 			// A directory listing provides file names, not paths.
@@ -495,7 +497,7 @@ func (c *sftpClient) Download(name string, dst io.Writer) (err error) {
 			return err
 		}
 		if len(data) == 0 || len(data) > chunk {
-			return errors.New("invalid SFTP read size")
+			return errors.New(i18n.T("invalid SFTP read size"))
 		}
 		n, err := dst.Write(data)
 		if err != nil {
@@ -526,7 +528,7 @@ func (c *sftpClient) Upload(name string, src io.Reader, mode uint32) error {
 	}
 	if err := c.write(tmp, src); err != nil {
 		if c.Remove(tmp, false) != nil && c.broken() {
-			err = fmt.Errorf("%w (an incomplete %s may remain)", err, tmp)
+			err = fmt.Errorf(i18n.T("%w (an incomplete %s may remain)"), err, tmp)
 		}
 		return err
 	}

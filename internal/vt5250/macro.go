@@ -10,6 +10,8 @@ import (
 	"unicode/utf8"
 
 	kalium5250 "github.com/kaliumsoft/Kalium5250"
+
+	"kaliumterm/i18n"
 )
 
 // The steps of a macro that are not actions.
@@ -181,7 +183,7 @@ func (t *Terminal) perform(step Step) error {
 		t.change(func(m *macroRun) {
 			m.add(Step{Action: stepPassword})
 			m.state.Sealed = true
-			m.state.Message = "Hidden field: it is not recorded, and the macro stops here"
+			m.state.Message = i18n.T("Hidden field: it is not recorded, and the macro stops here")
 		})
 	case err == nil, step.Action == stepPaste && step.Text != "": // what was accepted
 		t.change(func(m *macroRun) { m.add(step) })
@@ -200,11 +202,11 @@ func (m *macroRun) add(step Step) {
 		return
 	}
 	if step.Action == stepPaste && utf8.RuneCountInString(step.Text) > MaxText {
-		m.state.Sealed, m.state.Message = true, "The paste is too long to record"
+		m.state.Sealed, m.state.Message = true, i18n.T("The paste is too long to record")
 		return
 	}
 	if len(m.recorded) >= MaxSteps {
-		m.state.Sealed, m.state.Message = true, fmt.Sprintf("The recording is full (%d steps)", MaxSteps)
+		m.state.Sealed, m.state.Message = true, i18n.T("The recording is full (%d steps)", MaxSteps)
 		return
 	}
 	m.recorded = append(m.recorded, step)
@@ -230,7 +232,7 @@ func (t *Terminal) apply(step *Step) error {
 	if a, ok := action(step.Action); ok && a.do != nil {
 		return a.do(t.s)
 	}
-	return fmt.Errorf("unknown action %q", step.Action)
+	return fmt.Errorf(i18n.T("unknown action %q"), step.Action)
 }
 
 // Play starts the named macro in this session. It returns at once.
@@ -250,11 +252,11 @@ func (t *Terminal) play(name string, connect bool) {
 	t.change(func(m *macroRun) {
 		switch {
 		case !found:
-			m.state.Message = fmt.Sprintf("Macro %q was not found", name)
+			m.state.Message = i18n.T("Macro %q was not found", name)
 		case m.state.Recording:
-			m.state.Message = "Stop recording before playing a macro"
+			m.state.Message = i18n.T("Stop recording before playing a macro")
 		case m.state.Playing != "":
-			m.state.Message = "A macro is already playing"
+			m.state.Message = i18n.T("A macro is already playing")
 		default:
 			started = true
 			m.cancel = cancel
@@ -269,9 +271,9 @@ func (t *Terminal) play(name string, connect bool) {
 		defer cancel()
 		message := ""
 		if err := t.run(ctx, macro, connect); errors.Is(err, context.Canceled) {
-			message = "Macro cancelled"
+			message = i18n.T("Macro cancelled")
 		} else if err != nil {
-			message = "Macro stopped: " + strings.TrimPrefix(err.Error(), "kalium5250: ")
+			message = i18n.T("Macro stopped: %s", strings.TrimPrefix(err.Error(), "kalium5250: "))
 		}
 		t.change(func(m *macroRun) { m.state, m.cancel = MacroState{Message: message}, nil })
 	}()
@@ -289,7 +291,7 @@ func (t *Terminal) CancelPlay() bool {
 	return cancel != nil
 }
 
-var errPassword = errors.New("type the password, then continue by hand")
+var errPassword = i18n.Error("type the password, then continue by hand")
 
 // run plays macro, waiting for the host after each step.
 func (t *Terminal) run(ctx context.Context, macro Macro, connect bool) error {
@@ -333,7 +335,7 @@ func (t *Terminal) run(ctx context.Context, macro Macro, connect bool) error {
 				err := t.wait(timed, func(sc kalium5250.Screen) bool { return sc.Text() != before.Text() })
 				stop()
 				if errors.Is(err, context.DeadlineExceeded) {
-					return errors.New("the host did not answer")
+					return errors.New(i18n.T("the host did not answer"))
 				}
 				if err != nil {
 					return err
@@ -371,7 +373,7 @@ func (t *Terminal) wait(ctx context.Context, ready func(kalium5250.Screen) bool)
 	for {
 		select {
 		case <-t.s.Done():
-			return errors.New("the session ended")
+			return errors.New(i18n.T("the session ended"))
 		default:
 		}
 		if err := ctx.Err(); err != nil {
@@ -383,7 +385,7 @@ func (t *Terminal) wait(ctx context.Context, ready func(kalium5250.Screen) bool)
 				return nil
 			}
 		case sc.Lock != kalium5250.LockSystem:
-			return fmt.Errorf("keyboard locked: %s", sc.Lock)
+			return fmt.Errorf(i18n.T("keyboard locked: %s"), sc.Lock)
 		}
 		select {
 		case <-ctx.Done():

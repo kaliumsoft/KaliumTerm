@@ -1,7 +1,7 @@
 package native
 
 import (
-	"fmt"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -9,11 +9,12 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"kaliumterm/i18n"
 	"kaliumterm/serial"
 	"kaliumterm/storage"
 )
 
-var connectProtocols = []string{"SSH", "Telnet", "3270", "5250", "Serial", "SFTP", ftpExplicit, ftpImplicit, ftpPlain}
+var connectProtocols = []string{"SSH", "Telnet", "3270", "5250", i18n.K("Serial"), "SFTP", ftpExplicit, ftpImplicit, ftpPlain}
 
 // connectForm is the Connect dialog's state, which outlives the dialog as
 // the web form did: it resets after a connection.
@@ -68,18 +69,18 @@ func (a *nativeApp) connectionScreen(t *tab) {
 			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(380), s.Align(s.Center), s.Gap(8),
 				s.Padding(16), s.Radius(12), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-					ui.Spinner().Label("Connection progress").Style(s.TextColor(s.Palette.Accent))
-					ui.Text(func() string { return t.sessionState() + "…" }).Style(titleStyle).Role(ui.RoleStatus)
+					ui.Spinner().Label(i18n.T("Connection progress")).Style(s.TextColor(s.Palette.Accent))
+					ui.Text(func() string { return i18n.T(t.sessionState()) + "…" }).Style(titleStyle).Role(ui.RoleStatus)
 				})
 				ui.Text(t.title).Style(s.Width(s.Fill), s.TextAlign(s.Center), s.MaxLines(2)).TooltipTruncated()
 				ui.Show(t.retrying, func() {
-					ui.Text(fmt.Sprintf("Connection lost. Waiting %s between attempts.", reconnectPause)).
+					ui.Text(i18n.T("Connection lost. Waiting %s between attempts.", reconnectPause)).
 						Style(mutedText, s.TextAlign(s.Center))
-					ui.Button("Stop reconnecting").OnClick(t.stopReconnecting)
+					ui.Button(i18n.T("Stop reconnecting")).OnClick(t.stopReconnecting)
 				}, func() {
 					ui.Row().Style(s.Gap(8), s.Wrap(true), s.GapY(8), s.Justify(s.Center)).Children(func() {
-						ui.Button("Cancel connection").OnClick(func() { a.closeAndOffer(t) })
-						ui.Button("Show terminal").OnClick(func() { t.connecting.Set(false) })
+						ui.Button(i18n.T("Cancel connection")).OnClick(func() { a.closeAndOffer(t) })
+						ui.Button(i18n.T("Show terminal")).OnClick(func() { t.connecting.Set(false) })
 					})
 				})
 			})
@@ -93,7 +94,7 @@ func (a *nativeApp) connectionScreen(t *tab) {
 func connectRequest(protocol, destination, port string) (options sessionOptions, files *fileTarget, err error) {
 	destination = strings.TrimSpace(destination)
 	if destination == "" {
-		return options, nil, fmt.Errorf("Enter an SSH host or config alias")
+		return options, nil, errors.New(i18n.T("Enter an SSH host or config alias"))
 	}
 	port = strings.TrimSpace(port)
 	if (protocol == "3270" || protocol == "5250") && port == "" {
@@ -103,7 +104,7 @@ func connectRequest(protocol, destination, port string) (options sessionOptions,
 		baud := 0
 		if port != "" {
 			if baud, err = strconv.Atoi(port); err != nil || baud < 0 || baud > 4_000_000 {
-				return options, nil, fmt.Errorf("Enter a baud rate up to 4000000")
+				return options, nil, errors.New(i18n.T("Enter a baud rate up to 4000000"))
 			}
 		}
 		return sessionOptions{Protocol: "serial", Address: destination, Baud: baud}, nil, nil
@@ -112,7 +113,7 @@ func connectRequest(protocol, destination, port string) (options sessionOptions,
 	if port != "" {
 		// Parsed at 16 bits, so the conversions below cannot overflow.
 		if number, err = strconv.ParseUint(port, 10, 16); err != nil {
-			return options, nil, fmt.Errorf("Enter a port from 1 to 65535")
+			return options, nil, errors.New(i18n.T("Enter a port from 1 to 65535"))
 		}
 	}
 	switch protocol {
@@ -132,7 +133,7 @@ func optionalPort(port string) (uint16, error) {
 	}
 	n, err := strconv.ParseUint(port, 10, 16)
 	if err != nil {
-		return 0, fmt.Errorf("Enter a port from 1 to 65535")
+		return 0, errors.New(i18n.T("Enter a port from 1 to 65535"))
 	}
 	return uint16(n), nil
 }
@@ -206,32 +207,32 @@ func (a *nativeApp) connectDialog() {
 	})
 	serial := func() bool { return f.protocol.Get() == "Serial" }
 	ui.Dialog(f.open, func(panel ui.Element) {
-		panel.Label("Connect").Style(s.Width(440), s.Gap(8))
-		ui.Text("Connect").Style(titleStyle)
+		panel.Label(i18n.T("Connect")).Style(s.Width(440), s.Gap(8))
+		ui.Text(i18n.T("Connect")).Style(titleStyle)
 		ui.Column().Style(fieldStyle).Children(func() {
-			ui.Text("Protocol")
-			ui.Select(f.protocol, connectProtocols).Label("Protocol")
+			ui.Text(i18n.T("Protocol"))
+			ui.SelectNamed(f.protocol, connectProtocols, translate).Label(i18n.T("Protocol"))
 		})
 		ui.Column().Style(fieldStyle).Children(func() {
 			ui.Text(func() string {
 				if serial() {
-					return "Serial device"
+					return i18n.T("Serial device")
 				}
 				if f.protocol.Get() == "3270" {
-					return "TN3270 host"
+					return i18n.T("TN3270 host")
 				}
 				if f.protocol.Get() == "5250" {
-					return "TN5250 host"
+					return i18n.T("TN5250 host")
 				}
 				if isFTP(f.protocol.Get()) {
-					return "FTP host, or user@host"
+					return i18n.T("FTP host, or user@host")
 				}
-				return "Host or SSH config alias"
+				return i18n.T("Host or SSH config alias")
 			})
 			placeholder := func() string {
 				switch f.protocol.Get() {
 				case "Serial":
-					return "COM3 or /dev/ttyUSB0"
+					return i18n.T("COM3 or /dev/ttyUSB0")
 				case "Telnet":
 					return "example.com"
 				case "3270":
@@ -243,18 +244,18 @@ func (a *nativeApp) connectDialog() {
 			}
 			ui.Show(serial, func() {
 				ui.Autocomplete(f.destination, f.devices).Placeholder(placeholder).MaxLength(320).
-					OnSubmit(a.submitConnect).Label("Serial device").Focus()
+					OnSubmit(a.submitConnect).Label(i18n.T("Serial device")).Focus()
 			}, func() {
 				ui.TextInput(f.destination).Placeholder(placeholder).MaxLength(320).
-					OnSubmit(a.submitConnect).Label("Host or SSH config alias").Focus()
+					OnSubmit(a.submitConnect).Label(i18n.T("Host or SSH config alias")).Focus()
 			})
 		})
 		ui.Column().Style(fieldStyle).Children(func() {
 			ui.Text(func() string {
 				if serial() {
-					return "Baud rate"
+					return i18n.T("Baud rate")
 				}
-				return "Port"
+				return i18n.T("Port")
 			})
 			ui.TextInput(f.port).OnSubmit(a.submitConnect).Placeholder(func() string {
 				switch f.protocol.Get() {
@@ -263,48 +264,49 @@ func (a *nativeApp) connectDialog() {
 				case "Telnet":
 					return "23"
 				case "3270":
-					return "992 (TLS) or 23"
+					return i18n.T("992 (TLS) or 23")
 				case "5250":
 					if f.startTLS.Get() {
 						return "23"
 					}
-					return "992 (TLS) or 23"
+					return i18n.T("992 (TLS) or 23")
 				case ftpExplicit, ftpPlain:
 					return "21"
 				case ftpImplicit:
 					return "990"
 				}
 				return "22"
-			}).Label("Port")
+			}).Label(i18n.T("Port"))
 		})
 		ui.Show(func() bool { p := f.protocol.Get(); return p == storage.Protocol3270 || p == storage.Protocol5250 }, func() {
-			ui.Text(forwardField.label)
-			a.referenceSelect(f.forward, forwardField, "")
+			forward := localized([]fieldSpec{forwardField})[0]
+			ui.Text(forward.label)
+			a.referenceSelect(f.forward, forward, "")
 		})
 		ui.Show(func() bool { return f.protocol.Get() == storage.Protocol5250 }, func() {
-			ui.Checkbox(f.startTLS, "Use STARTTLS")
+			ui.Checkbox(f.startTLS, i18n.T("Use STARTTLS"))
 			ui.Row().Style(s.Gap(8)).Children(func() {
-				ui.TextInput(f.sshPort).Placeholder("SSH port for SFTP: 22").Label("SSH port").Style(s.Grow(1), s.MinWidth(0))
-				ui.TextInput(f.ftpPort).Placeholder("FTP port: 21").Label("FTP port").Style(s.Grow(1), s.MinWidth(0))
+				ui.TextInput(f.sshPort).Placeholder(i18n.T("SSH port for SFTP: 22")).Label(i18n.T("SSH port")).Style(s.Grow(1), s.MinWidth(0))
+				ui.TextInput(f.ftpPort).Placeholder(i18n.T("FTP port: 21")).Label(i18n.T("FTP port")).Style(s.Grow(1), s.MinWidth(0))
 			})
 		})
 		ui.Show(func() bool { return f.protocol.Get() == ftpPlain }, func() {
-			ui.Text("Plain FTP sends your password and files unencrypted.").Style(errorText)
+			ui.Text(i18n.T("Plain FTP sends your password and files unencrypted.")).Style(errorText)
 		})
 		ui.Show(func() bool { p := f.protocol.Get(); return p == "SSH" || p == "SFTP" }, func() {
-			ui.Text("Uses your OpenSSH keys, agent and known hosts.").Style(mutedText)
+			ui.Text(i18n.T("Uses your OpenSSH keys, agent and known hosts.")).Style(mutedText)
 		})
 		ui.Show(func() bool { return f.problem.Get() != "" }, func() {
 			ui.Text(f.problem).Style(errorText).Role(ui.RoleAlert)
 		})
 		ui.Row().Style(buttonRow).Children(func() {
-			ui.Button("Cancel").OnClick(func() { f.open.Set(false) })
+			ui.Button(i18n.T("Cancel")).OnClick(func() { f.open.Set(false) })
 			ui.PrimaryButton(func() string {
 				if f.busy.Get() {
-					return "Connecting…"
+					return i18n.T("Connecting…")
 				}
-				return "Connect"
-			}).Label("Connect").Disabled(f.busy).OnClick(a.submitConnect)
+				return i18n.T("Connect")
+			}).Label(i18n.T("Connect")).Disabled(f.busy).OnClick(a.submitConnect)
 		})
 	})
 }

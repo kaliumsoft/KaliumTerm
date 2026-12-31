@@ -1,6 +1,6 @@
 # KaliumTerm
 
-[Website](https://kaliumsoft.dev/kaliumterm/)
+[Website](https://kaliumsoft.dev/kaliumterm/) · [User guide](docs/USER_GUIDE.md)
 
 KaliumTerm opens as a native desktop window. The interface is built with [MyGo](https://github.com/egoist/mygo) v1.0.0-beta.15 in native UI mode, with no webview. Terminals use MyGo's terminal plugin, which renders with libghostty-vt.
 
@@ -253,7 +253,7 @@ Import OpenSSH configuration from pasted text or a file. You can also import Win
 
 Open **Settings…** from the ≡ menu, or press Ctrl+, (Command+, on macOS). Settings opens in a window of its own, so you can move it off the terminals, or onto another screen, and watch them change. Opening it again brings that window to the front. Changes save and apply to open terminals at once. The window has four sections:
 
-- **Appearance:** interface theme (dark, light or match system), 17 terminal color schemes with a live preview (choose **CRT Green**, **CRT Amber** or **CRT DOS** for scanlines, a soft phosphor tint and darker edges), font family, font size (10 to 32), line height and ligatures. With GPU acceleration, CRT themes add phosphor bloom, curved scanlines and a rolling refresh band. Reduced motion disables the band.
+- **Appearance:** interface theme (dark, light or match system), language (system default, English (US or UK), Spanish (Latin America or Spain) or one you add; takes effect after a restart; see [Translating KaliumTerm](docs/TRANSLATING.md)), 17 terminal color schemes with a live preview (choose **CRT Green**, **CRT Amber** or **CRT DOS** for scanlines, a soft phosphor tint and darker edges), font family, font size (10 to 32), line height and ligatures. With GPU acceleration, CRT themes add phosphor bloom, curved scanlines and a rolling refresh band. Reduced motion disables the band.
 - **Terminal:** cursor shape and blinking, scrollback, copy on select, right-click paste, terminal type, links, and the download folder for them (not set per session).
 - **Connections:** keepalive, extra prompts for the Telnet login, and the local shell. A Telnet host's username and saved password are sent once each, when the server asks. Write `Benutzer` for the prompt `Benutzer:`, and `User>` for `User>`.
 - **Serial:** default serial port options.

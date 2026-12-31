@@ -3,6 +3,8 @@ package native
 import (
 	"context"
 	"github.com/egoist/mygo/ui"
+
+	"kaliumterm/i18n"
 )
 
 type challenge struct {
@@ -30,8 +32,8 @@ func (s *session) challenge(ctx context.Context, message string, echo bool) (str
 
 func challengeDialog(shown *ui.Signal[*challenge]) {
 	ui.DialogFor(shown, func(q *challenge, panel ui.Element) {
-		panel.Label("SSH authentication").Style(dialogMedium)
-		ui.Text("SSH authentication").Style(titleStyle)
+		panel.Label(i18n.T("SSH authentication")).Style(dialogMedium)
+		ui.Text(i18n.T("SSH authentication")).Style(titleStyle)
 		ui.Text(q.message)
 		value := ui.NewSignal("")
 		answered := false
@@ -50,10 +52,10 @@ func challengeDialog(shown *ui.Signal[*challenge]) {
 			shown.Set(nil)
 			q.reply <- &answer
 		}
-		ui.TextInput(value).Password(!q.echo).OnSubmit(submit).Label("Answer").Focus()
+		ui.TextInput(value).Password(!q.echo).OnSubmit(submit).Label(i18n.T("Answer")).Focus()
 		ui.Row().Style(buttonRow).Children(func() {
-			ui.Button("Cancel").OnClick(func() { shown.Set(nil) })
-			ui.PrimaryButton("Continue").OnClick(submit)
+			ui.Button(i18n.T("Cancel")).OnClick(func() { shown.Set(nil) })
+			ui.PrimaryButton(i18n.T("Continue")).OnClick(submit)
 		})
 	})
 }

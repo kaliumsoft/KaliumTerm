@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kaliumterm/i18n"
 	"kaliumterm/storage"
 )
 
@@ -100,7 +101,7 @@ func (a *nativeApp) answerFolders(offers []*folderOffer, save bool) bool {
 			}
 			return nil
 		}); err != nil {
-			a.report(fmt.Errorf("Could not save download folders: %w", err))
+			a.report(fmt.Errorf(i18n.T("Could not save download folders: %w"), err))
 			return false
 		}
 		a.data.Set(a.w.snapshot())
@@ -126,11 +127,11 @@ func (a *nativeApp) folderCheck(r *confirmRequest, offers []*folderOffer) (confi
 	r.checked = checked
 	if len(offers) == 1 {
 		o := offers[0]
-		r.check = "Always download to this folder for " + plainText(o.host)
-		r.checkLabel = "Always download to " + plainText(o.folder) + " for " + plainText(o.host)
+		r.check = i18n.T("Always download to this folder for %s", plainText(o.host))
+		r.checkLabel = i18n.T("Always download to %s for %s", plainText(o.folder), plainText(o.host))
 		r.checkLines = []textLine{{plainText(o.folder), true}}
 	} else {
-		r.check = fmt.Sprintf("Save the new download folders of %d hosts", len(offers))
+		r.check = i18n.T("Save the new download folders of %d hosts", len(offers))
 		r.checkLabel = r.check
 		for _, o := range offers {
 			r.checkLines = append(r.checkLines, textLine{text: plainText(o.host) + ":"}, textLine{plainText(o.folder), true})
@@ -161,8 +162,8 @@ func (a *nativeApp) askUnsaved() {
 	if slices.ContainsFunc(g.windows, func(b *nativeApp) bool { return o.request != nil && b.confirming.Peek() == o.request }) {
 		return
 	}
-	r := &confirmRequest{title: "Always download to this folder?", ok: "Save", cancel: "Don't save",
-		lines: []textLine{{text: "Host: " + plainText(o.host)}, {plainText(o.folder), true}}}
+	r := &confirmRequest{title: i18n.T("Always download to this folder?"), ok: i18n.T("Save"), cancel: i18n.T("Don't save"),
+		lines: []textLine{{text: i18n.T("Host: %s", plainText(o.host))}, {plainText(o.folder), true}}}
 	r.onOK = func() { a.answerFolders([]*folderOffer{o}, true) }
 	r.onCancel = func() {
 		if a.confirming.Peek() == nil { // answered, not replaced

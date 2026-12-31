@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"kaliumterm/console"
+	"kaliumterm/i18n"
 	"kaliumterm/storage"
 )
 
@@ -91,7 +92,7 @@ func (w *workspace) hostKeyThrough(ctx context.Context, problem hostKeyProblem, 
 	}
 	keys := parseHostKeys(problem.Host, problem.Port, string(data))
 	if len(keys) == 0 {
-		return nil, fmt.Errorf("Host key scan failed: %s", cmp.Or(output.String(), "no SSH public keys returned"))
+		return nil, fmt.Errorf(i18n.T("Host key scan failed: %s"), cmp.Or(output.String(), i18n.T("no SSH public keys returned")))
 	}
 	return keys, nil
 }

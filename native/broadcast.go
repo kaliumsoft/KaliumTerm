@@ -10,13 +10,15 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"kaliumterm/i18n"
 )
 
 // keyBacklog is how many keys and pastes may wait for one session before it
 // is taken to have fallen behind.
 const keyBacklog = 1024
 
-const nonInteractiveReason = "This session has no interactive terminal"
+var nonInteractiveReason = i18n.K("This session has no interactive terminal")
 
 // keyTarget writes what is typed in other terminals into one session, from a
 // goroutine of its own, so that a slow session delays nothing else.
@@ -193,7 +195,7 @@ func (g *windowGroup) newTarget(t *tab) *keyTarget {
 			t.receiving.Set(false)
 			g.shareKeys()
 			for _, w := range g.windows {
-				w.notice.Set(t.title.Peek() + " fell behind and no longer receives keystrokes")
+				w.notice.Set(i18n.T("%s fell behind and no longer receives keystrokes", t.title.Peek()))
 			}
 		})
 	})
@@ -216,10 +218,10 @@ func (a *nativeApp) toggleReceiving(t *tab) {
 // keysStrip warns, in every window, that typing goes to several terminals.
 func (a *nativeApp) keysStrip() {
 	ui.Show(func() bool { return a.group.receivers.Get() >= 2 }, func() {
-		ui.Row().Style(noticeStyle).Label("Keystrokes").Children(func() {
-			ui.Text(func() string { return fmt.Sprintf("Keystrokes go to %d terminals", a.group.receivers.Get()) }).Style(s.Grow(1), s.FontWeight(s.Semibold))
-			ui.Button("Change…").Style(s.TextColor(s.Palette.Text)).OnClick(func() { a.keysOpen.Set(true) })
-			ui.Button("Stop").Style(s.TextColor(s.Palette.Text)).OnClick(func() { a.group.checkAll(false) })
+		ui.Row().Style(noticeStyle).Label(i18n.T("Keystrokes")).Children(func() {
+			ui.Text(func() string { return i18n.T("Keystrokes go to %d terminals", a.group.receivers.Get()) }).Style(s.Grow(1), s.FontWeight(s.Semibold))
+			ui.Button(i18n.T("Change…")).Style(s.TextColor(s.Palette.Text)).OnClick(func() { a.keysOpen.Set(true) })
+			ui.Button(i18n.T("Stop")).Style(s.TextColor(s.Palette.Text)).OnClick(func() { a.group.checkAll(false) })
 		})
 	})
 }
@@ -227,9 +229,9 @@ func (a *nativeApp) keysStrip() {
 // keysDialog picks the sessions that type together.
 func (a *nativeApp) keysDialog() {
 	ui.Dialog(a.keysOpen, func(panel ui.Element) {
-		panel.Label("Send keystrokes").Style(dialogMedium)
-		ui.Text("Send keystrokes").Style(titleStyle)
-		ui.Text("What you type in a checked terminal, passwords too, goes to every checked one.").Style(mutedText)
+		panel.Label(i18n.T("Send keystrokes")).Style(dialogMedium)
+		ui.Text(i18n.T("Send keystrokes")).Style(titleStyle)
+		ui.Text(i18n.T("What you type in a checked terminal, passwords too, goes to every checked one.")).Style(mutedText)
 		// The list is made again as windows, tabs or their names change.
 		ui.DynamicOn(func() string {
 			var key strings.Builder
@@ -244,7 +246,7 @@ func (a *nativeApp) keysDialog() {
 		}, func(string) {
 			ui.ScrollView().Style(listBox).Children(func() {
 				if len(a.group.tabs()) == 0 {
-					ui.Text("No sessions").Style(mutedText)
+					ui.Text(i18n.T("No sessions")).Style(mutedText)
 				}
 				for _, w := range a.group.windows {
 					tabs := w.tabs.Peek()
@@ -252,9 +254,9 @@ func (a *nativeApp) keysDialog() {
 						continue
 					}
 					if len(a.group.windows) > 1 {
-						heading := "This window"
+						heading := i18n.T("This window")
 						if w != a {
-							heading = "Window: " + w.name()
+							heading = i18n.T("Window: %s", w.name())
 						}
 						ui.Text(heading).Style(smallMuted)
 					}
@@ -262,7 +264,7 @@ func (a *nativeApp) keysDialog() {
 						ui.Row().Style(recordStyle).Children(func() {
 							box := ui.Checkbox(t.receiving, t.title.Peek()).OnChange(a.group.shareKeys)
 							if !t.info.Interactive {
-								box.Disabled(true).Tooltip(nonInteractiveReason)
+								box.Disabled(true).Tooltip(i18n.T(nonInteractiveReason))
 							}
 						})
 					}
@@ -270,9 +272,9 @@ func (a *nativeApp) keysDialog() {
 			})
 		})
 		ui.Row().Style(buttonRow).Children(func() {
-			ui.Button("All").OnClick(func() { a.group.checkAll(true) })
-			ui.Button("None").OnClick(func() { a.group.checkAll(false) })
-			ui.PrimaryButton("Done").OnClick(func() { a.keysOpen.Set(false) })
+			ui.Button(i18n.T("All")).OnClick(func() { a.group.checkAll(true) })
+			ui.Button(i18n.T("None")).OnClick(func() { a.group.checkAll(false) })
+			ui.PrimaryButton(i18n.T("Done")).OnClick(func() { a.keysOpen.Set(false) })
 		})
 	})
 }

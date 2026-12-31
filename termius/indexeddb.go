@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strconv"
 	"unicode/utf16"
+
+	"kaliumterm/i18n"
 )
 
 var errTermiusDatabase = errors.New("invalid IndexedDB database structure")
@@ -322,7 +324,7 @@ func termiusReadIndexedDB(dir string) (termiusRecords, error) {
 		raw, err := io.ReadAll(io.LimitReader(read, maxTermiusImportFile+1))
 		read.Close()
 		if err != nil || len(raw) > maxTermiusImportFile || total+len(raw) > 4*maxTermiusImportFile {
-			return nil, errors.New("Termius IndexedDB files are unavailable or too large")
+			return nil, errors.New(i18n.T("Termius IndexedDB files are unavailable or too large"))
 		}
 		total += len(raw)
 		if extension == ".log" {

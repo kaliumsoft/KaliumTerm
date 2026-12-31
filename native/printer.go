@@ -12,6 +12,8 @@ import (
 
 	kalium3270 "github.com/kaliumsoft/Kalium3270"
 	kalium5250 "github.com/kaliumsoft/Kalium5250"
+
+	"kaliumterm/i18n"
 )
 
 // printerInput is the input of a 3287 or 5250 printer session, which takes no typing.
@@ -24,12 +26,12 @@ func (printerInput) Close() error                { return nil }
 // printed earlier is lost. A pipe or device would block or swallow the output.
 func openSpool(path string) (*os.File, error) {
 	if !filepath.IsAbs(path) {
-		return nil, fmt.Errorf("enter the full path of the printer output file")
+		return nil, errors.New(i18n.T("enter the full path of the printer output file"))
 	}
 	info, err := os.Stat(path)
 	switch {
 	case err == nil && !info.Mode().IsRegular():
-		return nil, fmt.Errorf("printer output %s is not a regular file", path)
+		return nil, fmt.Errorf(i18n.T("printer output %s is not a regular file"), path)
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return nil, err
 	}
@@ -54,7 +56,7 @@ func openPrinter(ctx context.Context, cfg kalium3270.Config, path string, s *ses
 			// PrinterStatus only reads counters, so it is safe here; it
 			// counts this job once EndJob has returned.
 			status := printer.PrinterStatus()
-			fmt.Fprintf(s, "%s  Job %d completed, %d bytes written in this session\n",
+			fmt.Fprintf(s, i18n.T("%s  Job %d completed, %d bytes written in this session\n"),
 				time.Now().Format(time.DateTime), status.Jobs+1, status.Bytes)
 		}
 		return nil
@@ -64,7 +66,7 @@ func openPrinter(ctx context.Context, cfg kalium3270.Config, path string, s *ses
 		_ = file.Close()
 		return nil, err
 	}
-	fmt.Fprintf(s, "3287 printer session, waiting for print jobs.\nOutput file: %s\n", plainText(path))
+	fmt.Fprintf(s, i18n.T("3287 printer session, waiting for print jobs.\nOutput file: %s\n"), plainText(path))
 	context.AfterFunc(ctx, func() { _ = printer.Close() })
 	return func() error {
 		<-printer.Done() // the library writes no more
@@ -88,7 +90,7 @@ func openMidrangePrinter(ctx context.Context, cfg kalium5250.Config, path string
 		<-opened
 		if printer != nil {
 			status := printer.PrinterStatus() // counts this job after EndJob returns
-			fmt.Fprintf(s, "%s  Job %d completed, %d bytes written in this session\n",
+			fmt.Fprintf(s, i18n.T("%s  Job %d completed, %d bytes written in this session\n"),
 				time.Now().Format(time.DateTime), status.Jobs+1, status.Bytes)
 		}
 		return nil
@@ -102,7 +104,7 @@ func openMidrangePrinter(ctx context.Context, cfg kalium5250.Config, path string
 		}
 		return nil, err
 	}
-	fmt.Fprintf(s, "5250 printer session, waiting for print jobs.\nOutput file: %s\n", plainText(path))
+	fmt.Fprintf(s, i18n.T("5250 printer session, waiting for print jobs.\nOutput file: %s\n"), plainText(path))
 	context.AfterFunc(ctx, func() { _ = printer.Close() })
 	return func() error {
 		<-printer.Done() // the library writes no more

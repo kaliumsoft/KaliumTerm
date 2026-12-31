@@ -16,6 +16,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 	tr "kaliumterm/internal/sshtransport"
+
+	"kaliumterm/i18n"
 )
 
 type Backend struct {
@@ -83,7 +85,7 @@ func (b Backend) Dial(ctx context.Context, o tr.Options) (*ssh.Client, error) {
 			hop.Timeout = 10 * time.Second
 		}
 		address := net.JoinHostPort(hop.Host, strconv.Itoa(int(hop.Port)))
-		b.state("Connecting")
+		b.state(i18n.K("Connecting"))
 		var dial = (&net.Dialer{}).DialContext
 		if via != nil {
 			dial = via.DialContext
@@ -139,7 +141,7 @@ func (b Backend) dial(ctx context.Context, o tr.Options, raw net.Conn, address s
 	}
 	cfg := &ssh.ClientConfig{User: o.User, HostKeyAlgorithms: algorithms,
 		HostKeyCallback: func(_ string, remote net.Addr, key ssh.PublicKey) error {
-			b.state("Verifying host")
+			b.state(i18n.K("Verifying host"))
 			timerHandshake.Stop()
 			defer deadline()
 			if err := b.Verify(ctx, o, remote, key); err != nil {
@@ -147,7 +149,7 @@ func (b Backend) dial(ctx context.Context, o tr.Options, raw net.Conn, address s
 				return failure
 			}
 			verified = true
-			b.state("Authenticating")
+			b.state(i18n.K("Authenticating"))
 			return nil
 		}}
 	var stopAgent func() bool

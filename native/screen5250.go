@@ -19,6 +19,7 @@ import (
 	kalium5250 "github.com/kaliumsoft/Kalium5250"
 	"golang.org/x/text/encoding/charmap"
 
+	"kaliumterm/i18n"
 	"kaliumterm/internal/vt5250"
 	"kaliumterm/storage"
 )
@@ -28,10 +29,10 @@ var pickScreenSave = func(parent *mygo.Window, title, name string) (string, erro
 	return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: parent, Title: title, DefaultPath: name})
 }
 
-const (
-	endedReason     = "The session has ended; reconnect to use the screen"
-	noSelection     = "Drag over the screen to select a rectangle first"
-	noDoubleByteMap = "The hex map covers single-byte code pages only"
+var (
+	endedReason     = i18n.K("The session has ended; reconnect to use the screen")
+	noSelection     = i18n.K("Drag over the screen to select a rectangle first")
+	noDoubleByteMap = i18n.K("The hex map covers single-byte code pages only")
 )
 
 // windowOf is the window that holds t now: it may have moved.
@@ -70,14 +71,14 @@ func (a *nativeApp) screenAction(t *tab, midrange *vt5250.Terminal, name string)
 	switch name {
 	case "display-messages":
 		if reason := midrange.MessagesBlocked(); reason != "" {
-			a.report(errors.New("Display messages: " + reason))
+			a.report(errors.New(i18n.T("Display messages: %s", reason)))
 		}
 	case "copy-screen":
 		a.copyText(vt5250.AreaText(sc, vt5250.WholeScreen(sc)))
 	case "copy-selection", "sum-area":
 		area, ok := midrange.Selected()
 		if !ok {
-			a.report(errors.New(noSelection))
+			a.report(errors.New(i18n.T(noSelection)))
 			return
 		}
 		text := vt5250.AreaText(sc, area)
@@ -87,20 +88,20 @@ func (a *nativeApp) screenAction(t *tab, midrange *vt5250.Terminal, name string)
 		}
 		view := a.w.View()
 		total, count, skipped := vt5250.Sum(text, view.Decimal, view.Group)
-		a.ask(&confirmRequest{title: "Sum of the selected area", ok: "Copy total", cancel: "Close",
-			message: fmt.Sprintf("Total: %s\nNumbers added: %d. Other words skipped: %d.", total, count, skipped),
+		a.ask(&confirmRequest{title: i18n.T("Sum of the selected area"), ok: i18n.T("Copy total"), cancel: i18n.T("Close"),
+			message: i18n.T("Total: %s\nNumbers added: %d. Other words skipped: %d.", total, count, skipped),
 			onOK:    func() { a.copyText(total) }})
 	case "save-text":
-		a.saveScreen("Save screen as text", "screen.txt", func() ([]byte, error) {
+		a.saveScreen(i18n.T("Save screen as text"), "screen.txt", func() ([]byte, error) {
 			return []byte(vt5250.AreaText(sc, vt5250.WholeScreen(sc)) + "\n"), nil
 		})
 	case "save-png":
-		a.saveScreen("Save screen as PNG image", "screen.png", func() ([]byte, error) { return screenPNG(sc) })
+		a.saveScreen(i18n.T("Save screen as PNG image"), "screen.png", func() ([]byte, error) { return screenPNG(sc) })
 	case "print-pdf":
-		a.saveScreen("Print screen to PDF", "screen.pdf", func() ([]byte, error) { return screenPDF(sc), nil })
+		a.saveScreen(i18n.T("Print screen to PDF"), "screen.pdf", func() ([]byte, error) { return screenPDF(sc), nil })
 	case "hex-map":
 		if midrange.DBCS {
-			a.report(errors.New(noDoubleByteMap))
+			a.report(errors.New(i18n.T(noDoubleByteMap)))
 			return
 		}
 		a.hexMap.Set(t)
@@ -148,8 +149,8 @@ func (a *nativeApp) saveScreen(title, name string, content func() ([]byte, error
 		}
 	}, func(path string, replace func() error) {
 		a.update(func() {
-			a.ask(&confirmRequest{title: "Replace the file?", message: path + " exists. Its content is lost.",
-				ok: "Replace", destructive: true, onOK: func() {
+			a.ask(&confirmRequest{title: i18n.T("Replace the file?"), message: i18n.T("%s exists. Its content is lost.", path),
+				ok: i18n.T("Replace"), destructive: true, onOK: func() {
 					go func() {
 						if err := replace(); err != nil {
 							a.update(func() { a.report(err) })
@@ -296,10 +297,10 @@ func textPDF(pages [][]string, cols, rows int) []byte {
 
 // screenMenu adds the Screen submenu of a 5250 session.
 func (a *nativeApp) screenMenu(m *ui.Menu, t *tab, midrange *vt5250.Terminal) {
-	m.Submenu("Screen", func(m *ui.Menu) {
+	m.Submenu(i18n.T("Screen"), func(m *ui.Menu) {
 		ended := ""
 		if t.closed.Peek() {
-			ended = endedReason
+			ended = i18n.T(endedReason)
 		}
 		item := func(label, reason, action string) *ui.MenuItem {
 			entry := m.Item(label).Disabled(reason != "").OnClick(func() { a.screenAction(t, midrange, action) })
@@ -310,26 +311,26 @@ func (a *nativeApp) screenMenu(m *ui.Menu, t *tab, midrange *vt5250.Terminal) {
 		}
 		selected := ended
 		if _, ok := midrange.Selected(); !ok && ended == "" {
-			selected = noSelection
+			selected = i18n.T(noSelection)
 		}
-		item("Copy screen", ended, "copy-screen")
-		item("Copy selected area", selected, "copy-selection")
-		item("Sum selected area…", selected, "sum-area")
+		item(i18n.T("Copy screen"), ended, "copy-screen")
+		item(i18n.T("Copy selected area"), selected, "copy-selection")
+		item(i18n.T("Sum selected area…"), selected, "sum-area")
 		m.Separator()
-		item("Save as text…", ended, "save-text")
-		item("Save as PNG image…", ended, "save-png")
-		item("Print to PDF…", ended, "print-pdf")
+		item(i18n.T("Save as text…"), ended, "save-text")
+		item(i18n.T("Save as PNG image…"), ended, "save-png")
+		item(i18n.T("Print to PDF…"), ended, "print-pdf")
 		m.Separator()
 		hex := ended
 		if midrange.DBCS && ended == "" {
-			hex = noDoubleByteMap
+			hex = i18n.T(noDoubleByteMap)
 		}
-		item("Hex map…", hex, "hex-map")
+		item(i18n.T("Hex map…"), hex, "hex-map")
 		messages := ended
 		if messages == "" {
 			messages = midrange.MessagesBlocked()
 		}
-		entry := m.Item("Display messages").Disabled(messages != "").OnClick(func() {
+		entry := m.Item(i18n.T("Display messages")).Disabled(messages != "").OnClick(func() {
 			a.show(t.id)
 			go midrange.Do("display-messages") // a send may block
 		})
@@ -338,17 +339,17 @@ func (a *nativeApp) screenMenu(m *ui.Menu, t *tab, midrange *vt5250.Terminal) {
 		}
 		m.Separator()
 		view := a.w.View()
-		item("Hotspots", "", "toggle-hotspots").Checked(!view.NoHotspots)
-		item("Ruler", "", "toggle-ruler").Checked(view.Ruler)
-		item("Crosshair", "", "toggle-crosshair").Checked(view.Crosshair)
-		item("Column separators", "", "toggle-separators").Checked(view.Separators)
+		item(i18n.T("Hotspots"), "", "toggle-hotspots").Checked(!view.NoHotspots)
+		item(i18n.T("Ruler"), "", "toggle-ruler").Checked(view.Ruler)
+		item(i18n.T("Crosshair"), "", "toggle-crosshair").Checked(view.Crosshair)
+		item(i18n.T("Column separators"), "", "toggle-separators").Checked(view.Separators)
 	})
 }
 
 // hexMapDialog shows the session's code page; a click types the character.
 func (a *nativeApp) hexMapDialog() {
 	ui.DialogFor(a.hexMap, func(t *tab, panel ui.Element) {
-		panel.Label("Hex map").Style(s.Width(600), s.Gap(4))
+		panel.Label(i18n.T("Hex map")).Style(s.Width(600), s.Gap(4))
 		midrange, ok := t.s.input.(*vt5250.Terminal)
 		if !ok {
 			return
@@ -359,7 +360,7 @@ func (a *nativeApp) hexMapDialog() {
 			ui.Text(err.Error()).Style(errorText)
 			return
 		}
-		ui.Text(fmt.Sprintf("Hex map: CCSID %03d", ccsid)).Style(titleStyle)
+		ui.Text(i18n.T("Hex map: CCSID %03d", ccsid)).Style(titleStyle)
 		const digits = "0123456789ABCDEF"
 		cell := s.Of(s.Width(32), s.Height(24), s.Padding(0), s.NoShrink(true))
 		ui.Row().Style(s.Gap(2)).Children(func() {
@@ -378,7 +379,7 @@ func (a *nativeApp) hexMapDialog() {
 						ui.Box().Style(cell)
 						continue
 					}
-					ui.Button(string(r)).Label(fmt.Sprintf("Type %c, hex %02X", r, code)).Tooltip(fmt.Sprintf("Hex %02X, U+%04X", code, r)).
+					ui.Button(string(r)).Label(i18n.T("Type %c, hex %02X", r, code)).Tooltip(i18n.T("Hex %02X, U+%04X", code, r)).
 						Style(cell).Disabled(t.closed).OnClick(func() {
 						a.hexMap.Set(nil)
 						a.show(t.id)
@@ -388,12 +389,12 @@ func (a *nativeApp) hexMapDialog() {
 			})
 		}
 		ui.Row().Style(buttonRow).Children(func() {
-			ui.Button("Close").OnClick(func() { a.hexMap.Set(nil) })
+			ui.Button(i18n.T("Close")).OnClick(func() { a.hexMap.Set(nil) })
 		})
 	})
 }
 
-var groupNames = map[string]string{"none": "None", ".": "Point (.)", ",": "Comma (,)", " ": "Space", "'": "Apostrophe (')"}
+var groupNames = map[string]string{"none": i18n.K("None"), ".": i18n.K("Point (.)"), ",": i18n.K("Comma (,)"), " ": i18n.K("Space"), "'": i18n.K("Apostrophe (')")}
 
 // screenSettings are the 5250 screen, mouse, sum and keypad settings.
 func (a *nativeApp) screenSettings(view vt5250.View) {
@@ -409,15 +410,15 @@ func (a *nativeApp) screenSettings(view vt5250.View) {
 		})
 		settingSwitch(title, description, value)
 	}
-	settingsHeading("5250 screen and mouse")
-	toggle("Hotspots", "Click a web or e-mail address, or a function key legend such as F3=Exit.", !view.NoHotspots,
+	settingsHeading(i18n.T("5250 screen and mouse"))
+	toggle(i18n.T("Hotspots"), i18n.T("Click a web or e-mail address, or a function key legend such as F3=Exit."), !view.NoHotspots,
 		func(v *vt5250.View, on bool) { v.NoHotspots = !on })
-	toggle("Ruler", "Underline the cursor's row.", view.Ruler, func(v *vt5250.View, on bool) { v.Ruler = on })
-	toggle("Crosshair", "Shade the cursor's row and column.", view.Crosshair, func(v *vt5250.View, on bool) { v.Crosshair = on })
-	toggle("Column separators", "Show a dot in blank column separator positions.", view.Separators,
+	toggle(i18n.T("Ruler"), i18n.T("Underline the cursor's row."), view.Ruler, func(v *vt5250.View, on bool) { v.Ruler = on })
+	toggle(i18n.T("Crosshair"), i18n.T("Shade the cursor's row and column."), view.Crosshair, func(v *vt5250.View, on bool) { v.Crosshair = on })
+	toggle(i18n.T("Column separators"), i18n.T("Show a dot in blank column separator positions."), view.Separators,
 		func(v *vt5250.View, on bool) { v.Separators = on })
-	toggle("Double click sends Enter", "", !view.NoDoubleClick, func(v *vt5250.View, on bool) { v.NoDoubleClick = !on })
-	toggle("Wheel rolls pages", "Send Roll Up and Roll Down.", !view.NoWheel, func(v *vt5250.View, on bool) { v.NoWheel = !on })
+	toggle(i18n.T("Double click sends Enter"), "", !view.NoDoubleClick, func(v *vt5250.View, on bool) { v.NoDoubleClick = !on })
+	toggle(i18n.T("Wheel rolls pages"), i18n.T("Send Roll Up and Roll Down."), !view.NoWheel, func(v *vt5250.View, on bool) { v.NoWheel = !on })
 	choice := func(title, current string, options []string, set func(*vt5250.View, string)) {
 		value := ui.NewSignal(current)
 		ui.Watch(value.Get, func(v, _ string) {
@@ -425,8 +426,8 @@ func (a *nativeApp) screenSettings(view vt5250.View) {
 				save(func(view *vt5250.View) { set(view, v) })
 			}
 		})
-		settingRow(title, "Of the numbers Sum selected area adds.", func() {
-			ui.SelectNamed(value, options, func(v string) string { return groupNames[v] }).Label(title)
+		settingRow(title, i18n.T("Of the numbers Sum selected area adds."), func() {
+			ui.SelectNamed(value, options, func(v string) string { return i18n.T(groupNames[v]) }).Label(title)
 		})
 	}
 	decimal, group := view.Decimal, view.Group
@@ -436,16 +437,16 @@ func (a *nativeApp) screenSettings(view vt5250.View) {
 	if group == "" {
 		group = "none"
 	}
-	choice("Decimal separator", decimal, []string{".", ","}, func(v *vt5250.View, value string) {
+	choice(i18n.T("Decimal separator"), decimal, []string{".", ","}, func(v *vt5250.View, value string) {
 		v.Decimal = value
 		if v.Group == value {
 			v.Group = ""
 		}
 	})
-	choice("Grouping separator", group, []string{"none", ".", ",", " ", "'"}, func(v *vt5250.View, value string) {
+	choice(i18n.T("Grouping separator"), group, []string{"none", ".", ",", " ", "'"}, func(v *vt5250.View, value string) {
 		v.Group = strings.TrimPrefix(value, "none")
 	})
-	settingsHeading("5250 keypad buttons")
+	settingsHeading(i18n.T("5250 keypad buttons"))
 	ui.Row().Style(s.Wrap(true), s.Gap(8)).Children(func() {
 		for _, row := range midrangeKeys {
 			for _, key := range row {

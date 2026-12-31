@@ -3,15 +3,16 @@ package termius
 import (
 	"bytes"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/nacl/secretbox"
+
+	"kaliumterm/i18n"
 )
 
-var errTermiusLocked = errors.New("could not unlock protected Termius records")
+var errTermiusLocked = i18n.Error("could not unlock protected Termius records")
 
 func isTermiusSealed(value string) bool {
 	if len(value) < 56 || !strings.HasPrefix(value, "BA") {

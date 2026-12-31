@@ -7,6 +7,8 @@ import (
 	"syscall"
 	"unicode/utf16"
 	"unsafe"
+
+	"kaliumterm/i18n"
 )
 
 const (
@@ -55,14 +57,14 @@ func readNativeCredential(service, id string) (string, error) {
 		if errors.Is(err, windowsCredentialMissing) {
 			return "", errCredentialNotFound
 		}
-		return "", fmt.Errorf("read Windows credential: %w", err)
+		return "", fmt.Errorf(i18n.T("read Windows credential: %w"), err)
 	}
 	defer func() { credentialFree.Call(uintptr(unsafe.Pointer(credential))) }()
 	if credential.blobSize == 0 {
 		return "", nil
 	}
 	if credential.blobSize > windowsCredentialBlobLimit || credential.blobSize%2 != 0 || credential.blob == nil {
-		return "", errors.New("Windows credential contains invalid UTF-16 data")
+		return "", errors.New(i18n.T("Windows credential contains invalid UTF-16 data"))
 	}
 	units := unsafe.Slice(credential.blob, credential.blobSize/2)
 	defer clear(units)
@@ -70,7 +72,7 @@ func readNativeCredential(service, id string) (string, error) {
 	for i := 0; i < len(units); i++ {
 		if utf16.IsSurrogate(rune(units[i])) {
 			if i+1 == len(units) || utf16.DecodeRune(rune(units[i]), rune(units[i+1])) == '\uFFFD' {
-				return "", errors.New("Windows credential contains invalid UTF-16 data")
+				return "", errors.New(i18n.T("Windows credential contains invalid UTF-16 data"))
 			}
 			i++
 		}
@@ -85,14 +87,14 @@ func writeNativeCredential(service, id, value string) error {
 	if value == "" {
 		result, _, err := credentialDelete.Call(uintptr(unsafe.Pointer(target)), windowsCredentialGeneric, 0)
 		if result == 0 && !errors.Is(err, windowsCredentialMissing) {
-			return fmt.Errorf("delete Windows credential: %w", err)
+			return fmt.Errorf(i18n.T("delete Windows credential: %w"), err)
 		}
 		return nil
 	}
 	blob := utf16.Encode([]rune(value))
 	defer clear(blob)
 	if len(blob)*2 > windowsCredentialBlobLimit {
-		return errors.New("credential is too long for Windows Credential Manager")
+		return errors.New(i18n.T("credential is too long for Windows Credential Manager"))
 	}
 	username, _ := syscall.UTF16PtrFromString(id)
 	credential := windowsCredential{
@@ -102,7 +104,7 @@ func writeNativeCredential(service, id, value string) error {
 	result, _, err := credentialWrite.Call(uintptr(unsafe.Pointer(&credential)), 0)
 	runtime.KeepAlive(&credential)
 	if result == 0 {
-		return fmt.Errorf("write Windows credential: %w", err)
+		return fmt.Errorf(i18n.T("write Windows credential: %w"), err)
 	}
 	return nil
 }

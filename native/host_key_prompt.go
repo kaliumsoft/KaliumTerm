@@ -2,6 +2,7 @@ package native
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"regexp"
@@ -10,6 +11,7 @@ import (
 	"strings"
 
 	"kaliumterm/console"
+	"kaliumterm/i18n"
 	"kaliumterm/storage"
 )
 
@@ -246,7 +248,7 @@ func (w *workspace) scanSavedHost(ctx context.Context, id string) ([]scannedHost
 // reported the server sent, when it reported one.
 func keysForProblem(problem hostKeyProblem, keys []scannedHostKey) ([]scannedHostKey, error) {
 	if problem.Changed && problem.Fingerprint == "" {
-		return nil, fmt.Errorf("OpenSSH did not report the key the server sent, so a changed key cannot be matched. Verify the new key independently, then edit the known hosts list.")
+		return nil, errors.New(i18n.T("OpenSSH did not report the key the server sent, so a changed key cannot be matched. Verify the new key independently, then edit the known hosts list."))
 	}
 	if problem.Fingerprint == "" {
 		return keys, nil
@@ -258,7 +260,7 @@ func keysForProblem(problem hostKeyProblem, keys []scannedHostKey) ([]scannedHos
 		}
 	}
 	if len(matching) == 0 {
-		return nil, fmt.Errorf("The scanned keys do not match the key the server sent (%s)", problem.Fingerprint)
+		return nil, fmt.Errorf(i18n.T("The scanned keys do not match the key the server sent (%s)"), problem.Fingerprint)
 	}
 	return matching, nil
 }

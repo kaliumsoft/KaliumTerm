@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kaliumterm/credential"
+	"kaliumterm/i18n"
 	"kaliumterm/serial"
 	"kaliumterm/storage"
 )
@@ -52,6 +53,28 @@ func (spec fieldSpec) shown(protocol string) bool {
 	return len(spec.protocols) == 0 || slices.Contains(spec.protocols, protocol)
 }
 
+// localized returns fields with their labels in the language shown. Labels
+// made at run time, as of a host's name, are not passed through it.
+func localized(fields []fieldSpec) []fieldSpec {
+	fields = slices.Clone(fields)
+	for i := range fields {
+		fields[i].label = i18n.T(fields[i].label)
+	}
+	return fields
+}
+
+// translate is i18n.T of a text with nothing to format, to name values with.
+func translate(value string) string { return i18n.T(value) }
+
+// trAll is translate of each value.
+func trAll(values []string) []string {
+	names := make([]string, len(values))
+	for i, v := range values {
+		names[i] = translate(v)
+	}
+	return names
+}
+
 func field(key, label string) fieldSpec { return fieldSpec{key: key, label: label, kind: "text"} }
 
 func fieldOf(key, label, kind string, fallback any) fieldSpec {
@@ -67,9 +90,9 @@ type collectionSpec struct {
 	fields     []fieldSpec
 }
 
-const (
-	passwordMixed = "2 or 3 (mixed case)"
-	passwordUpper = "0 or 1 (uppercased)"
+var (
+	passwordMixed = i18n.K("2 or 3 (mixed case)")
+	passwordUpper = i18n.K("0 or 1 (uppercased)")
 )
 
 // The TN5250 CCSIDs.
@@ -79,82 +102,84 @@ var (
 		"1025", "1026", "1047", "1112", "1140", "1141", "1142", "1143", "1144", "1145", "1146", "1147", "1148", "1149"}, midrangeDBCS...)
 )
 
-const systemEngine = "System OpenSSH"
-const previewEngine = "Built-in SSH (Preview)"
+var (
+	systemEngine  = i18n.K("System OpenSSH")
+	previewEngine = i18n.K("Built-in SSH (Preview)")
+)
 
-var forwardField = forProtocols(fieldOf("forward_id", "Start local port forward first", "@rules", nil), storage.Protocol3270, storage.Protocol5250)
+var forwardField = forProtocols(fieldOf("forward_id", i18n.K("Start local port forward first"), "@rules", nil), storage.Protocol3270, storage.Protocol5250)
 
 var libraryCollections = []collectionSpec{
-	{"hosts", "Hosts", []fieldSpec{
-		field("label", "Label"), choice("protocol", "Protocol", storage.ProtocolSSH, storage.ProtocolTelnet, storage.Protocol3270, storage.Protocol5250, storage.ProtocolSerial, storage.ProtocolLocal),
-		forProtocols(choice("ssh_engine", "SSH engine", systemEngine, previewEngine), storage.ProtocolSSH),
-		forProtocols(fieldOf("ssh_agent", "Use SSH agent instead of the selected key", "checkbox", false), storage.ProtocolSSH),
-		forProtocols(field("address", "Address"), storage.ProtocolSSH, storage.ProtocolTelnet, storage.Protocol3270, storage.Protocol5250),
-		forProtocols(suggest(field("address", "Device"), func(storage.Data) []string { return serial.Devices() }), storage.ProtocolSerial),
-		forProtocols(suggest(fieldOf("baud", "Baud rate (blank for the Serial settings’)", "number", nil), func(storage.Data) []string { return baudChoices }), storage.ProtocolSerial),
-		forProtocols(suggest(field("shell", "Shell (blank for the system’s)"), func(storage.Data) []string { return localShellChoices() }), storage.ProtocolLocal),
-		forProtocols(fieldOf("port", "Port", "number", 22), storage.ProtocolSSH, storage.ProtocolTelnet),
-		forProtocols(fieldOf("port", "Port (992 uses TLS; STARTTLS normally uses 23)", "number", storage.Default3270Port), storage.Protocol3270, storage.Protocol5250),
-		forProtocols(fieldOf("start_tls", "Use STARTTLS", "checkbox", nil), storage.Protocol3270, storage.Protocol5250),
-		forProtocols(choice("tls_min", "Minimum TLS version (1.1 and 1.0 are weak: old hosts only)", "1.2", "1.1", "1.0"), storage.Protocol3270, storage.Protocol5250),
-		forProtocols(fieldOf("tls_insecure", "Accept any certificate (unsafe: the server is not verified)", "checkbox", nil), storage.Protocol3270, storage.Protocol5250),
+	{"hosts", i18n.K("Hosts"), []fieldSpec{
+		field("label", i18n.K("Label")), choice("protocol", i18n.K("Protocol"), storage.ProtocolSSH, storage.ProtocolTelnet, storage.Protocol3270, storage.Protocol5250, storage.ProtocolSerial, storage.ProtocolLocal),
+		forProtocols(choice("ssh_engine", i18n.K("SSH engine"), systemEngine, previewEngine), storage.ProtocolSSH),
+		forProtocols(fieldOf("ssh_agent", i18n.K("Use SSH agent instead of the selected key"), "checkbox", false), storage.ProtocolSSH),
+		forProtocols(field("address", i18n.K("Address")), storage.ProtocolSSH, storage.ProtocolTelnet, storage.Protocol3270, storage.Protocol5250),
+		forProtocols(suggest(field("address", i18n.K("Device")), func(storage.Data) []string { return serial.Devices() }), storage.ProtocolSerial),
+		forProtocols(suggest(fieldOf("baud", i18n.K("Baud rate (blank for the Serial settings’)"), "number", nil), func(storage.Data) []string { return baudChoices }), storage.ProtocolSerial),
+		forProtocols(suggest(field("shell", i18n.K("Shell (blank for the system’s)")), func(storage.Data) []string { return localShellChoices() }), storage.ProtocolLocal),
+		forProtocols(fieldOf("port", i18n.K("Port"), "number", 22), storage.ProtocolSSH, storage.ProtocolTelnet),
+		forProtocols(fieldOf("port", i18n.K("Port (992 uses TLS; STARTTLS normally uses 23)"), "number", storage.Default3270Port), storage.Protocol3270, storage.Protocol5250),
+		forProtocols(fieldOf("start_tls", i18n.K("Use STARTTLS"), "checkbox", nil), storage.Protocol3270, storage.Protocol5250),
+		forProtocols(choice("tls_min", i18n.K("Minimum TLS version (1.1 and 1.0 are weak: old hosts only)"), "1.2", "1.1", "1.0"), storage.Protocol3270, storage.Protocol5250),
+		forProtocols(fieldOf("tls_insecure", i18n.K("Accept any certificate (unsafe: the server is not verified)"), "checkbox", nil), storage.Protocol3270, storage.Protocol5250),
 		forwardField,
-		forProtocols(choice("model", "Model (2: 24×80, 3: 32×80, 4: 43×80, 5: 27×132)", "2", "3", "4", "5"), storage.Protocol3270),
-		forProtocols(choice("code_page", "Code page", "037", "1047", "1140", "930", "933", "935", "937", "939"), storage.Protocol3270),
-		forProtocols(choice("model", "Model (0: 24×80, 1: also 27×132)", "0", "1"), storage.Protocol5250),
-		forProtocols(choice("code_page", "Code page (930–939, 1364, 1388, 1399, 5026 and 5035 are double-byte: model 0 only)", midrangeCodePages...), storage.Protocol5250),
-		forProtocols(fieldOf("enhanced", "Graphical interface (windows, menus, buttons)", "checkbox", nil), storage.Protocol5250),
-		forProtocols(field("lu_names", "Device name"), storage.Protocol5250),
-		forProtocols(fieldOf("macro", "Run macro on connect", "macro", nil), storage.Protocol5250),
-		forProtocols(field("lu_names", "LU names (comma-separated)"), storage.Protocol3270),
-		forProtocols(field("tn3270_term_type", "Terminal type override"), storage.Protocol3270),
-		forProtocols(fieldOf("typeahead", "Typeahead", "checkbox", nil), storage.Protocol3270),
-		forProtocols(fieldOf("null_space", "Null space", "checkbox", nil), storage.Protocol3270),
-		forProtocols(fieldOf("disable_tn3270e", "Disable TN3270E", "checkbox", nil), storage.Protocol3270),
-		forProtocols(field("printer_file", "Printer output file (makes this a printer session)"), storage.Protocol3270, storage.Protocol5250),
-		forProtocols(field("printer_transform", "Printer: host print transform type and model, such as *HPII (blank: text)"), storage.Protocol5250),
-		forProtocols(field("printer_font", "Printer font (IBMFONT, blank: the host’s)"), storage.Protocol5250),
-		forProtocols(fieldOf("printer_associate", "Associate with the LU name(s)", "checkbox", nil), storage.Protocol3270),
-		forProtocols(field("username", "Username"), storage.ProtocolSSH, storage.ProtocolTelnet, storage.Protocol5250),
-		forProtocols(fieldOf("auto_signon", "Sign on automatically with the user name and saved password", "checkbox", nil), storage.Protocol5250),
-		forProtocols(choice("password_level", "Host password level (QPWDLVL)", passwordMixed, passwordUpper), storage.Protocol5250),
-		forProtocols(field("signon_program", "Sign-on program (optional)"), storage.Protocol5250),
-		forProtocols(field("signon_menu", "Sign-on menu (optional)"), storage.Protocol5250),
-		forProtocols(field("signon_library", "Sign-on current library (optional)"), storage.Protocol5250),
-		forProtocols(fieldOf("ssh_port", "SSH port for SFTP (blank: 22)", "number", nil), storage.Protocol5250),
-		forProtocols(fieldOf("ftp_port", "FTP port (blank: 21, implicit TLS 990)", "number", nil), storage.Protocol5250),
-		forProtocols(choice("ftp_security", "FTP security", ftpExplicit, ftpImplicit, ftpPlain), storage.Protocol5250),
-		suggest(field("group", "Group"), storage.Data.Groups), field("tags", "Tags"),
-		forProtocols(fieldOf("key_id", "Key", "@keys", nil), storage.ProtocolSSH),
-		forProtocols(fieldOf("identity_id", "Identity", "@identities", nil), storage.ProtocolSSH, storage.Protocol5250),
-		forProtocols(fieldOf("jump_id", "Jump host", "@hosts", nil), storage.ProtocolSSH),
-		forProtocols(fieldOf("startup_snippet", "Startup snippet", "@snippets", nil), storage.ProtocolSSH),
-		forProtocols(fieldOf("download_folder", "Download folder", "folder", nil), storage.ProtocolSSH),
-		forProtocols(suggest(field("term_type", "Terminal type"), func(storage.Data) []string { return termTypeChoices }), storage.ProtocolSSH, storage.ProtocolTelnet, storage.ProtocolSerial, storage.ProtocolLocal),
-		forProtocols(fieldOf("latin1", "Latin-1", "checkbox", nil), storage.ProtocolSSH, storage.ProtocolTelnet, storage.ProtocolSerial, storage.ProtocolLocal),
-		fieldOf("skip_close_confirm", "Skip close confirmation", "checkbox", nil),
+		forProtocols(choice("model", i18n.K("Model (2: 24×80, 3: 32×80, 4: 43×80, 5: 27×132)"), "2", "3", "4", "5"), storage.Protocol3270),
+		forProtocols(choice("code_page", i18n.K("Code page"), "037", "1047", "1140", "930", "933", "935", "937", "939"), storage.Protocol3270),
+		forProtocols(choice("model", i18n.K("Model (0: 24×80, 1: also 27×132)"), "0", "1"), storage.Protocol5250),
+		forProtocols(choice("code_page", i18n.K("Code page (930–939, 1364, 1388, 1399, 5026 and 5035 are double-byte: model 0 only)"), midrangeCodePages...), storage.Protocol5250),
+		forProtocols(fieldOf("enhanced", i18n.K("Graphical interface (windows, menus, buttons)"), "checkbox", nil), storage.Protocol5250),
+		forProtocols(field("lu_names", i18n.K("Device name")), storage.Protocol5250),
+		forProtocols(fieldOf("macro", i18n.K("Run macro on connect"), "macro", nil), storage.Protocol5250),
+		forProtocols(field("lu_names", i18n.K("LU names (comma-separated)")), storage.Protocol3270),
+		forProtocols(field("tn3270_term_type", i18n.K("Terminal type override")), storage.Protocol3270),
+		forProtocols(fieldOf("typeahead", i18n.K("Typeahead"), "checkbox", nil), storage.Protocol3270),
+		forProtocols(fieldOf("null_space", i18n.K("Null space"), "checkbox", nil), storage.Protocol3270),
+		forProtocols(fieldOf("disable_tn3270e", i18n.K("Disable TN3270E"), "checkbox", nil), storage.Protocol3270),
+		forProtocols(field("printer_file", i18n.K("Printer output file (makes this a printer session)")), storage.Protocol3270, storage.Protocol5250),
+		forProtocols(field("printer_transform", i18n.K("Printer: host print transform type and model, such as *HPII (blank: text)")), storage.Protocol5250),
+		forProtocols(field("printer_font", i18n.K("Printer font (IBMFONT, blank: the host’s)")), storage.Protocol5250),
+		forProtocols(fieldOf("printer_associate", i18n.K("Associate with the LU name(s)"), "checkbox", nil), storage.Protocol3270),
+		forProtocols(field("username", i18n.K("Username")), storage.ProtocolSSH, storage.ProtocolTelnet, storage.Protocol5250),
+		forProtocols(fieldOf("auto_signon", i18n.K("Sign on automatically with the user name and saved password"), "checkbox", nil), storage.Protocol5250),
+		forProtocols(choice("password_level", i18n.K("Host password level (QPWDLVL)"), passwordMixed, passwordUpper), storage.Protocol5250),
+		forProtocols(field("signon_program", i18n.K("Sign-on program (optional)")), storage.Protocol5250),
+		forProtocols(field("signon_menu", i18n.K("Sign-on menu (optional)")), storage.Protocol5250),
+		forProtocols(field("signon_library", i18n.K("Sign-on current library (optional)")), storage.Protocol5250),
+		forProtocols(fieldOf("ssh_port", i18n.K("SSH port for SFTP (blank: 22)"), "number", nil), storage.Protocol5250),
+		forProtocols(fieldOf("ftp_port", i18n.K("FTP port (blank: 21, implicit TLS 990)"), "number", nil), storage.Protocol5250),
+		forProtocols(choice("ftp_security", i18n.K("FTP security"), ftpExplicit, ftpImplicit, ftpPlain), storage.Protocol5250),
+		suggest(field("group", i18n.K("Group")), storage.Data.Groups), field("tags", i18n.K("Tags")),
+		forProtocols(fieldOf("key_id", i18n.K("Key"), "@keys", nil), storage.ProtocolSSH),
+		forProtocols(fieldOf("identity_id", i18n.K("Identity"), "@identities", nil), storage.ProtocolSSH, storage.Protocol5250),
+		forProtocols(fieldOf("jump_id", i18n.K("Jump host"), "@hosts", nil), storage.ProtocolSSH),
+		forProtocols(fieldOf("startup_snippet", i18n.K("Startup snippet"), "@snippets", nil), storage.ProtocolSSH),
+		forProtocols(fieldOf("download_folder", i18n.K("Download folder"), "folder", nil), storage.ProtocolSSH),
+		forProtocols(suggest(field("term_type", i18n.K("Terminal type")), func(storage.Data) []string { return termTypeChoices }), storage.ProtocolSSH, storage.ProtocolTelnet, storage.ProtocolSerial, storage.ProtocolLocal),
+		forProtocols(fieldOf("latin1", i18n.K("Latin-1"), "checkbox", nil), storage.ProtocolSSH, storage.ProtocolTelnet, storage.ProtocolSerial, storage.ProtocolLocal),
+		fieldOf("skip_close_confirm", i18n.K("Skip close confirmation"), "checkbox", nil),
 	}},
-	{"identities", "Identities", []fieldSpec{
-		field("label", "Label"), field("username", "Username"), fieldOf("key_id", "Key", "@keys", nil),
+	{"identities", i18n.K("Identities"), []fieldSpec{
+		field("label", i18n.K("Label")), field("username", i18n.K("Username")), fieldOf("key_id", i18n.K("Key"), "@keys", nil),
 	}},
-	{"keys", "Keys", []fieldSpec{
-		field("label", "Label"), field("kind", "Type"), fieldOf("public", "Public key", "textarea", nil),
+	{"keys", i18n.K("Keys"), []fieldSpec{
+		field("label", i18n.K("Label")), field("kind", i18n.K("Type")), fieldOf("public", i18n.K("Public key"), "textarea", nil),
 	}},
-	{"snippets", "Snippets", []fieldSpec{
-		field("name", "Name"), field("package", "Package"), fieldOf("script", "Script", "textarea", nil),
+	{"snippets", i18n.K("Snippets"), []fieldSpec{
+		field("name", i18n.K("Name")), field("package", i18n.K("Package")), fieldOf("script", i18n.K("Script"), "textarea", nil),
 	}},
-	{"rules", "Port forwarding", []fieldSpec{
-		field("label", "Label"), choice("kind", "Type", "Local", "Remote", "Dynamic"),
-		fieldOf("host_id", "SSH host", "@hosts", nil), fieldOf("bind_address", "Bind address", "text", "127.0.0.1"),
-		fieldOf("bind_port", "Bind port", "number", 8080), fieldOf("dest_host", "Destination", "text", "localhost"),
-		fieldOf("dest_port", "Destination port", "number", 80),
+	{"rules", i18n.K("Port forwarding"), []fieldSpec{
+		field("label", i18n.K("Label")), choice("kind", i18n.K("Type"), i18n.K("Local"), i18n.K("Remote"), i18n.K("Dynamic")),
+		fieldOf("host_id", i18n.K("SSH host"), "@hosts", nil), fieldOf("bind_address", i18n.K("Bind address"), "text", "127.0.0.1"),
+		fieldOf("bind_port", i18n.K("Bind port"), "number", 8080), fieldOf("dest_host", i18n.K("Destination"), "text", "localhost"),
+		fieldOf("dest_port", i18n.K("Destination port"), "number", 80),
 	}},
-	{"known_hosts", "Known hosts", []fieldSpec{
-		field("host", "Host"), fieldOf("port", "Port", "number", 22), fieldOf("key", "Host public key", "textarea", nil),
+	{"known_hosts", i18n.K("Known hosts"), []fieldSpec{
+		field("host", i18n.K("Host")), fieldOf("port", i18n.K("Port"), "number", 22), fieldOf("key", i18n.K("Host public key"), "textarea", nil),
 	}},
-	{"logs", "Session logs", nil},
-	{"settings", "Settings", nil}, // edited in the Settings window
-	{"imports", "Import", nil},
+	{"logs", i18n.K("Session logs"), nil},
+	{"settings", i18n.K("Settings"), nil}, // edited in the Settings window
+	{"imports", i18n.K("Import"), nil},
 }
 
 func collectionByTitle(title string) collectionSpec {
@@ -216,7 +241,7 @@ func recordName(r record) string {
 			return name
 		}
 	}
-	return "Untitled"
+	return i18n.T("Untitled")
 }
 
 func recordDetails(r record) string {
@@ -330,13 +355,13 @@ func (a *nativeApp) libraryAction(action func() error) func() {
 // when values is nil.
 func (a *nativeApp) editRecord(key string, values record) {
 	spec := collectionByKey(key)
-	a.openEditor(spec.title, spec.fields, values, func(value record) (func(), error) {
+	a.openEditor(i18n.T(spec.title), localized(spec.fields), values, func(value record) (func(), error) {
 		if key == "hosts" && text(value["protocol"]) == storage.ProtocolSSH && text(value["ssh_engine"]) == "builtin" {
 			if text(value["address"]) == "" || strings.Contains(text(value["address"]), "@") {
-				return nil, errors.New("Enter a direct SSH address without the username")
+				return nil, errors.New(i18n.T("Enter a direct SSH address without the username"))
 			}
 			if text(value["username"]) == "" && !slices.ContainsFunc(a.w.snapshot().Identities, func(i storage.Identity) bool { return i.ID == text(value["identity_id"]) && i.Username != "" }) {
-				return nil, errors.New("Built-in SSH requires a username here or in the identity")
+				return nil, errors.New(i18n.T("Built-in SSH requires a username here or in the identity"))
 			}
 		}
 		if key == "known_hosts" {
@@ -348,7 +373,7 @@ func (a *nativeApp) editRecord(key string, values record) {
 			} else if i := slices.IndexFunc(hosts, func(r record) bool { return sameKnownHostRecord(r, values) }); i >= 0 {
 				hosts[i] = value
 			} else {
-				return nil, fmt.Errorf("This known host was removed meanwhile")
+				return nil, errors.New(i18n.T("This known host was removed meanwhile"))
 			}
 			return a.saveData(key, hosts)
 		}
@@ -376,7 +401,7 @@ func (a *nativeApp) connectFromLibrary(options sessionOptions) error {
 func (a *nativeApp) showImported(count int, label string) {
 	a.data.Set(a.w.snapshot())
 	a.library.collection.Set("Hosts")
-	a.library.message.Set(fmt.Sprintf("Imported %d %s", count, label))
+	a.library.message.Set(i18n.T("Imported %d %s", count, i18n.T(label)))
 }
 
 func (a *nativeApp) libraryDialog() {
@@ -388,43 +413,43 @@ func (a *nativeApp) libraryDialog() {
 		clear(l.picked)
 	})
 	ui.Dialog(l.open, func(panel ui.Element) {
-		panel.Label("Library").Style(s.Width(920), s.MaxWidth(920), s.Height(544), s.Gap(16))
+		panel.Label(i18n.T("Library")).Style(s.Width(920), s.MaxWidth(920), s.Height(544), s.Gap(16))
 		ui.Row().Style(toolbarStyle).Children(func() {
-			ui.Text("Library").Style(titleStyle, s.Grow(1))
-			ui.Button("Quick connect…").OnClick(func() { l.open.Set(false); a.openConnectAs("SSH") })
-			ui.Button("Close").Label("Close library").OnClick(func() { l.open.Set(false) })
+			ui.Text(i18n.T("Library")).Style(titleStyle, s.Grow(1))
+			ui.Button(i18n.T("Quick connect…")).OnClick(func() { l.open.Set(false); a.openConnectAs("SSH") })
+			ui.Button(i18n.T("Close")).Label(i18n.T("Close library")).OnClick(func() { l.open.Set(false) })
 		})
 		ui.Row().Style(settingsBody, s.Padding(0), s.Gap(24)).Children(func() {
 			ui.Sidebar(l.collection, func() {
 				item := func(key string, count func(storage.Data) int) {
 					title := collectionByKey(key).title
-					row := ui.SidebarItem(title, nil, title)
+					row := ui.SidebarItem(title, nil, i18n.T(title))
 					if count != nil {
 						row.Children(func() { ui.Text(func() string { return strconv.Itoa(count(a.data.Get())) }).Style(smallMuted) })
 					}
 				}
-				ui.SidebarSection("Connections", nil, func() {
+				ui.SidebarSection(i18n.T("Connections"), nil, func() {
 					item("hosts", func(d storage.Data) int { return len(d.Hosts) })
 					item("rules", func(d storage.Data) int { return len(d.Rules) })
 					item("snippets", func(d storage.Data) int { return len(d.Snippets) })
 				})
-				ui.SidebarSection("SSH access", nil, func() {
+				ui.SidebarSection(i18n.T("SSH access"), nil, func() {
 					item("identities", func(d storage.Data) int { return len(d.Identities) })
 					item("keys", func(d storage.Data) int { return len(d.Keys) })
 					item("known_hosts", func(d storage.Data) int { return len(d.KnownHosts) })
 				})
-				ui.SidebarSection("Workspace", nil, func() {
+				ui.SidebarSection(i18n.T("Workspace"), nil, func() {
 					item("logs", func(d storage.Data) int { return len(d.Logs) })
 					item("imports", nil)
 					item("settings", nil)
 				})
-			}).Label("Library sections").Style(s.Width(196), s.NoShrink(true))
+			}).Label(i18n.T("Library sections")).Style(s.Width(196), s.NoShrink(true))
 			ui.DynamicOn(l.collection.Get, func(title string) {
 				key := collectionByTitle(title).key
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(12)).Children(func() {
 					ui.Row().Style(toolbarStyle).Children(func() {
-						ui.Text(title).Style(titleStyle, s.Grow(1))
-						add := map[string]string{"hosts": "Add host", "keys": "Add public key", "identities": "Add identity", "snippets": "Add snippet", "rules": "Add rule", "known_hosts": "Add server key"}[key]
+						ui.Text(i18n.T(title)).Style(titleStyle, s.Grow(1))
+						add := map[string]string{"hosts": i18n.T("Add host"), "keys": i18n.T("Add public key"), "identities": i18n.T("Add identity"), "snippets": i18n.T("Add snippet"), "rules": i18n.T("Add rule"), "known_hosts": i18n.T("Add server key")}[key]
 						if add != "" {
 							ui.PrimaryButton(add).OnClick(func() { a.editRecord(key, nil) })
 						}
@@ -434,9 +459,9 @@ func (a *nativeApp) libraryDialog() {
 					if key != "imports" && key != "settings" {
 						ui.Show(func() bool { return key != "hosts" || len(a.data.Get().Hosts) > 0 || l.filter.Get() != "" }, func() {
 							ui.Row().Style(toolbarStyle).Children(func() {
-								ui.TextInput(l.filter).Placeholder("Search "+strings.ToLower(title)).Label("Filter records").Style(s.Grow(1), s.MinWidth(120))
+								ui.TextInput(l.filter).Placeholder(i18n.T("Search %s", strings.ToLower(i18n.T(title)))).Label(i18n.T("Filter records")).Style(s.Grow(1), s.MinWidth(120))
 								if key == "hosts" {
-									ui.Checkbox(a.showGroups(), "Show groups")
+									ui.Checkbox(a.showGroups(), i18n.T("Show groups"))
 								}
 							})
 						})
@@ -469,23 +494,23 @@ func (a *nativeApp) libraryDialog() {
 func libraryCollectionDescription(key string) string {
 	switch key {
 	case "hosts":
-		return "Save SSH, Telnet, 3270, 5250, serial and local sessions here."
+		return i18n.T("Save SSH, Telnet, 3270, 5250, serial and local sessions here.")
 	case "identities":
-		return "Reusable usernames and SSH keys for saved hosts."
+		return i18n.T("Reusable usernames and SSH keys for saved hosts.")
 	case "keys":
-		return "Import a private or public SSH key, or generate a new key pair."
+		return i18n.T("Import a private or public SSH key, or generate a new key pair.")
 	case "snippets":
-		return "Run saved commands in the active terminal or when an SSH session starts."
+		return i18n.T("Run saved commands in the active terminal or when an SSH session starts.")
 	case "rules":
-		return "Local, remote and dynamic SSH port forwards."
+		return i18n.T("Local, remote and dynamic SSH port forwards.")
 	case "known_hosts":
-		return "Review trusted server keys used to check SSH connections."
+		return i18n.T("Review trusted server keys used to check SSH connections.")
 	case "logs":
-		return "Recent connection history and outcomes."
+		return i18n.T("Recent connection history and outcomes.")
 	case "settings":
-		return "Terminal appearance, behavior and connection defaults."
+		return i18n.T("Terminal appearance, behavior and connection defaults.")
 	case "imports":
-		return "Bring in SSH config, PuTTY sessions or Termius data."
+		return i18n.T("Bring in SSH config, PuTTY sessions or Termius data.")
 	default:
 		return ""
 	}
@@ -495,16 +520,16 @@ func (a *nativeApp) libraryRecords(key, search string, data storage.Data) {
 	switch key {
 	case "imports":
 		ui.Row().Style(toolbarStyle, s.Padding(8, 0)).Children(func() {
-			ui.Button("Import SSH config").OnClick(a.libraryAction(func() error {
-				request := a.openEditor("Import SSH config", []fieldSpec{fieldOf("config", "SSH config contents", "textarea", nil)}, nil, func(value record) (func(), error) {
+			ui.Button(i18n.T("Import SSH config")).OnClick(a.libraryAction(func() error {
+				request := a.openEditor(i18n.T("Import SSH config"), []fieldSpec{fieldOf("config", i18n.T("SSH config contents"), "textarea", nil)}, nil, func(value record) (func(), error) {
 					count, partial, err := a.w.importSSHConfig(text(value["config"]))
 					if err != nil {
 						return nil, err
 					}
 					return func() {
-						a.showImported(count, "hosts")
+						a.showImported(count, i18n.K("hosts"))
 						if len(partial) > 0 {
-							a.library.message.Set(fmt.Sprintf("Imported %d hosts. These have settings KaliumTerm does not import, such as a key or a jump host; set them in the host: %s",
+							a.library.message.Set(i18n.T("Imported %d hosts. These have settings KaliumTerm does not import, such as a key or a jump host; set them in the host: %s",
 								count, strings.Join(partial, ", ")))
 						}
 					}, nil
@@ -512,20 +537,20 @@ func (a *nativeApp) libraryRecords(key, search string, data storage.Data) {
 				request.openFile = "config"
 				return nil
 			}))
-			ui.Button("Import PuTTY sessions").OnClick(a.libraryAction(func() error {
+			ui.Button(i18n.T("Import PuTTY sessions")).OnClick(a.libraryAction(func() error {
 				count, err := a.w.importPuTTY()
 				if err != nil {
 					// The hosts are saved even when a key was skipped.
 					a.data.Set(a.w.snapshot())
 					return err
 				}
-				a.showImported(count, "hosts")
+				a.showImported(count, i18n.K("hosts"))
 				return nil
 			}))
-			ui.Button("Import Termius data").OnClick(a.libraryAction(func() error {
-				a.openEditor("Import Termius data", []fieldSpec{
-					field("path", "Termius JSON or IndexedDB path (blank uses the installed app’s folder)"),
-					fieldOf("include_secrets", "Import passwords and private keys", "checkbox", nil),
+			ui.Button(i18n.T("Import Termius data")).OnClick(a.libraryAction(func() error {
+				a.openEditor(i18n.T("Import Termius data"), []fieldSpec{
+					field("path", i18n.T("Termius JSON or IndexedDB path (blank uses the installed app’s folder)")),
+					fieldOf("include_secrets", i18n.T("Import passwords and private keys"), "checkbox", nil),
 				}, nil, func(value record) (func(), error) {
 					secrets, _ := value["include_secrets"].(bool)
 					plainSaves := credential.PlainSaves()
@@ -538,7 +563,7 @@ func (a *nativeApp) libraryRecords(key, search string, data storage.Data) {
 						if plain {
 							a.notice.Set(credential.PlainWarning())
 						}
-						a.showImported(count, "records")
+						a.showImported(count, i18n.K("records"))
 						if err != nil {
 							a.library.message.Set(err.Error())
 						}
@@ -550,13 +575,13 @@ func (a *nativeApp) libraryRecords(key, search string, data storage.Data) {
 		return
 	case "settings":
 		ui.Row().Style(s.Padding(8, 0)).Children(func() {
-			ui.Button("Open settings").OnClick(a.openSettings)
+			ui.Button(i18n.T("Open settings")).OnClick(a.openSettings)
 		})
 		return
 	case "keys":
 		ui.Row().Style(s.Padding(8, 0)).Children(func() {
-			ui.Button("Import SSH key").OnClick(func() {
-				request := a.openEditor("Import SSH key", []fieldSpec{field("label", "Label"), fieldOf("key", "Private or public key", "textarea", nil)}, nil, func(value record) (func(), error) {
+			ui.Button(i18n.T("Import SSH key")).OnClick(func() {
+				request := a.openEditor(i18n.T("Import SSH key"), []fieldSpec{field("label", i18n.T("Label")), fieldOf("key", i18n.T("Private or public key"), "textarea", nil)}, nil, func(value record) (func(), error) {
 					raw := []byte(text(value["key"]))
 					defer clear(raw)
 					data, err := a.w.importKey(text(value["label"]), raw)
@@ -567,8 +592,8 @@ func (a *nativeApp) libraryRecords(key, search string, data storage.Data) {
 				})
 				request.openFile = "key"
 			})
-			ui.Button("Generate SSH key").OnClick(func() {
-				a.openEditor("Generate SSH key", []fieldSpec{field("label", "Label"), choice("algorithm", "Algorithm", "Ed25519", "RSA")}, nil, func(value record) (func(), error) {
+			ui.Button(i18n.T("Generate SSH key")).OnClick(func() {
+				a.openEditor(i18n.T("Generate SSH key"), []fieldSpec{field("label", i18n.T("Label")), choice("algorithm", i18n.T("Algorithm"), "Ed25519", "RSA")}, nil, func(value record) (func(), error) {
 					data, err := a.w.generateKey(text(value["label"]), text(value["algorithm"]))
 					if err != nil {
 						return nil, err
@@ -607,7 +632,7 @@ func (a *nativeApp) libraryRecords(key, search string, data storage.Data) {
 					}
 				})
 				for _, action := range actions {
-					button := ui.Button(action.label).Label(action.label + " " + name).OnClick(a.libraryAction(action.run))
+					button := ui.Button(i18n.T(action.label)).Label(i18n.T(action.label) + " " + name).OnClick(a.libraryAction(action.run))
 					if action.disabled != "" {
 						button.Disabled(true).Tooltip(action.disabled)
 					}
@@ -623,21 +648,23 @@ func (a *nativeApp) libraryRecords(key, search string, data storage.Data) {
 func (a *nativeApp) emptyLibraryList(key, search string) {
 	ui.Column().Style(s.Gap(10), s.Padding(24, 0)).Children(func() {
 		if search != "" {
-			ui.Text("No matches in " + strings.ToLower(collectionByKey(key).title)).Style(mutedText)
-			ui.Row().Children(func() { ui.Button("Clear search").OnClick(func() { a.library.filter.Set("") }) })
+			ui.Text(i18n.T("No matches in %s", strings.ToLower(i18n.T(collectionByKey(key).title)))).Style(mutedText)
+			ui.Row().Children(func() { ui.Button(i18n.T("Clear search")).OnClick(func() { a.library.filter.Set("") }) })
 			return
 		}
 		if key != "hosts" {
-			ui.Text("No " + strings.ToLower(collectionByKey(key).title) + " yet").Style(mutedText)
+			ui.Text(i18n.T("No %s yet", strings.ToLower(i18n.T(collectionByKey(key).title)))).Style(mutedText)
 			return
 		}
-		ui.Text("Already have connections?").Style(s.FontWeight(s.Semibold))
-		ui.Text("Bring in your SSH config, PuTTY sessions or Termius data.").Style(mutedText)
-		ui.Row().Children(func() { ui.Button("Import connections…").OnClick(func() { a.library.collection.Set("Import") }) })
-		ui.Text("Connect without saving").Style(s.FontWeight(s.Semibold), s.Padding(16, 0, 0, 0))
+		ui.Text(i18n.T("Already have connections?")).Style(s.FontWeight(s.Semibold))
+		ui.Text(i18n.T("Bring in your SSH config, PuTTY sessions or Termius data.")).Style(mutedText)
+		ui.Row().Children(func() {
+			ui.Button(i18n.T("Import connections…")).OnClick(func() { a.library.collection.Set("Import") })
+		})
+		ui.Text(i18n.T("Connect without saving")).Style(s.FontWeight(s.Semibold), s.Padding(16, 0, 0, 0))
 		ui.Row().Style(toolbarStyle).Children(func() {
 			for _, protocol := range connectProtocols {
-				ui.Button(protocol).OnClick(func() { a.library.open.Set(false); a.openConnectAs(protocol) })
+				ui.Button(i18n.T(protocol)).OnClick(func() { a.library.open.Set(false); a.openConnectAs(protocol) })
 			}
 		})
 	})
@@ -669,7 +696,7 @@ func (a *nativeApp) libraryHosts(list []record, search string, data storage.Data
 			actions := a.recordActions("hosts", r, name, host.ID)
 			menu := func(m *ui.Menu) {
 				for _, action := range actions {
-					m.Item(action.label).OnClick(a.libraryAction(action.run))
+					m.Item(i18n.T(action.label)).OnClick(a.libraryAction(action.run))
 				}
 				m.Separator()
 				a.iconMenu(m, host.ID)
@@ -692,10 +719,10 @@ func (a *nativeApp) libraryHosts(list []record, search string, data storage.Data
 				})
 				for _, action := range actions {
 					if action.label == "Connect" || action.label == "SFTP" || action.label == "FTP" || action.label == "Edit" {
-						ui.Button(action.label).Label(action.label + " " + name).OnClick(a.libraryAction(action.run))
+						ui.Button(i18n.T(action.label)).Label(i18n.T(action.label) + " " + name).OnClick(a.libraryAction(action.run))
 					}
 				}
-				ui.Button("More").Label("Options for " + name).Menu(menu)
+				ui.Button(i18n.T("More")).Label(i18n.T("Options for %s", name)).Menu(menu)
 			})
 		}
 	}
@@ -726,14 +753,14 @@ func (a *nativeApp) recordActions(key string, r record, name, id string) []recor
 	}
 	switch key {
 	case "hosts":
-		button("Connect", func() error { return a.connectFromLibrary(sessionOptions{HostID: id}) })
+		button(i18n.K("Connect"), func() error { return a.connectFromLibrary(sessionOptions{HostID: id}) })
 		if text(r["protocol"]) == storage.ProtocolSSH {
-			button("SFTP", func() error {
+			button(i18n.K("SFTP"), func() error {
 				a.library.open.Set(false)
 				a.openFiles(fileTarget{Host: id}, name)
 				return nil
 			})
-			button("Verify keys", func() error {
+			button(i18n.K("Verify keys"), func() error {
 				a.verifyHostKeys(id, text(r["address"]))
 				return nil
 			})
@@ -746,9 +773,9 @@ func (a *nativeApp) recordActions(key string, r record, name, id string) []recor
 					return nil
 				}
 			}
-			button("SFTP", open(""))
-			button("FTP", open(cmp.Or(text(r["ftp_security"]), ftpExplicit)))
-			button("IBM i data", func() error {
+			button(i18n.K("SFTP"), open(""))
+			button(i18n.K("FTP"), open(cmp.Or(text(r["ftp_security"]), ftpExplicit)))
+			button(i18n.K("IBM i data"), func() error {
 				a.library.open.Set(false)
 				a.openIBMiData(fileTarget{Host: id, FTP: cmp.Or(text(r["ftp_security"]), ftpExplicit)}, name)
 				return nil
@@ -758,20 +785,20 @@ func (a *nativeApp) recordActions(key string, r record, name, id string) []recor
 		if state := a.forwardState(id); state.active {
 			reason := ""
 			if state.tab == nil {
-				reason = "The forward is still starting"
+				reason = i18n.T("The forward is still starting")
 			}
-			button("Show", func() error { a.showForward(id); return nil })
+			button(i18n.K("Show"), func() error { a.showForward(id); return nil })
 			actions[len(actions)-1].disabled = reason
-			button("Stop", func() error { a.stopForward(id); return nil })
+			button(i18n.K("Stop"), func() error { a.stopForward(id); return nil })
 			actions[len(actions)-1].disabled = reason
 		} else {
-			button("Start", func() error { return a.connectFromLibrary(sessionOptions{RuleID: id}) })
+			button(i18n.K("Start"), func() error { return a.connectFromLibrary(sessionOptions{RuleID: id}) })
 		}
 	case "snippets":
-		button("Run in active session", func() error {
+		button(i18n.K("Run in active session"), func() error {
 			t := a.target()
 			if t == nil {
-				return fmt.Errorf("Open a session first")
+				return errors.New(i18n.T("Open a session first"))
 			}
 			enter := "\n"
 			if t.info.Interactive {
@@ -792,9 +819,9 @@ func (a *nativeApp) recordActions(key string, r record, name, id string) []recor
 			return nil
 		})
 	case "keys":
-		button("Import private key", func() error {
+		button(i18n.K("Import private key"), func() error {
 			open := func() {
-				request := a.openEditor("Import private key", []fieldSpec{fieldOf("pem", "Private key", "textarea", nil)}, nil, func(value record) (func(), error) {
+				request := a.openEditor(i18n.T("Import private key"), []fieldSpec{fieldOf("pem", i18n.T("Private key"), "textarea", nil)}, nil, func(value record) (func(), error) {
 					if err := a.w.importPrivateKey(id, []byte(text(value["pem"]))); err != nil {
 						return nil, err
 					}
@@ -805,8 +832,8 @@ func (a *nativeApp) recordActions(key string, r record, name, id string) []recor
 			if a.w.store != nil {
 				if path, err := a.w.store.KeyPath(id); err == nil {
 					if _, err := os.Stat(path); err == nil {
-						a.ask(&confirmRequest{title: "Replace the saved private key?", message: "The current private key file is overwritten and cannot be recovered.",
-							ok: "Replace", destructive: true, onOK: open})
+						a.ask(&confirmRequest{title: i18n.T("Replace the saved private key?"), message: i18n.T("The current private key file is overwritten and cannot be recovered."),
+							ok: i18n.T("Replace"), destructive: true, onOK: open})
 						return nil
 					}
 				}
@@ -816,14 +843,14 @@ func (a *nativeApp) recordActions(key string, r record, name, id string) []recor
 		})
 	}
 	if key == "hosts" || key == "identities" || key == "keys" {
-		label := "Password"
+		label := i18n.K("Password")
 		if key == "keys" {
-			label = "Passphrase"
+			label = i18n.K("Passphrase")
 		}
 		button(label, func() error {
-			lower := strings.ToLower(label)
+			lower := strings.ToLower(i18n.T(label))
 			var request *editorRequest
-			request = a.openEditor("Save "+lower, []fieldSpec{fieldOf("secret", label+" (blank removes the saved value)", "password", nil)}, nil, func(value record) (func(), error) {
+			request = a.openEditor(i18n.T("Save %s", lower), []fieldSpec{fieldOf("secret", i18n.T("%s (blank removes the saved value)", i18n.T(label)), "password", nil)}, nil, func(value record) (func(), error) {
 				secret := text(value["secret"])
 				if secret != "" {
 					plainSaves := credential.PlainSaves()
@@ -836,7 +863,7 @@ func (a *nativeApp) recordActions(key string, r record, name, id string) []recor
 					return func() { a.notice.Set(credential.PlainWarning()) }, nil
 				}
 				return func() {
-					a.ask(&confirmRequest{title: "Remove the saved " + lower + "?", ok: "Remove", destructive: true,
+					a.ask(&confirmRequest{title: i18n.T("Remove the saved %s?", lower), ok: i18n.T("Remove"), destructive: true,
 						onOK: func() {
 							go func() {
 								err := a.w.saveCredential(id, "")
@@ -851,18 +878,18 @@ func (a *nativeApp) recordActions(key string, r record, name, id string) []recor
 								})
 							}()
 						},
-						onCancel: func() { request.problem.Set("Saved value kept") }})
+						onCancel: func() { request.problem.Set(i18n.T("Saved value kept")) }})
 				}, errKeepEditing
 			})
 			return nil
 		})
 	}
-	button("Edit", func() error {
+	button(i18n.K("Edit"), func() error {
 		a.editRecord(key, r)
 		return nil
 	})
-	button("Delete", func() error {
-		a.ask(&confirmRequest{title: "Delete " + name + "?", ok: "Delete", destructive: true, onOK: a.libraryAction(func() error {
+	button(i18n.K("Delete"), func() error {
+		a.ask(&confirmRequest{title: i18n.T("Delete %s?", name), ok: i18n.T("Delete"), destructive: true, onOK: a.libraryAction(func() error {
 			if key == "known_hosts" {
 				kept := slices.DeleteFunc(records(a.w.snapshot(), key), func(other record) bool { return sameKnownHostRecord(other, r) })
 				return a.saveLibrary(key, kept)
@@ -884,9 +911,9 @@ func (a *nativeApp) recordActions(key string, r record, name, id string) []recor
 		for i := range actions {
 			switch actions[i].label {
 			case "Edit":
-				actions[i].disabled = "Stop this forward before editing it"
+				actions[i].disabled = i18n.T("Stop this forward before editing it")
 			case "Delete":
-				actions[i].disabled = "Stop this forward before deleting it"
+				actions[i].disabled = i18n.T("Stop this forward before deleting it")
 			}
 		}
 	}
@@ -896,7 +923,7 @@ func (a *nativeApp) recordActions(key string, r record, name, id string) []recor
 // verifyHostKeys scans a saved host's keys, shows their fingerprints and saves
 // them as the host's known keys once the user confirms.
 func (a *nativeApp) verifyHostKeys(id, address string) {
-	a.library.message.Set("Scanning " + address + "…")
+	a.library.message.Set(i18n.T("Scanning %s…", address))
 	go func() {
 		keys, err := a.w.scanSavedHost(a.w.ctx, id)
 		a.update(func() {
@@ -910,9 +937,9 @@ func (a *nativeApp) verifyHostKeys(id, address string) {
 				lines = append(lines, strings.Fields(key.Key)[0]+" "+key.Fingerprint)
 			}
 			a.ask(&confirmRequest{
-				title:   "Replace saved keys for this host?",
-				message: "Verify these fingerprints with the SSH server administrator before trusting them.\n\n" + strings.Join(lines, "\n"),
-				ok:      "Trust keys",
+				title:   i18n.T("Replace saved keys for this host?"),
+				message: i18n.T("Verify these fingerprints with the SSH server administrator before trusting them.") + "\n\n" + strings.Join(lines, "\n"),
+				ok:      i18n.T("Trust keys"),
 				onOK: a.libraryAction(func() error {
 					data, err := a.w.trustHostKeys(keys[0].Host, keys[0].Port, keys, true)
 					if err != nil {
@@ -963,20 +990,20 @@ func (a *nativeApp) editorDialog() {
 			})
 		})
 		if r.openFile != "" {
-			ui.Button("Open file…").OnClick(func() { a.loadEditorFile(r, fields) })
+			ui.Button(i18n.T("Open file…")).OnClick(func() { a.loadEditorFile(r, fields) })
 		}
 		ui.Show(func() bool { return r.problem.Get() != "" }, func() {
 			ui.Text(r.problem).Role(ui.RoleAlert).Style(errorText)
 		})
 		busy := ui.NewSignal(false)
 		ui.Row().Style(buttonRow).Children(func() {
-			ui.Button("Cancel").OnClick(func() { a.editing.Set(nil) })
+			ui.Button(i18n.T("Cancel")).OnClick(func() { a.editing.Set(nil) })
 			ui.PrimaryButton(func() string {
 				if busy.Get() {
-					return "Saving…"
+					return i18n.T("Saving…")
 				}
-				return "Save"
-			}).Label("Save").Disabled(busy).OnClick(func() {
+				return i18n.T("Save")
+			}).Label(i18n.T("Save")).Disabled(busy).OnClick(func() {
 				r.problem.Set("")
 				value, err := readEditor(r.values, fields)
 				if err != nil {
@@ -1057,18 +1084,23 @@ func (a *nativeApp) editorControl(r *editorRequest, f editorField) {
 			if !slices.Contains(options, chosen.Peek()) {
 				options = append(options, chosen.Peek())
 			}
-			ui.Select(chosen, options).Label(spec.label)
+			ui.SelectNamed(chosen, options, func(name string) string {
+				if name == noMacro { // the others are the user's
+					return i18n.T(name)
+				}
+				return name
+			}).Label(spec.label)
 		case spec.kind == "folder":
 			a.folderField(f.text)
 		case spec.kind == "select":
-			ui.Select(f.text, spec.options).Label(spec.label)
+			ui.SelectNamed(f.text, spec.options, translate).Label(spec.label)
 			if spec.key == "ssh_engine" {
 				ui.Show(func() bool { return f.text.Get() == previewEngine }, func() {
-					ui.Text("Built-in SSH ignores OpenSSH configuration. Enter a direct address and a username here or in the identity.").Style(smallMuted)
+					ui.Text(i18n.T("Built-in SSH ignores OpenSSH configuration. Enter a direct address and a username here or in the identity.")).Style(smallMuted)
 				})
 			}
 			if spec.key == "password_level" {
-				ui.Text("For automatic sign-on. 0 or 1 uppercases the password. A wrong level counts as a failed sign-on, which can disable the user.").Style(smallMuted)
+				ui.Text(i18n.T("For automatic sign-on. 0 or 1 uppercases the password. A wrong level counts as a failed sign-on, which can disable the user.")).Style(smallMuted)
 			}
 		case strings.HasPrefix(spec.kind, "@"):
 			a.referenceSelect(f.text, spec, text(r.values["id"]))
@@ -1093,7 +1125,7 @@ func (a *nativeApp) editorControl(r *editorRequest, f editorField) {
 func (a *nativeApp) folderField(folder *ui.Signal[string]) {
 	ui.Text(func() string {
 		if folder.Get() == "" {
-			return "Not set: the folder in Settings, or the system's Downloads."
+			return i18n.T("Not set: the folder in Settings, or the system's Downloads.")
 		}
 		return plainText(folder.Get())
 	}).Style(smallMuted, s.BreakAll(true))
@@ -1101,7 +1133,7 @@ func (a *nativeApp) folderField(folder *ui.Signal[string]) {
 		folderButtons(folder.Get, func() {
 			from, _, _ := downloadFolder(folder.Peek(), a.data.Peek().Settings.DownloadFolder)
 			a.chooseFolder(a.win, from, folder.Set)
-		}, func() { folder.Set("") }, "This host has no folder of its own.", "Download to the folder in Settings.")
+		}, func() { folder.Set("") }, i18n.T("This host has no folder of its own."), i18n.T("Download to the folder in Settings."))
 	})
 }
 
@@ -1109,7 +1141,7 @@ func (a *nativeApp) folderField(folder *ui.Signal[string]) {
 // none, not offering the record being edited.
 func (a *nativeApp) referenceSelect(selected *ui.Signal[string], spec fieldSpec, self string) {
 	type option struct{ id, name string }
-	options := []option{{"", "None"}}
+	options := []option{{"", i18n.T("None")}}
 	for _, r := range records(a.data.Peek(), spec.kind[1:]) {
 		if spec.kind == "@rules" && !strings.EqualFold(text(r["kind"]), "local") {
 			continue
@@ -1211,7 +1243,7 @@ func readEditor(values record, fields []editorField) (record, error) {
 		case f.spec.kind == "number":
 			number, err := parseNumber(f.text.Peek())
 			if err != nil {
-				return nil, fmt.Errorf("%s must be a number", f.spec.label)
+				return nil, errors.New(i18n.T("%s must be a number", f.spec.label))
 			}
 			value = number
 		case strings.HasPrefix(f.spec.kind, "@") && f.spec.key != "host_id":
@@ -1229,7 +1261,7 @@ func readEditor(values record, fields []editorField) (record, error) {
 		if strings.HasSuffix(child, "_bits") {
 			number, err := parseNumber(text(value))
 			if err != nil {
-				return nil, fmt.Errorf("%s must be a number", f.spec.label)
+				return nil, errors.New(i18n.T("%s must be a number", f.spec.label))
 			}
 			value = number
 		}
@@ -1291,7 +1323,7 @@ func readSmallFile(path string, limit int64) (string, error) {
 		return "", err
 	}
 	if info.Size() > limit {
-		return "", fmt.Errorf("%s is larger than %d KiB", info.Name(), limit>>10)
+		return "", errors.New(i18n.T("%s is larger than %d KiB", info.Name(), limit>>10))
 	}
 	contents, err := os.ReadFile(path)
 	return string(contents), err

@@ -2,6 +2,7 @@ package native
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"kaliumterm/i18n"
 	"kaliumterm/storage"
 )
 
@@ -18,11 +20,11 @@ import (
 // open: sorted by last use unless the user picks another order, and in
 // their groups if asked.
 
-const (
-	sortLastUsed = "Last used"
-	sortName     = "Name"
-	sortAddress  = "Address"
-	sortGroup    = "Group"
+var (
+	sortLastUsed = i18n.K("Last used")
+	sortName     = i18n.K("Name")
+	sortAddress  = i18n.K("Address")
+	sortGroup    = i18n.K("Group")
 )
 
 var homeSorts = []string{sortLastUsed, sortName, sortAddress, sortGroup}
@@ -179,19 +181,19 @@ func hostGroups(hosts []storage.Host) (names []string, members map[string][]stor
 
 func usedText(at time.Time, now time.Time) string {
 	if at.IsZero() {
-		return "Never used"
+		return i18n.T("Never used")
 	}
 	switch since := now.Sub(at); {
 	case since < time.Minute:
-		return "Used just now"
+		return i18n.T("Used just now")
 	case since < time.Hour:
-		return fmt.Sprintf("Used %d min ago", int(since/time.Minute))
+		return i18n.T("Used %d min ago", int(since/time.Minute))
 	case since < 24*time.Hour:
-		return fmt.Sprintf("Used %d h ago", int(since/time.Hour))
+		return i18n.T("Used %d h ago", int(since/time.Hour))
 	case since < 30*24*time.Hour:
-		return fmt.Sprintf("Used %d d ago", int(since/(24*time.Hour)))
+		return i18n.T("Used %d d ago", int(since/(24*time.Hour)))
 	}
-	return "Used " + at.Format("2 Jan 2006")
+	return i18n.T("Used %s", at.Format(i18n.T("2 Jan 2006")))
 }
 
 var (
@@ -220,10 +222,10 @@ func (a *nativeApp) homeView() {
 
 func (a *nativeApp) homeEmpty() {
 	ui.Column().Style(emptyStyle).Children(func() {
-		ui.Text("Open a session").Style(titleStyle)
-		ui.Text("Start a local shell or connect to an SSH host.").Style(mutedText)
+		ui.Text(i18n.T("Open a session")).Style(titleStyle)
+		ui.Text(i18n.T("Start a local shell or connect to an SSH host.")).Style(mutedText)
 		ui.Row().Style(s.Gap(8), s.Padding(8, 0, 0, 0)).Children(func() {
-			ui.Button("Add host").OnClick(func() { a.editRecord("hosts", nil) })
+			ui.Button(i18n.T("Add host")).OnClick(func() { a.editRecord("hosts", nil) })
 		})
 	})
 }
@@ -233,14 +235,14 @@ func (a *nativeApp) homeHosts() {
 	ui.Column().Style(homeStyle).Children(func() {
 		ui.Row().Style(toolbarStyle).Children(func() {
 			ui.Column().Style(s.Grow(1), s.Gap(2)).Children(func() {
-				ui.Text("Open a session").Style(titleStyle)
-				ui.Text("Connect to a saved host, or start a local shell.").Style(mutedText)
+				ui.Text(i18n.T("Open a session")).Style(titleStyle)
+				ui.Text(i18n.T("Connect to a saved host, or start a local shell.")).Style(mutedText)
 			})
-			ui.Text("Sort by")
-			ui.Select(h.sort, homeSorts).Label("Sort hosts by").Style(s.Width(140))
-			ui.Checkbox(a.showGroups(), "Show groups")
-			ui.Button("New group").OnClick(a.newGroup)
-			ui.Button("Add host").OnClick(func() { a.editRecord("hosts", nil) })
+			ui.Text(i18n.T("Sort by"))
+			ui.SelectNamed(h.sort, homeSorts, translate).Label(i18n.T("Sort hosts by")).Style(s.Width(140))
+			ui.Checkbox(a.showGroups(), i18n.T("Show groups"))
+			ui.Button(i18n.T("New group")).OnClick(a.newGroup)
+			ui.Button(i18n.T("Add host")).OnClick(func() { a.editRecord("hosts", nil) })
 		})
 		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
 			ui.Column().Style(s.Gap(10), s.Padding(2)).Children(func() {
@@ -281,13 +283,13 @@ func (a *nativeApp) hostCards(hosts []storage.Host, last map[string]time.Time) {
 // menu on the ⋯ button and the secondary click, and footer under its badges.
 func (a *nativeApp) hostCard(host storage.Host, footer string, connect func(), menu func(*ui.Menu)) {
 	name := host.Title()
-	ui.Column().Style(cardStyle).Role(ui.RoleButton).Label("Connect to " + name).
-		Tooltip("Connect to " + hostTarget(host)).OnClick(connect).
+	ui.Column().Style(cardStyle).Role(ui.RoleButton).Label(i18n.T("Connect to %s", name)).
+		Tooltip(i18n.T("Connect to %s", hostTarget(host))).OnClick(connect).
 		ContextMenu(menu).Children(func() {
 		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 			a.osTile(host.ID, 34)
 			ui.Text(name).Style(cardTitle, s.Grow(1))
-			ui.ButtonBase().Label("Options for "+name).Tooltip("Options").Menu(menu).
+			ui.ButtonBase().Label(i18n.T("Options for %s", name)).Tooltip(i18n.T("Options")).Menu(menu).
 				Style(s.Padding(2, 8), s.Radius(6), s.TextColor(s.Palette.TextMuted),
 					s.Hover(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Text))).
 				Children(func() { ui.Text("⋯").Style(s.FontSize(16), s.LineHeight(1)) })
@@ -325,7 +327,7 @@ func (a *nativeApp) showGroups() *ui.Signal[bool] {
 // groupHeading heads the cards of a group, or of the hosts in none.
 func groupHeading(name string, count int) {
 	if name == "" {
-		name = "No group"
+		name = i18n.T("No group")
 	}
 	ui.Text(fmt.Sprintf("%s · %d", name, count)).Style(homeGroupTitle).Role(ui.RoleHeading)
 }
@@ -333,18 +335,18 @@ func groupHeading(name string, count int) {
 // newGroup asks for a group's name and the hosts to put in it.
 func (a *nativeApp) newGroup() {
 	hosts := sortHosts(a.data.Peek().Hosts, sortName, nil)
-	fields := []fieldSpec{field("name", "Group name")}
+	fields := []fieldSpec{field("name", i18n.T("Group name"))}
 	for _, h := range hosts {
 		label := h.Title()
 		if group := strings.TrimSpace(h.Group); group != "" {
-			label += " (now in " + group + ")"
+			label = i18n.T("%s (now in %s)", label, group)
 		}
 		fields = append(fields, fieldOf("host:"+h.ID, label, "checkbox", nil))
 	}
-	a.openEditor("New group", fields, nil, func(value record) (func(), error) {
+	a.openEditor(i18n.T("New group"), fields, nil, func(value record) (func(), error) {
 		name := strings.TrimSpace(text(value["name"]))
 		if name == "" || len(name) > 120 {
-			return nil, fmt.Errorf("Enter a group name of up to 120 characters")
+			return nil, errors.New(i18n.T("Enter a group name of up to 120 characters"))
 		}
 		chosen := make(map[string]bool)
 		for _, h := range a.w.snapshot().Hosts {

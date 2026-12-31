@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"kaliumterm/i18n"
 	"kaliumterm/storage"
 
 	"github.com/egoist/mygo"
@@ -53,7 +54,7 @@ func filterLogs(logs []storage.LogEntry, f logFilter, now time.Time) ([]storage.
 		if text := strings.TrimSpace(bound.text); text != "" {
 			at, ok := parseLogTime(text, now)
 			if !ok {
-				return nil, fmt.Errorf("%q is not a date (2026-01-31) or a number of days (7d)", text)
+				return nil, fmt.Errorf(i18n.T("%q is not a date (2026-01-31) or a number of days (7d)"), text)
 			}
 			*bound.to = at
 		}
@@ -113,7 +114,7 @@ func (w *workspace) deleteLogs(ids map[string]bool) (storage.Data, error) {
 
 // pickExport shows the system's save dialog, and blocks.
 func pickExport(parent *mygo.Window) (string, error) {
-	return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: parent, Title: "Export session logs"})
+	return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: parent, Title: i18n.T("Export session logs")})
 }
 
 func (l *libraryState) pickedLog(id string) *ui.Signal[bool] {
@@ -129,10 +130,10 @@ func (a *nativeApp) logFilterRow() {
 		input := func(value *ui.Signal[string], label, hint string) {
 			ui.TextInput(value).Placeholder(hint).Label(label).Style(s.Grow(1), s.MinWidth(100))
 		}
-		input(l.logHost, "Filter by host", "Host")
-		input(l.logUser, "Filter by user", "User")
-		input(l.logNewer, "Newer than", "Newer than: date or 7d")
-		input(l.logOlder, "Older than", "Older than: date or 30d")
+		input(l.logHost, i18n.T("Filter by host"), i18n.T("Host"))
+		input(l.logUser, i18n.T("Filter by user"), i18n.T("User"))
+		input(l.logNewer, i18n.T("Newer than"), i18n.T("Newer than: date or 7d"))
+		input(l.logOlder, i18n.T("Older than"), i18n.T("Older than: date or 30d"))
 	})
 }
 
@@ -147,9 +148,9 @@ func (a *nativeApp) libraryLogs(f logFilter, data storage.Data) {
 	}
 	if len(shown) == 0 {
 		if f == (logFilter{}) {
-			ui.Text("No session logs yet").Style(mutedText)
+			ui.Text(i18n.T("No session logs yet")).Style(mutedText)
 		} else {
-			ui.Text("No matches in session logs").Style(mutedText)
+			ui.Text(i18n.T("No matches in session logs")).Style(mutedText)
 		}
 		return
 	}
@@ -171,30 +172,30 @@ func (a *nativeApp) libraryLogs(f logFilter, data storage.Data) {
 		ui.Dynamic(func() {
 			count := len(selected())
 			ui.Row().Style(toolbarStyle).Children(func() {
-				ui.Text(fmt.Sprintf("%d of %d selected", count, len(shown))).Style(smallMuted)
-				ui.Button("Select all").OnClick(func() { selectAll(true) })
-				ui.Button("Clear selection").OnClick(func() { selectAll(false) })
-				export := ui.Button("Export…").OnClick(func() { a.exportLogs(selected()) })
-				remove := ui.Button("Delete selected").OnClick(func() { a.deleteSelectedLogs(selected()) })
+				ui.Text(i18n.T("%d of %d selected", count, len(shown))).Style(smallMuted)
+				ui.Button(i18n.T("Select all")).OnClick(func() { selectAll(true) })
+				ui.Button(i18n.T("Clear selection")).OnClick(func() { selectAll(false) })
+				export := ui.Button(i18n.T("Export…")).OnClick(func() { a.exportLogs(selected()) })
+				remove := ui.Button(i18n.T("Delete selected")).OnClick(func() { a.deleteSelectedLogs(selected()) })
 				if count == 0 {
-					export.Disabled(true).Tooltip("Select one or more sessions first")
-					remove.Disabled(true).Tooltip("Select one or more sessions first")
+					export.Disabled(true).Tooltip(i18n.T("Select one or more sessions first"))
+					remove.Disabled(true).Tooltip(i18n.T("Select one or more sessions first"))
 				}
 			})
 		})
 	})
 	for _, entry := range shown {
 		ui.Row().Style(recordStyle).Children(func() {
-			ui.Checkbox(l.pickedLog(entry.ID), "").Label("Select " + entry.Title + " " + entry.Started)
+			ui.Checkbox(l.pickedLog(entry.ID), "").Label(i18n.T("Select %s %s", entry.Title, entry.Started))
 			ui.Column().Style(recordText).Children(func() {
 				ui.Text(entry.Title).Style(s.FontWeight(s.Semibold))
-				details := entry.Started + " · " + entry.Result
+				details := entry.Started + " · " + i18n.T(entry.Result)
 				if entry.Target != "" && entry.Target != entry.Title {
 					details = entry.Target + " · " + details
 				}
 				ui.Text(details).Style(smallMuted)
 			})
-			ui.Button("Delete").Label("Delete " + entry.Title).OnClick(func() { a.deleteSelectedLogs([]storage.LogEntry{entry}) })
+			ui.Button(i18n.T("Delete")).Label(i18n.T("Delete %s", entry.Title)).OnClick(func() { a.deleteSelectedLogs([]storage.LogEntry{entry}) })
 		})
 	}
 }
@@ -214,10 +215,10 @@ func (a *nativeApp) exportLogs(logs []storage.LogEntry) {
 		}
 		a.update(func() {
 			if err != nil {
-				a.library.message.Set("Export failed: " + err.Error())
+				a.library.message.Set(i18n.T("Export failed: %s", err.Error()))
 				return
 			}
-			a.library.message.Set(fmt.Sprintf("Exported %d sessions to %s", len(logs), path))
+			a.library.message.Set(i18n.T("Exported %d sessions to %s", len(logs), path))
 		})
 	}()
 }
@@ -227,11 +228,11 @@ func (a *nativeApp) deleteSelectedLogs(logs []storage.LogEntry) {
 	for _, entry := range logs {
 		ids[entry.ID] = true
 	}
-	title := fmt.Sprintf("Delete %d session logs?", len(logs))
+	title := i18n.T("Delete %d session logs?", len(logs))
 	if len(logs) == 1 {
-		title = "Delete " + logs[0].Title + "?"
+		title = i18n.T("Delete %s?", logs[0].Title)
 	}
-	a.ask(&confirmRequest{title: title, ok: "Delete", destructive: true, onOK: a.libraryAction(func() error {
+	a.ask(&confirmRequest{title: title, ok: i18n.T("Delete"), destructive: true, onOK: a.libraryAction(func() error {
 		data, err := a.w.deleteLogs(ids)
 		if err != nil {
 			return err

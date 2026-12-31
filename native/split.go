@@ -3,6 +3,8 @@ package native
 import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"kaliumterm/i18n"
 )
 
 // splitRequest is a split waiting for its second session: the session it
@@ -80,26 +82,26 @@ func (a *nativeApp) splitDialog() {
 		}
 	})
 	ui.Dialog(a.splitOpen, func(panel ui.Element) {
-		panel.Label("Split pane").Style(dialogMedium)
-		ui.Text("Split pane").Style(titleStyle)
-		ui.Text("Choose the session to show in the new pane.").Style(mutedText)
+		panel.Label(i18n.T("Split pane")).Style(dialogMedium)
+		ui.Text(i18n.T("Split pane")).Style(titleStyle)
+		ui.Text(i18n.T("Choose the session to show in the new pane.")).Style(mutedText)
 		ui.Show(func() bool { return len(a.splitCandidates()) > 0 }, func() {
-			ui.Text("Open sessions").Style(smallMuted)
+			ui.Text(i18n.T("Open sessions")).Style(smallMuted)
 			ui.Column().Style(splitList).Children(func() {
 				ui.For(a.splitCandidates, func(t *tab) string { return t.id }, func(t *tab) {
-					ui.ButtonBase().Label(func() string { return "Use " + t.title.Get() }).Style(splitChoice).OnClick(func() {
+					ui.ButtonBase().Label(func() string { return i18n.T("Use %s", t.title.Get()) }).Style(splitChoice).OnClick(func() {
 						a.splitOpen.Set(false)
 						a.placeSplit(t.id)
 					}).Children(func() {
 						ui.Text(t.title).Style(s.Grow(1), s.MinWidth(0), s.MaxLines(1))
-						ui.Text(t.sessionState).Style(smallMuted)
+						ui.Text(func() string { return i18n.T(t.sessionState()) }).Style(smallMuted)
 					})
 				})
 			})
 		})
-		ui.Text("New session").Style(smallMuted)
+		ui.Text(i18n.T("New session")).Style(smallMuted)
 		ui.Row().Style(toolbarStyle).Children(func() {
-			ui.Button("New local shell").OnClick(func() {
+			ui.Button(i18n.T("New local shell")).OnClick(func() {
 				a.splitConnecting = true // kept through the dialog closing
 				a.splitOpen.Set(false)
 				a.start(sessionOptions{}, func(info sessionInfo, err error) {
@@ -112,14 +114,14 @@ func (a *nativeApp) splitDialog() {
 					a.placeSplit(info.ID)
 				})
 			})
-			ui.Button("New connection…").OnClick(func() {
+			ui.Button(i18n.T("New connection…")).OnClick(func() {
 				a.splitConnecting = true
 				a.splitOpen.Set(false)
 				a.openConnect()
 			})
 		})
 		ui.Row().Style(buttonRow).Children(func() {
-			ui.Button("Cancel").OnClick(func() { a.splitOpen.Set(false) })
+			ui.Button(i18n.T("Cancel")).OnClick(func() { a.splitOpen.Set(false) })
 		})
 	})
 }

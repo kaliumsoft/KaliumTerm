@@ -10,18 +10,19 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"kaliumterm/i18n"
 	"kaliumterm/internal/sshtransport/openssh"
 	"kaliumterm/storage"
 )
 
 // What a forwarding rule is doing, as the Library shows it.
-const (
-	forwardStopped      = "Stopped"
-	forwardConnecting   = "Connecting"
-	forwardRunning      = "Running"
-	forwardReconnecting = "Reconnecting"
-	forwardEnded        = "Ended"
-	forwardFailed       = "Failed"
+var (
+	forwardStopped      = i18n.K("Stopped")
+	forwardConnecting   = i18n.K("Connecting")
+	forwardRunning      = i18n.K("Running")
+	forwardReconnecting = i18n.K("Reconnecting")
+	forwardEnded        = i18n.K("Ended")
+	forwardFailed       = i18n.K("Failed")
 )
 
 var forwardReadyLine = regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(openssh.ForwardReady) + `\r*$`)
@@ -55,7 +56,7 @@ func (w *workspace) running(ruleID string) *session {
 // A forward has its own tab and lifetime so SSH prompts work and other sessions can reuse it.
 func (w *workspace) ensureLocalForward(ctx context.Context, id string, show func(sessionInfo)) error {
 	if !slices.ContainsFunc(w.snapshot().Rules, func(r storage.Rule) bool { return r.ID == id && strings.EqualFold(r.Kind, "local") }) {
-		return errors.New("saved local forwarding rule not found")
+		return errors.New(i18n.T("saved local forwarding rule not found"))
 	}
 	w.mu.Lock()
 	s := w.running(id)
@@ -71,7 +72,7 @@ func (w *workspace) ensureLocalForward(ctx context.Context, id string, show func
 		}
 	}
 	if s == nil {
-		return errors.New("forward closed")
+		return errors.New(i18n.T("forward closed"))
 	}
 	select {
 	case <-ctx.Done():
@@ -86,7 +87,7 @@ func (w *workspace) ensureLocalForward(ctx context.Context, id string, show func
 	}
 	_, reason, _ := w.forwardStatus(id)
 	if reason == "" {
-		reason = "forward closed before it was ready"
+		reason = i18n.T("forward closed before it was ready")
 	}
 	return errors.New(reason)
 }
@@ -107,7 +108,7 @@ func (w *workspace) claimForward(ruleID string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.starting[ruleID] || w.running(ruleID) != nil {
-		return errors.New("This forwarding rule is already running")
+		return errors.New(i18n.T("This forwarding rule is already running"))
 	}
 	if w.starting == nil {
 		w.starting = map[string]bool{}
@@ -189,24 +190,24 @@ func ruleRoute(data storage.Data, id string) string {
 		return ""
 	}
 	rule := data.Rules[i]
-	host := "unknown host"
+	host := i18n.T("unknown host")
 	if j := slices.IndexFunc(data.Hosts, func(h storage.Host) bool { return h.ID == rule.HostID }); j >= 0 {
 		host = data.Hosts[j].Title()
 	}
 	f, err := forwardRule(rule)
 	if err != nil {
-		return rule.Kind + " · " + err.Error() + " · via " + host
+		return i18n.T("%s · %s · via %s", i18n.T(string(rule.Kind)), err.Error(), host)
 	}
 	var route string
 	switch f.Kind {
 	case "dynamic":
-		route = "Dynamic · SOCKS5 on " + f.Bind
+		route = i18n.T("Dynamic · SOCKS5 on %s", f.Bind)
 	case "remote":
-		route = "Remote · server listens on " + f.Bind + " → " + f.Destination + " from this computer"
+		route = i18n.T("Remote · server listens on %s → %s from this computer", f.Bind, f.Destination)
 	default:
-		route = "Local · " + f.Bind + " → " + f.Destination
+		route = i18n.T("Local · %s → %s", f.Bind, f.Destination)
 	}
-	return route + " · via " + host
+	return i18n.T("%s · via %s", route, host)
 }
 
 type forwardState struct {
@@ -244,7 +245,7 @@ func (a *nativeApp) forwardStatusText(ruleID string) {
 	case forwardFailed:
 		color = errorText
 	}
-	text := ui.Text(state.label).Style(smallMuted, color)
+	text := ui.Text(i18n.T(state.label)).Style(smallMuted, color)
 	if state.reason != "" {
 		text.Tooltip(state.reason)
 	}
