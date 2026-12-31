@@ -18,6 +18,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -366,7 +367,8 @@ func TestFTPFiles(t *testing.T) {
 			if _, err := f.lstat("/nothing"); !errors.Is(err, fs.ErrNotExist) {
 				t.Fatalf("missing file: %v", err)
 			}
-			if _, err := f.lstat("/A.BIN"); test.ibmi == errors.Is(err, fs.ErrNotExist) {
+			// The fake server's files are this computer's, which may ignore case.
+			if _, err := f.lstat("/A.BIN"); runtime.GOOS == "linux" && test.ibmi == errors.Is(err, fs.ErrNotExist) {
 				t.Fatalf("case of names, IBM i %t: %v", test.ibmi, err)
 			}
 			if err := os.Remove(filepath.Join(server.root, "dir", ".hidden")); err != nil {
