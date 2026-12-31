@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"kaliumterm/internal/sshtransport"
+	"kaliumterm/internal/vt5250"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -54,6 +55,7 @@ type tab struct {
 	// remaking is set while a new terminal waits to take over from term.
 	remaking bool
 	transfer *ui.Signal[*mainframeTransfer] // the IND$FILE transfer shown, or nil
+	macro    *ui.Signal[vt5250.MacroState]  // of a 5250 session
 }
 
 type layoutKey struct {
@@ -96,6 +98,8 @@ type nativeApp struct {
 	splitReq        *splitRequest
 	splitConnecting bool
 	renaming        *ui.Signal[*tab]
+	savingMacro     *ui.Signal[*tab] // the 5250 tab whose recording is being named
+	hexMap          *ui.Signal[*tab] // the 5250 tab whose code page is shown
 	closing         *ui.Signal[*tab]
 	confirming      *ui.Signal[*confirmRequest]
 	editing         *ui.Signal[*editorRequest]
@@ -158,6 +162,8 @@ func newNativeApp(w *workspace, loadErr error) *nativeApp {
 		splitOpen:    ui.NewSignal(false),
 		keysOpen:     ui.NewSignal(false),
 		renaming:     ui.NewSignal[*tab](nil),
+		savingMacro:  ui.NewSignal[*tab](nil),
+		hexMap:       ui.NewSignal[*tab](nil),
 		closing:      ui.NewSignal[*tab](nil),
 		confirming:   ui.NewSignal[*confirmRequest](nil),
 		editing:      ui.NewSignal[*editorRequest](nil),
@@ -368,6 +374,8 @@ func (a *nativeApp) registerWithSettings(info sessionInfo, override *storage.Set
 	t.retrying = ui.NewSignal(false)
 	t.override = ui.NewSignal(override)
 	t.transfer = ui.NewSignal[*mainframeTransfer](nil)
+	t.macro = ui.NewSignal(vt5250.MacroState{})
+	a.watchMacro(t)
 	a.attachTerminal(t, a.tabPrefs(t))
 	a.detectSystem(sess)
 	a.tabs.Set(append(slices.Clone(a.tabs.Peek()), t))
@@ -508,6 +516,15 @@ func (t *tab) terminalOptions(prefs terminalPrefs, conn io.ReadWriteCloser) term
 		}
 		t.app.pasteImage(t, image)
 		return true
+	}
+	options.ContextMenu = func(m *ui.Menu) {
+		if t.s == nil || t.app == nil {
+			return
+		}
+		if midrange, ok := t.s.input.(*vt5250.Terminal); ok {
+			m.Separator()
+			t.app.screenMenu(m, t, midrange)
+		}
 	}
 	options.LinkAt = extensionlessLineLink
 	options.OpenLink = func(link string) bool {
@@ -811,6 +828,7 @@ func (a *nativeApp) replaceSession(t *tab, info sessionInfo) {
 	t.closed.Set(false)
 	t.keyReview.Set(nil)
 	a.group.shareKeys()
+	a.watchMacro(t)
 	a.attachTerminal(t, a.tabPrefs(t))
 	a.version.Update(func(v int) int { return v + 1 })
 	a.detectSystem(sess)
@@ -843,7 +861,7 @@ func (a *nativeApp) retryConnection(t *tab) {
 			info, err := a.w.reconnectSession(ctx, id, a.showNewForward)
 			if err != nil {
 				var failure *sshtransport.Error
-				if errors.As(err, &failure) && !sshtransport.Retryable(err) {
+				if errors.Is(err, errSignOn) || errors.As(err, &failure) && !sshtransport.Retryable(err) {
 					a.update(func() {
 						if ctx.Err() == nil {
 							t.stopReconnecting()
@@ -979,6 +997,8 @@ func (a *nativeApp) view() {
 	a.libraryDialog()
 	a.editorDialog()
 	a.renameDialog()
+	a.macroDialog()
+	a.hexMapDialog()
 	a.closeDialog()
 	a.transferDialog()
 	a.confirmDialog()
@@ -1114,6 +1134,13 @@ func (a *nativeApp) tabMenu(t *tab) func(m *ui.Menu) {
 				a.openFiles(target, t.title.Get())
 			})
 		}
+		if target, ok := a.midrangeFiles(t, false); ok {
+			m.Item("Start SFTP").Disabled(t.closed.Peek()).OnClick(func() { a.openFiles(target, t.title.Get()) })
+		}
+		if target, ok := a.midrangeFiles(t, true); ok {
+			m.Item("Start FTP").Disabled(t.closed.Peek()).OnClick(func() { a.openFiles(target, t.title.Get()) })
+			m.Item("IBM i data…").Disabled(t.closed.Peek()).OnClick(func() { a.openIBMiData(target, t.title.Get()) })
+		}
 		m.Separator()
 		m.Item("Move to new window").Disabled(len(a.tabs.Peek()) < 2).OnClick(func() { a.detachTab(t, nil) })
 		if len(a.group.windows) > 1 {
@@ -1129,6 +1156,10 @@ func (a *nativeApp) tabMenu(t *tab) func(m *ui.Menu) {
 			m.Item("Stop reconnecting").OnClick(t.stopReconnecting)
 		} else if t.closed.Peek() {
 			m.Item("Reconnect").OnClick(func() { a.reconnect(t, func() {}) })
+		}
+		if midrange, ok := t.s.input.(*vt5250.Terminal); ok {
+			a.screenMenu(m, t, midrange)
+			a.macroMenu(m, t, midrange)
 		}
 		if _, mainframe := t.s.input.(*mainframeTerminal); mainframe {
 			reason := transferBlocked(t)
@@ -1264,6 +1295,11 @@ func (a *nativeApp) sessionBody(t *tab) {
 				view.Style(s.Basis(0))
 				a.transferBar(t)
 				a.mainframeKeypad(t)
+			}
+			if midrange, ok := t.s.input.(*vt5250.Terminal); ok {
+				view.Style(s.Basis(0))
+				a.macroBar(t, midrange)
+				a.midrangeKeypad(t, midrange)
 			}
 		} else {
 			ui.Column().Style(emptyStyle).Children(func() {

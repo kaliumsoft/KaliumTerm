@@ -19,6 +19,7 @@ var legacyCredentialServices = []string{"kyroterm", "kryoterm"}
 var readCredential, writeCredential = readNativeCredential, writeNativeCredential
 
 var errCredentialNotFound = errors.New("saved credential not found")
+var errCredentialUnavailable = errors.New("native credential storage requires Windows, Linux with Secret Service, or a macOS build with cgo")
 var ErrTermiusKeyUnavailable = errors.New("the Termius local key is unavailable in the system keychain")
 
 func validCredentialID(id string) bool {
@@ -38,11 +39,19 @@ func Get(id string) (string, error) {
 	if !validCredentialID(id) {
 		return "", errors.New("invalid credential ID")
 	}
-	value, err := readCredential(credentialService, id)
-	if !errors.Is(err, errCredentialNotFound) {
-		return value, err
+	// A keyring save deletes the plain text entry, so one that is there is newer.
+	if plain, ok, err := readPlain(id); ok || err != nil {
+		return plain, err
 	}
-	return moveLegacyCredential(id)
+	value, err := readCredential(credentialService, id)
+	if errors.Is(err, errCredentialNotFound) {
+		value, err = moveLegacyCredential(id)
+	}
+	// Without a password tool the file was the only place to look.
+	if PlainDir != "" && unavailable(err) {
+		return "", errCredentialNotFound
+	}
+	return value, err
 }
 
 func moveLegacyCredential(id string) (string, error) {
@@ -71,7 +80,8 @@ func moveLegacyCredential(id string) (string, error) {
 	return readCredential(credentialService, id)
 }
 
-// An empty value removes the credential. Nothing is written to app data.
+// An empty value removes the credential. Nothing is written to app data, but
+// without a password tool the value goes in plain text in PlainDir.
 func Set(id, value string) error {
 	if !validCredentialID(id) {
 		return errors.New("invalid credential ID")
@@ -79,12 +89,27 @@ func Set(id, value string) error {
 	if !utf8.ValidString(value) {
 		return errors.New("credential must be valid UTF-8")
 	}
+	// A removal drops the plain text copy even if the keyring then fails.
+	if value == "" {
+		if err := writePlain(id, ""); err != nil {
+			return err
+		}
+	}
 	if err := writeCredential(credentialService, id, value); err != nil {
-		return err
+		if PlainDir == "" || !unavailable(err) {
+			return err
+		}
+		return writePlain(id, value)
+	}
+	var failed error
+	if value != "" {
+		// A plain text entry left behind would win over the one just saved.
+		if err := writePlain(id, ""); err != nil {
+			failed = fmt.Errorf("remove the old plain text credential: %w", err)
+		}
 	}
 	// The old entries are superseded. After a removal they must go too, or one
 	// would come back. After a save the new entry shadows them, so failure only logs.
-	var failed error
 	for _, legacy := range legacyCredentialServices {
 		if err := writeCredential(legacy, id, ""); err != nil {
 			if value == "" {

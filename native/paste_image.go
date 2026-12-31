@@ -123,7 +123,7 @@ func (a *nativeApp) pasteImage(t *tab, image []byte) {
 func uploadImage(files *fileSession, image []byte) (string, error) {
 	dir := path.Join("/tmp", "kaliumterm-paste-"+storage.NewRecordID())
 	name := path.Join(dir, storage.NewRecordID()+".png")
-	err := files.run(dir, func(client *sftpClient) error {
+	err := files.run(dir, func(client remoteClient) error {
 		if err := client.Mkdir(dir); err != nil {
 			return err
 		}

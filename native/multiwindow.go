@@ -221,6 +221,7 @@ func (a *nativeApp) moveTabThen(t *tab, to *nativeApp, at *tab, after bool, show
 	}
 	a.removeTab(t)
 	t.app = to
+	to.watchMacro(t)
 	if place < 0 {
 		place = len(to.tabs.Peek())
 	}

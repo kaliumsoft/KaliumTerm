@@ -109,7 +109,7 @@ func (a *nativeApp) openFiles(target fileTarget, title string) *filesWindow {
 	}
 	v.frame = newWindowFrame(func() *mygo.Window { return v.window })
 	v.window = mygo.NewWindow(framed(mygo.WindowOptions{
-		Title: "SFTP · " + title, Width: 1100, Height: 700, MinWidth: 640, MinHeight: 360,
+		Title: target.kind() + " · " + title, Width: 1100, Height: 700, MinWidth: 640, MinHeight: 360,
 		Content: ui.View(v.view),
 	}))
 	v.frame.track(v.window)
@@ -138,6 +138,7 @@ func (a *nativeApp) newFilesWindow(target fileTarget, title string) *filesWindow
 	v.active = ui.NewSignal(v.left)
 	v.session.challenge = v.askChallenge
 	v.session.secrets, v.session.ask = a.typedPasswords(target), v.askSecret
+	v.session.warn = v.warnPlain
 	return v
 }
 
@@ -694,7 +695,12 @@ func (v *filesWindow) conflict(ctx context.Context, name string) (conflictAnswer
 		if ctx.Err() != nil {
 			return
 		}
-		v.ask(&filePrompt{title: "File exists", lines: []textLine{{text: "This already exists on " + v.dest + ":"}, {plainText(name), true}}, canceled: func() { answers <- nil },
+		lines := []textLine{{text: "This already exists on " + v.dest + ":"}, {plainText(name), true}}
+		// A library file system member cannot be uploaded beside and renamed.
+		if v.target.FTP != "" && strings.HasPrefix(strings.ToUpper(name), "/QSYS.LIB/") {
+			lines = append(lines, textLine{text: "The member is written in place: if the upload fails, it is left incomplete."})
+		}
+		v.ask(&filePrompt{title: "File exists", lines: lines, canceled: func() { answers <- nil },
 			buttons: []fileButton{button("Skip", conflictAnswer{}), button("Skip all", conflictAnswer{all: true}),
 				button("Overwrite", conflictAnswer{overwrite: true}), button("Overwrite all", conflictAnswer{overwrite: true, all: true})}})
 	})
@@ -742,6 +748,25 @@ func (v *filesWindow) askChallenge(ctx context.Context, message string, echo boo
 			}
 		})
 		return "", false
+	}
+}
+
+// warnPlain asks before a password is sent unencrypted.
+func (v *filesWindow) warnPlain(ctx context.Context) bool {
+	answers := make(chan bool, 1)
+	v.post(func() {
+		if ctx.Err() == nil {
+			v.ask(&filePrompt{title: "Connect without encryption?",
+				message:  "Plain FTP sends your user name, password and files unencrypted: anyone on the network can read them.",
+				canceled: func() { answers <- false },
+				buttons:  []fileButton{{label: "Send unencrypted", danger: true, run: func(string) { answers <- true }}}})
+		}
+	})
+	select {
+	case ok := <-answers:
+		return ok
+	case <-ctx.Done():
+		return false
 	}
 }
 
@@ -865,7 +890,7 @@ func (v *filesWindow) view() {
 		return false
 	}).Children(func() {
 		if v.frame != nil {
-			v.frame.titleBar(func() { ui.Text("SFTP · " + v.title).Style(paneTitle) })
+			v.frame.titleBar(func() { ui.Text(v.target.kind() + " · " + v.title).Style(paneTitle) })
 		}
 		ui.Box().Style(workspaceStyle).Children(func() {
 			ui.SplitPercent(v.ratio, v.left.view, v.right.view).Gap(8).Reset(50).Style(fillStyle)

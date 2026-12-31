@@ -13,7 +13,7 @@ import (
 	"kaliumterm/storage"
 )
 
-var connectProtocols = []string{"SSH", "Telnet", "3270", "Serial", "SFTP"}
+var connectProtocols = []string{"SSH", "Telnet", "3270", "5250", "Serial", "SFTP", ftpExplicit, ftpImplicit, ftpPlain}
 
 // connectForm is the Connect dialog's state, which outlives the dialog as
 // the web form did: it resets after a connection.
@@ -23,6 +23,9 @@ type connectForm struct {
 	destination *ui.Signal[string]
 	port        *ui.Signal[string]
 	forward     *ui.Signal[string]
+	sshPort     *ui.Signal[string] // a 5250 host's file ports
+	ftpPort     *ui.Signal[string]
+	startTLS    *ui.Signal[bool] // for a 5250 host
 	problem     *ui.Signal[string]
 	busy        *ui.Signal[bool]
 	devices     *ui.Signal[[]string]
@@ -31,7 +34,7 @@ type connectForm struct {
 func newConnectForm() *connectForm {
 	return &connectForm{
 		open: ui.NewSignal(false), protocol: ui.NewSignal("SSH"), destination: ui.NewSignal(""),
-		port: ui.NewSignal(""), forward: ui.NewSignal(""), problem: ui.NewSignal(""), busy: ui.NewSignal(false),
+		port: ui.NewSignal(""), forward: ui.NewSignal(""), sshPort: ui.NewSignal(""), ftpPort: ui.NewSignal(""), startTLS: ui.NewSignal(false), problem: ui.NewSignal(""), busy: ui.NewSignal(false),
 		devices: ui.NewSignalFunc([]string(nil), slices.Equal[[]string]),
 	}
 }
@@ -41,6 +44,9 @@ func (f *connectForm) reset() {
 	f.destination.Set("")
 	f.port.Set("")
 	f.forward.Set("")
+	f.sshPort.Set("")
+	f.ftpPort.Set("")
+	f.startTLS.Set(false)
 	f.problem.Set("")
 }
 
@@ -90,7 +96,7 @@ func connectRequest(protocol, destination, port string) (options sessionOptions,
 		return options, nil, fmt.Errorf("Enter an SSH host or config alias")
 	}
 	port = strings.TrimSpace(port)
-	if protocol == "3270" && port == "" {
+	if (protocol == "3270" || protocol == "5250") && port == "" {
 		port = strconv.Itoa(storage.Default3270Port)
 	}
 	if protocol == "Serial" {
@@ -112,9 +118,23 @@ func connectRequest(protocol, destination, port string) (options sessionOptions,
 	switch protocol {
 	case "SFTP":
 		return options, &fileTarget{Destination: destination, Port: uint16(number)}, nil
+	case ftpExplicit, ftpImplicit, ftpPlain:
+		return options, &fileTarget{Destination: destination, Port: uint16(number), FTP: protocol}, nil
 	default:
 		return sessionOptions{Protocol: strings.ToLower(protocol), Address: destination, Port: uint16(number)}, nil, nil
 	}
+}
+
+// optionalPort is a port typed, or 0 for none.
+func optionalPort(port string) (uint16, error) {
+	if port = strings.TrimSpace(port); port == "" {
+		return 0, nil
+	}
+	n, err := strconv.ParseUint(port, 10, 16)
+	if err != nil {
+		return 0, fmt.Errorf("Enter a port from 1 to 65535")
+	}
+	return uint16(n), nil
 }
 
 func (a *nativeApp) submitConnect() {
@@ -135,8 +155,21 @@ func (a *nativeApp) submitConnect() {
 		a.openFiles(*target, title)
 		return
 	}
-	if options.Protocol == storage.Protocol3270 {
+	if options.Protocol == storage.Protocol3270 || options.Protocol == storage.Protocol5250 {
 		options.ForwardID = f.forward.Peek()
+	}
+	if options.Protocol == storage.Protocol5250 {
+		options.StartTLS = f.startTLS.Peek()
+		if options.StartTLS && strings.TrimSpace(f.port.Peek()) == "" {
+			options.Port = 23 // STARTTLS begins in plain Telnet; 992 is implicit TLS
+		}
+		if options.SSHPort, err = optionalPort(f.sshPort.Peek()); err == nil {
+			options.FTPPort, err = optionalPort(f.ftpPort.Peek())
+		}
+		if err != nil {
+			f.problem.Set(err.Error())
+			return
+		}
 	}
 	f.busy.Set(true)
 	a.start(options, func(info sessionInfo, err error) {
@@ -187,6 +220,12 @@ func (a *nativeApp) connectDialog() {
 				if f.protocol.Get() == "3270" {
 					return "TN3270 host"
 				}
+				if f.protocol.Get() == "5250" {
+					return "TN5250 host"
+				}
+				if isFTP(f.protocol.Get()) {
+					return "FTP host, or user@host"
+				}
 				return "Host or SSH config alias"
 			})
 			placeholder := func() string {
@@ -197,6 +236,8 @@ func (a *nativeApp) connectDialog() {
 					return "example.com"
 				case "3270":
 					return "mainframe.example.com"
+				case "5250", ftpExplicit, ftpImplicit, ftpPlain:
+					return "ibmi.example.com"
 				}
 				return "user@example.com"
 			}
@@ -223,13 +264,32 @@ func (a *nativeApp) connectDialog() {
 					return "23"
 				case "3270":
 					return "992 (TLS) or 23"
+				case "5250":
+					if f.startTLS.Get() {
+						return "23"
+					}
+					return "992 (TLS) or 23"
+				case ftpExplicit, ftpPlain:
+					return "21"
+				case ftpImplicit:
+					return "990"
 				}
 				return "22"
 			}).Label("Port")
 		})
-		ui.Show(func() bool { return f.protocol.Get() == storage.Protocol3270 }, func() {
+		ui.Show(func() bool { p := f.protocol.Get(); return p == storage.Protocol3270 || p == storage.Protocol5250 }, func() {
 			ui.Text(forwardField.label)
 			a.referenceSelect(f.forward, forwardField, "")
+		})
+		ui.Show(func() bool { return f.protocol.Get() == storage.Protocol5250 }, func() {
+			ui.Checkbox(f.startTLS, "Use STARTTLS")
+			ui.Row().Style(s.Gap(8)).Children(func() {
+				ui.TextInput(f.sshPort).Placeholder("SSH port for SFTP: 22").Label("SSH port").Style(s.Grow(1), s.MinWidth(0))
+				ui.TextInput(f.ftpPort).Placeholder("FTP port: 21").Label("FTP port").Style(s.Grow(1), s.MinWidth(0))
+			})
+		})
+		ui.Show(func() bool { return f.protocol.Get() == ftpPlain }, func() {
+			ui.Text("Plain FTP sends your password and files unencrypted.").Style(errorText)
 		})
 		ui.Show(func() bool { p := f.protocol.Get(); return p == "SSH" || p == "SFTP" }, func() {
 			ui.Text("Uses your OpenSSH keys, agent and known hosts.").Style(mutedText)

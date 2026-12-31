@@ -95,7 +95,7 @@ Run the executable to open the KaliumTerm window. Started from a terminal, it re
 - **A ≡ menu** with New local shell, Connect…, Sessions (a list of open sessions in this window) and Library.
 - **Library and SFTP buttons.** **SFTP** lists your saved SSH hosts and connected SSH sessions, with a search box. Click one to open its files in a window with two panes: this computer on the left, the host on the right. **Quick connect** browses any other server: type `user@host` or an SSH config alias, and a port if needed.
 - **SFTP window.** Start it from the SFTP button, or from the menu of a session tab once that session is connected. SFTP logs in on its own connection. It uses the password you typed in the session, which KaliumTerm keeps only in memory, or the saved one, and otherwise asks. One-time codes are always asked for. **Tab** switches panes, **Enter** opens a folder and **Backspace** goes up. Mark items with **Insert** or Ctrl+click (Command on macOS), or a range with Shift+click. **F2** renames, **F3** shows file info, **F5** copies and **F6** moves to the other side (this computer on the left, the server on the right), **F7** makes a folder, **F8** deletes, **F10** closes, and Ctrl+R lists again. Each has a button too, and right-clicking an entry shows the same actions. The Copy and Move buttons and menu items name where the files go, and before anything is transferred KaliumTerm shows the full source and destination paths. A moved file is deleted only after its copy has the same size. Drag entries from one pane to the other to copy them, or drop files from your file manager on the host's pane. Folders are copied, moved and deleted with their contents. Symbolic links are never followed: copying skips them. Transfers queue, and you can keep browsing or use your terminals meanwhile.
-- **A + button** after the tabs. It opens **Library** on Hosts. Choose a saved host or **Quick connect…** for SSH, Telnet, 3270, Serial or SFTP.
+- **A + button** after the tabs. It opens **Library** on Hosts. Choose a saved host or **Quick connect…** for SSH, Telnet, 3270, 5250, Serial or SFTP.
 - **A menu bar with shortcuts:**
   - New local shell: Ctrl+Shift+T
   - Connect…: Ctrl+Shift+N
@@ -121,6 +121,89 @@ Hosts show an icon for their operating system in the cards and in the Library.
 Closing a running session asks first. **Don't ask again** stops the question: for a saved host it sets `skip_close_confirm` on that host; for other sessions it sets it in the settings.
 
 An SSH host can have its own **Download folder**, for the files you download from its terminal; set or clear it in the host editor. If you picked another folder with **Change folder…** during a session, closing the session, its window or KaliumTerm offers to save it for the host. Nothing is saved unless you say so, and nothing is asked when the system shuts down or you log out.
+
+### Connect to a 5250 host
+
+Choose **5250** in **Quick connect** or **Library → Hosts → Add host**, for IBM i (AS/400) hosts. Support is early. A blank port defaults to `992` with TLS; other ports use a plain connection. **Use STARTTLS**, in Quick connect and on saved hosts, upgrades the connection to TLS before anything else is sent, and fails if the host does not offer it. Saved hosts can set the screen model, code page, device name, TLS options, automatic sign-on and a local port forward. The **Keepalive interval** in Settings applies to 5250 connections too.
+
+**Code pages** (CCSID, saved hosts): 037 (the default), 273, 277, 278, 280, 284, 285, 297, 424, 500, 870, 871, 875, 1025, 1026, 1047, 1112, 1140–1149 and the double-byte ones below. Hebrew (424) text shows in the order the host sends it.
+
+**STARTTLS, printer sessions, the graphical interface, the code pages other than 037, automatic sign-on, keepalive and Roll Left/Right have not been tried against a real host.**
+
+- **Automatic sign-on** (saved hosts, off by default) skips the sign-on display, if the host allows it (system value `QRMTSIGN`). It uses the host's user name, or its identity's, and the password saved with it; program, menu and current library are optional. Set **Host password level** to the host's `QPWDLVL`: the default, 2 or 3, keeps the password's case, and 0 or 1 uppercases it. **A wrong level counts as a failed sign-on, and a few of those disable the user.** With TLS the password travels inside it; without TLS only an encrypted substitute is sent, which is weak by today's standards, so prefer TLS. A refusal shows the host's code, such as `0004` (invalid password). The password is tried once: these sessions never reconnect by themselves, so use **Reconnect** yourself.
+
+- **Graphical interface** (saved hosts, off by default) lets the host send windows, menus, radio buttons, check boxes, push buttons and scroll bars. They are drawn as text characters. Move to a choice with the arrows or Tab, then press Space or its letter or number to select it, Delete to deselect it, or Enter. Clicking a choice selects it (check boxes toggle). A paste stops at a selection field.
+- **Double-byte code pages**: 930, 933, 935, 937, 939, 1364, 1388, 1399, 5026 and 5035, with model 0 only. Full-width characters can be typed and pasted where the field takes them; `X WRONG WIDTH` means the position takes the other width (press Esc).
+- **Printer session**: give a saved host a **Printer output file** (full path). Print jobs are appended to it, as text with form feeds between pages; a new file is private to you. **Device name** names the printer device. **Host print transform**, such as `*HPII`, makes the host convert the data, which is then saved unchanged. **Printer font** sets IBMFONT. A refusal by the host shows its code, such as `8902` (device not available). The session takes no typing, and does not reconnect after the file cannot be written.
+
+| Key | Action |
+| --- | --- |
+| Enter, Tab, Shift+Tab, arrows, Home, Backspace, Del, Ins | as labelled |
+| F1–F12, Shift+F1–F12 | F1–F24 (also Esc then `1`–`9` `0` `-` `=` for F1–F12, and Ctrl+A then F1–F12 for F13–F24) |
+| PgUp, PgDn | Roll Down, Roll Up |
+| Ctrl+PgUp, Ctrl+PgDn | Roll Left, Roll Right |
+| Ctrl+Left, Ctrl+Right | Previous word, next word |
+| Esc, Alt+R | Reset |
+| Ctrl+X, Ctrl+K | Field Exit, Field Minus |
+| End or Ctrl+E | Erase EOF |
+| Shift+Enter, Alt+N or Ctrl+N | New Line |
+| Alt+C or Ctrl+L | Clear |
+| Alt+A, Alt+S or Ctrl+O, Ctrl+U | Attn, SysReq, Help |
+| Alt+D, Alt+E | Dup, Erase Input |
+
+Ctrl+A is a prefix: Ctrl+A then a letter does the same as Alt+letter. A paste never sends Enter or a function key, even when it fills a field that would send Enter if typed. Text that does not fit a field flows into the next one; tabs and new lines move between fields. Text left over after the last field is dropped, and `X PASTE STOPPED` shows.
+
+A **keypad** below the terminal has F1–F24, PA1–PA3, the attention and field keys, Print, Roll Up, Down, Left and Right, previous and next word, and the cursor keys. Scroll it sideways in a narrow pane. PA1–PA3 and Print have no default key binding.
+
+#### 5250 screen
+
+The screen actions are in **Screen**, in the session's tab menu and in the terminal's menu (Shift and secondary click). Each can also be bound to a key in **Settings → 5250**.
+
+- **Hotspots** (on): `http` and `https` addresses, e-mail addresses and legends such as `F3=Exit` are underlined. A click opens the address, or sends the function key. Only web and e-mail addresses open, and only with link opening on. Addresses in input fields, hidden fields or wrapped over two rows are not detected.
+- **Mouse**: a double click sends Enter, and the wheel sends Roll Up and Roll Down. Each can be turned off.
+- **Selection**: drag over the screen to select a rectangle, then **Copy selected area** or **Sum selected area…**. The sum adds the words that are numbers, with a trailing or leading minus, and says how many other words it skipped. Choose the decimal and grouping separators in **Settings → 5250**. Shift and drag still selects whole lines.
+- **Save as text** and **Save as PNG image** save the screen; **Copy screen** copies it. Hidden fields stay blank. An existing file is replaced only after you agree.
+- **Print to PDF**: KaliumTerm cannot send a screen to a printer, so this saves one A4 landscape page. Characters outside Western European print as `?`.
+- **Ruler** underlines the cursor's row, **Crosshair** shades its row and column, and **Column separators** shows a dot in blank column separator positions.
+- **Hex map** shows the session's code page; click a character to type it. It is not available for double-byte code pages.
+- **Display messages** types `DSPMSG` and presses Enter, replacing what the command line holds. It works only with the cursor on a command line (after `===>`).
+- **Keypad buttons**: choose which show in **Settings → 5250**.
+
+Closing a running session asks first, so there is no separate sign-off question.
+
+#### Change 5250 keys
+
+**Settings → 5250** lists every action with its keys. **Add key…** then press the key; if it is already bound, you are asked before it moves. A key button with **×** removes that binding. **Reset to defaults…** restores the table above and removes macro keys. A key is refused, with the reason, when it types text, when a 5250 session cannot tell it from another key (such as Ctrl+I and Tab), or when KaliumTerm or the terminal uses it (such as Shift+Insert). On macOS, Alt (Option) combinations cannot be bound.
+
+#### 5250 macros
+
+In a 5250 session's tab menu, **Macros → Record macro** records what you type and the actions you use, from the keyboard or the keypad. **Stop and save…** names it. Play it from **Macros**, from a key bound in **Settings → 5250**, or on connect with a saved host's **Run macro on connect**. Rename and delete macros in **Settings → 5250**.
+
+- **Passwords are never saved.** A paste that may reach a hidden field counts as typing into one. Recording ends at the first character typed into a hidden field. Playback stops there for you to type and continue by hand. Text typed into visible fields is saved as typed.
+- Playback waits for the keyboard to unlock after each key sent to the host. It stops on a keyboard error, when the session ends, and when you press a key or choose **Cancel macro**. That key is not sent. Progress shows above the keypad and in the status line.
+- A macro plays only in its own session, even with **Send keystrokes** on.
+- Macros and key changes are saved in `tn5250.json`, in the folder of the saved data, readable only by you. If the file cannot be read, the default keys apply and the file is left unchanged.
+
+#### Files on an IBM i host
+
+A saved 5250 host has **SFTP** and **FTP** buttons in the Library and in the SFTP picker. A connected 5250 session's tab menu has **Start SFTP** and **Start FTP**. **Quick connect** takes SFTP or any FTP mode. All open the same two-pane window as SFTP.
+
+- **SFTP** uses SSH on the same address, so the host needs `sshd`. It reaches the IFS. The port is 22 unless you set **SSH port** (PUB400, for example, uses 2222). It logs in as SSH always does, with the host's identity if it has one. The saved 5250 password is never sent.
+- **FTP** needs no SSH. **FTPS explicit** (AUTH TLS, port 21) is the default; **FTPS implicit** uses port 990. The certificate is verified, unless the host accepts any certificate, and data connections are encrypted too. There is no fallback to plain text. **Plain FTP** sends your password and files unencrypted, and asks before it does. Set **FTP port** and **FTP security** on the host. FTP logs in with the host's user name, or its identity's, and the saved password; otherwise it asks. Only passive mode and binary transfers are used.
+- On IBM i, FTP uses IFS path names (`SITE NAMEFMT 1`), so libraries are under `/QSYS.LIB`, as in `/QSYS.LIB/MYLIB.LIB/QCLSRC.FILE`. Members are written in place, so a failed upload can leave one incomplete. The server does not convert the text: files arrive as their bytes are.
+- A host reached through a port forward has no file buttons that work: use **Quick connect** with the address and port that serve files.
+
+#### IBM i data
+
+**IBM i data…** is in the tab menu of a connected 5250 session, and in the **More** menu of a saved 5250 host. It works over FTP only, with the host's FTP security, port and login.
+
+- **Export a file member.** Enter `LIBRARY/FILE` or `LIBRARY/FILE.MEMBER` and choose **Load file**. Check the fields to keep, then save as CSV, Excel (`.xlsx`) or HTML.
+- **Export a query.** Enter one `SELECT` or `WITH` statement in printable ASCII, without comments, and choose **Run query**. Statements that change data (including `FINAL TABLE (INSERT …)`) and `QCMDEXC` are refused. This prevents accidents; it is not a permission check, so a function your statement calls can still change things.
+- **Spooled files.** **List spooled files** shows your newest 500. **Open** reads one, to save as text or PDF. Nothing is deleted or held. The PDF starts a new page every 66 lines, because the host's text does not mark page breaks.
+
+The host does the conversion: KaliumTerm sends CL commands with FTP `RCMD`, and `CPYTOIMPF` writes a UTF-8 file, so packed, zoned, binary and date fields arrive as text. Data in CCSID 65535 fields is not converted. The temporary file is in a private folder `/tmp/kaliumterm-…`, which is removed afterwards with the objects made in `QTEMP`; if that fails, the message names what remains. A result is limited to 64 MiB and 200,000 records, and a single command to about two minutes. In CSV, text that a spreadsheet would read as a formula gets a leading apostrophe; in Excel files, text is stored as text.
+
+This needs IBM i authority to run `MKDIR`, `CPYTOIMPF` and, for queries and spooled files, `RUNSQL`.
 
 ### Connect to a 3270 host
 
@@ -156,7 +239,7 @@ Built-in SSH ignores OpenSSH configuration. Use **System OpenSSH** for aliases, 
 
 Changing a saved host’s address, port, protocol, username or identity disconnects its previous host password. Save the new password from the host’s **Password** action. Credentials on a shared identity remain with that identity.
 
-The serial and local terminal transports use the operating system directly. Linux credential storage requires `secret-tool`. Build with cgo enabled on macOS to use the native Keychain.
+The serial and local terminal transports use the operating system directly. Linux saves passwords in the system keyring with `secret-tool` (package `libsecret-tools`). Without it, KaliumTerm warns and saves them unencrypted one file per password in the `secrets` folder of its config folder, readable only by your user. Build with cgo enabled on macOS to use the native Keychain.
 
 ## Library
 

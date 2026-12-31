@@ -21,6 +21,7 @@ import (
 
 	"kaliumterm/credential"
 	tr "kaliumterm/internal/sshtransport"
+	"kaliumterm/internal/vt5250"
 	"kaliumterm/putty"
 	"kaliumterm/storage"
 	"kaliumterm/termius"
@@ -69,7 +70,7 @@ func (w *workspace) openSession(ctx context.Context, request sessionOptions, rep
 	if err := w.prepareSession(&prepared); err != nil {
 		return sessionInfo{}, err
 	}
-	if prepared.Protocol == storage.Protocol3270 && prepared.ForwardID != "" {
+	if (prepared.Protocol == storage.Protocol3270 || prepared.Protocol == storage.Protocol5250) && prepared.ForwardID != "" {
 		if err := w.ensureLocalForward(ctx, prepared.ForwardID, showForward); err != nil {
 			return sessionInfo{}, fmt.Errorf("start port forward: %w", err)
 		}
@@ -79,7 +80,11 @@ func (w *workspace) openSession(ctx context.Context, request sessionOptions, rep
 
 // writeInput sends data to the session's program. Windows shells without a
 // pseudo-console read CRLF line endings.
-func (s *session) writeInput(data []byte) error {
+func (s *session) writeInput(data []byte) error { return s.writeInputFrom(data, false) }
+
+// writeInputFrom is writeInput. copied says the data was typed in another
+// session, where it must not play this one's 5250 macros.
+func (s *session) writeInputFrom(data []byte, copied bool) error {
 	if t, ok := s.input.(*mainframeTerminal); ok {
 		s.inputMu.Lock()
 		var err error
@@ -96,7 +101,11 @@ func (s *session) writeInput(data []byte) error {
 	s.inputMu.Lock()
 	var err error
 	if !s.noteInput(data) {
-		_, err = s.input.Write(data)
+		if midrange, ok := s.input.(*vt5250.Terminal); ok && copied {
+			_, err = midrange.WriteCopied(data)
+		} else {
+			_, err = s.input.Write(data)
+		}
 	}
 	s.inputMu.Unlock()
 	if err != nil {
@@ -608,9 +617,15 @@ type fileTarget struct {
 	Host        string
 	Destination string
 	Port        uint16
+	FTP         string // "" for SFTP, else one of the FTP modes
 }
 
 func (w *workspace) prepareFileTarget(target fileTarget) (sessionOptions, error) {
+	if w.store != nil && target.Host != "" {
+		if host, ok := w.store.Host(target.Host); ok && host.Protocol == storage.Protocol5250 {
+			return w.midrangeSSH(host)
+		}
+	}
 	options := sessionOptions{HostID: target.Host, Destination: target.Destination, Protocol: "ssh", Port: target.Port}
 	if err := w.prepareSession(&options); err != nil || options.Protocol != "ssh" {
 		if err == nil {

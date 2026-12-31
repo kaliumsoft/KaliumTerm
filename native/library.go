@@ -1,6 +1,7 @@
 package native
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"kaliumterm/credential"
 	"kaliumterm/serial"
 	"kaliumterm/storage"
 )
@@ -65,39 +67,66 @@ type collectionSpec struct {
 	fields     []fieldSpec
 }
 
+const (
+	passwordMixed = "2 or 3 (mixed case)"
+	passwordUpper = "0 or 1 (uppercased)"
+)
+
+// The TN5250 CCSIDs.
+var (
+	midrangeDBCS      = []string{"930", "933", "935", "937", "939", "1364", "1388", "1399", "5026", "5035"}
+	midrangeCodePages = append([]string{"037", "273", "277", "278", "280", "284", "285", "297", "424", "500", "870", "871", "875",
+		"1025", "1026", "1047", "1112", "1140", "1141", "1142", "1143", "1144", "1145", "1146", "1147", "1148", "1149"}, midrangeDBCS...)
+)
+
 const systemEngine = "System OpenSSH"
 const previewEngine = "Built-in SSH (Preview)"
 
-var forwardField = forProtocols(fieldOf("forward_id", "Start local port forward first", "@rules", nil), storage.Protocol3270)
+var forwardField = forProtocols(fieldOf("forward_id", "Start local port forward first", "@rules", nil), storage.Protocol3270, storage.Protocol5250)
 
 var libraryCollections = []collectionSpec{
 	{"hosts", "Hosts", []fieldSpec{
-		field("label", "Label"), choice("protocol", "Protocol", storage.ProtocolSSH, storage.ProtocolTelnet, storage.Protocol3270, storage.ProtocolSerial, storage.ProtocolLocal),
+		field("label", "Label"), choice("protocol", "Protocol", storage.ProtocolSSH, storage.ProtocolTelnet, storage.Protocol3270, storage.Protocol5250, storage.ProtocolSerial, storage.ProtocolLocal),
 		forProtocols(choice("ssh_engine", "SSH engine", systemEngine, previewEngine), storage.ProtocolSSH),
 		forProtocols(fieldOf("ssh_agent", "Use SSH agent instead of the selected key", "checkbox", false), storage.ProtocolSSH),
-		forProtocols(field("address", "Address"), storage.ProtocolSSH, storage.ProtocolTelnet, storage.Protocol3270),
+		forProtocols(field("address", "Address"), storage.ProtocolSSH, storage.ProtocolTelnet, storage.Protocol3270, storage.Protocol5250),
 		forProtocols(suggest(field("address", "Device"), func(storage.Data) []string { return serial.Devices() }), storage.ProtocolSerial),
 		forProtocols(suggest(fieldOf("baud", "Baud rate (blank for the Serial settings’)", "number", nil), func(storage.Data) []string { return baudChoices }), storage.ProtocolSerial),
 		forProtocols(suggest(field("shell", "Shell (blank for the system’s)"), func(storage.Data) []string { return localShellChoices() }), storage.ProtocolLocal),
 		forProtocols(fieldOf("port", "Port", "number", 22), storage.ProtocolSSH, storage.ProtocolTelnet),
-		forProtocols(fieldOf("port", "Port (992 uses TLS)", "number", storage.Default3270Port), storage.Protocol3270),
-		forProtocols(fieldOf("start_tls", "Use STARTTLS", "checkbox", nil), storage.Protocol3270),
-		forProtocols(choice("tls_min", "Minimum TLS version (1.1 and 1.0 are weak: old hosts only)", "1.2", "1.1", "1.0"), storage.Protocol3270),
-		forProtocols(fieldOf("tls_insecure", "Accept any certificate (unsafe: the server is not verified)", "checkbox", nil), storage.Protocol3270),
+		forProtocols(fieldOf("port", "Port (992 uses TLS; STARTTLS normally uses 23)", "number", storage.Default3270Port), storage.Protocol3270, storage.Protocol5250),
+		forProtocols(fieldOf("start_tls", "Use STARTTLS", "checkbox", nil), storage.Protocol3270, storage.Protocol5250),
+		forProtocols(choice("tls_min", "Minimum TLS version (1.1 and 1.0 are weak: old hosts only)", "1.2", "1.1", "1.0"), storage.Protocol3270, storage.Protocol5250),
+		forProtocols(fieldOf("tls_insecure", "Accept any certificate (unsafe: the server is not verified)", "checkbox", nil), storage.Protocol3270, storage.Protocol5250),
 		forwardField,
 		forProtocols(choice("model", "Model (2: 24×80, 3: 32×80, 4: 43×80, 5: 27×132)", "2", "3", "4", "5"), storage.Protocol3270),
 		forProtocols(choice("code_page", "Code page", "037", "1047", "1140", "930", "933", "935", "937", "939"), storage.Protocol3270),
+		forProtocols(choice("model", "Model (0: 24×80, 1: also 27×132)", "0", "1"), storage.Protocol5250),
+		forProtocols(choice("code_page", "Code page (930–939, 1364, 1388, 1399, 5026 and 5035 are double-byte: model 0 only)", midrangeCodePages...), storage.Protocol5250),
+		forProtocols(fieldOf("enhanced", "Graphical interface (windows, menus, buttons)", "checkbox", nil), storage.Protocol5250),
+		forProtocols(field("lu_names", "Device name"), storage.Protocol5250),
+		forProtocols(fieldOf("macro", "Run macro on connect", "macro", nil), storage.Protocol5250),
 		forProtocols(field("lu_names", "LU names (comma-separated)"), storage.Protocol3270),
 		forProtocols(field("tn3270_term_type", "Terminal type override"), storage.Protocol3270),
 		forProtocols(fieldOf("typeahead", "Typeahead", "checkbox", nil), storage.Protocol3270),
 		forProtocols(fieldOf("null_space", "Null space", "checkbox", nil), storage.Protocol3270),
 		forProtocols(fieldOf("disable_tn3270e", "Disable TN3270E", "checkbox", nil), storage.Protocol3270),
-		forProtocols(field("printer_file", "Printer output file (makes this a printer session)"), storage.Protocol3270),
+		forProtocols(field("printer_file", "Printer output file (makes this a printer session)"), storage.Protocol3270, storage.Protocol5250),
+		forProtocols(field("printer_transform", "Printer: host print transform type and model, such as *HPII (blank: text)"), storage.Protocol5250),
+		forProtocols(field("printer_font", "Printer font (IBMFONT, blank: the host’s)"), storage.Protocol5250),
 		forProtocols(fieldOf("printer_associate", "Associate with the LU name(s)", "checkbox", nil), storage.Protocol3270),
-		forProtocols(field("username", "Username"), storage.ProtocolSSH, storage.ProtocolTelnet),
+		forProtocols(field("username", "Username"), storage.ProtocolSSH, storage.ProtocolTelnet, storage.Protocol5250),
+		forProtocols(fieldOf("auto_signon", "Sign on automatically with the user name and saved password", "checkbox", nil), storage.Protocol5250),
+		forProtocols(choice("password_level", "Host password level (QPWDLVL)", passwordMixed, passwordUpper), storage.Protocol5250),
+		forProtocols(field("signon_program", "Sign-on program (optional)"), storage.Protocol5250),
+		forProtocols(field("signon_menu", "Sign-on menu (optional)"), storage.Protocol5250),
+		forProtocols(field("signon_library", "Sign-on current library (optional)"), storage.Protocol5250),
+		forProtocols(fieldOf("ssh_port", "SSH port for SFTP (blank: 22)", "number", nil), storage.Protocol5250),
+		forProtocols(fieldOf("ftp_port", "FTP port (blank: 21, implicit TLS 990)", "number", nil), storage.Protocol5250),
+		forProtocols(choice("ftp_security", "FTP security", ftpExplicit, ftpImplicit, ftpPlain), storage.Protocol5250),
 		suggest(field("group", "Group"), storage.Data.Groups), field("tags", "Tags"),
 		forProtocols(fieldOf("key_id", "Key", "@keys", nil), storage.ProtocolSSH),
-		forProtocols(fieldOf("identity_id", "Identity", "@identities", nil), storage.ProtocolSSH),
+		forProtocols(fieldOf("identity_id", "Identity", "@identities", nil), storage.ProtocolSSH, storage.Protocol5250),
 		forProtocols(fieldOf("jump_id", "Jump host", "@hosts", nil), storage.ProtocolSSH),
 		forProtocols(fieldOf("startup_snippet", "Startup snippet", "@snippets", nil), storage.ProtocolSSH),
 		forProtocols(fieldOf("download_folder", "Download folder", "folder", nil), storage.ProtocolSSH),
@@ -440,7 +469,7 @@ func (a *nativeApp) libraryDialog() {
 func libraryCollectionDescription(key string) string {
 	switch key {
 	case "hosts":
-		return "Save SSH, Telnet, 3270, serial and local sessions here."
+		return "Save SSH, Telnet, 3270, 5250, serial and local sessions here."
 	case "identities":
 		return "Reusable usernames and SSH keys for saved hosts."
 	case "keys":
@@ -499,11 +528,16 @@ func (a *nativeApp) libraryRecords(key, search string, data storage.Data) {
 					fieldOf("include_secrets", "Import passwords and private keys", "checkbox", nil),
 				}, nil, func(value record) (func(), error) {
 					secrets, _ := value["include_secrets"].(bool)
+					plainSaves := credential.PlainSaves()
 					count, err := a.w.importTermius(text(value["path"]), secrets)
 					if err != nil && count == 0 {
 						return nil, err
 					}
+					plain := credential.PlainSaves() != plainSaves
 					return func() {
+						if plain {
+							a.notice.Set(credential.PlainWarning())
+						}
 						a.showImported(count, "records")
 						if err != nil {
 							a.library.message.Set(err.Error())
@@ -657,7 +691,7 @@ func (a *nativeApp) libraryHosts(list []record, search string, data storage.Data
 					ui.Text(detail).Style(smallMuted, s.SingleLine(true)).TooltipTruncated()
 				})
 				for _, action := range actions {
-					if action.label == "Connect" || action.label == "SFTP" || action.label == "Edit" {
+					if action.label == "Connect" || action.label == "SFTP" || action.label == "FTP" || action.label == "Edit" {
 						ui.Button(action.label).Label(action.label + " " + name).OnClick(a.libraryAction(action.run))
 					}
 				}
@@ -701,6 +735,22 @@ func (a *nativeApp) recordActions(key string, r record, name, id string) []recor
 			})
 			button("Verify keys", func() error {
 				a.verifyHostKeys(id, text(r["address"]))
+				return nil
+			})
+		}
+		if text(r["protocol"]) == storage.Protocol5250 {
+			open := func(ftp string) func() error {
+				return func() error {
+					a.library.open.Set(false)
+					a.openFiles(fileTarget{Host: id, FTP: ftp}, name)
+					return nil
+				}
+			}
+			button("SFTP", open(""))
+			button("FTP", open(cmp.Or(text(r["ftp_security"]), ftpExplicit)))
+			button("IBM i data", func() error {
+				a.library.open.Set(false)
+				a.openIBMiData(fileTarget{Host: id, FTP: cmp.Or(text(r["ftp_security"]), ftpExplicit)}, name)
 				return nil
 			})
 		}
@@ -776,7 +826,14 @@ func (a *nativeApp) recordActions(key string, r record, name, id string) []recor
 			request = a.openEditor("Save "+lower, []fieldSpec{fieldOf("secret", label+" (blank removes the saved value)", "password", nil)}, nil, func(value record) (func(), error) {
 				secret := text(value["secret"])
 				if secret != "" {
-					return nil, a.w.saveCredential(id, secret)
+					plainSaves := credential.PlainSaves()
+					if err := a.w.saveCredential(id, secret); err != nil {
+						return nil, err
+					}
+					if credential.PlainSaves() == plainSaves {
+						return nil, nil
+					}
+					return func() { a.notice.Set(credential.PlainWarning()) }, nil
 				}
 				return func() {
 					a.ask(&confirmRequest{title: "Remove the saved " + lower + "?", ok: "Remove", destructive: true,
@@ -953,7 +1010,8 @@ func (a *nativeApp) editorDialog() {
 // newEditorField holds a field's value, from the record's.
 func newEditorField(r *editorRequest, spec fieldSpec) editorField {
 	current := lookupField(r.values, spec.key)
-	if current == nil || (spec.key == "port" && !spec.shown(text(r.values["protocol"]))) {
+	// A port or choice of another protocol is not this one's.
+	if current == nil || ((spec.key == "port" || spec.kind == "select") && !spec.shown(text(r.values["protocol"]))) {
 		current = spec.fallback
 	}
 	f := editorField{spec: spec}
@@ -987,6 +1045,19 @@ func (a *nativeApp) editorControl(r *editorRequest, f editorField) {
 	ui.Column().Style(fieldStyle).Children(func() {
 		ui.Text(spec.label)
 		switch {
+		case spec.kind == "macro":
+			chosen := ui.NewSignal(cmp.Or(f.text.Peek(), noMacro))
+			ui.Watch(chosen.Get, func(name, _ string) {
+				if name == noMacro {
+					name = ""
+				}
+				f.text.Set(name)
+			})
+			options := append([]string{noMacro}, a.w.macroNames()...)
+			if !slices.Contains(options, chosen.Peek()) {
+				options = append(options, chosen.Peek())
+			}
+			ui.Select(chosen, options).Label(spec.label)
 		case spec.kind == "folder":
 			a.folderField(f.text)
 		case spec.kind == "select":
@@ -995,6 +1066,9 @@ func (a *nativeApp) editorControl(r *editorRequest, f editorField) {
 				ui.Show(func() bool { return f.text.Get() == previewEngine }, func() {
 					ui.Text("Built-in SSH ignores OpenSSH configuration. Enter a direct address and a username here or in the identity.").Style(smallMuted)
 				})
+			}
+			if spec.key == "password_level" {
+				ui.Text("For automatic sign-on. 0 or 1 uppercases the password. A wrong level counts as a failed sign-on, which can disable the user.").Style(smallMuted)
 			}
 		case strings.HasPrefix(spec.kind, "@"):
 			a.referenceSelect(f.text, spec, text(r.values["id"]))
