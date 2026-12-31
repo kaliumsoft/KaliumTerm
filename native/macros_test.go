@@ -161,6 +161,9 @@ func TestRefusedKeys(t *testing.T) {
 		key  ui.Key
 	}{{0, ui.KeyA}, {ui.Ctrl, ui.KeyI}, {ui.Ctrl, ui.KeyM}, {ui.Ctrl | ui.Shift, ui.KeyT}, {ui.Ctrl | ui.Shift, ui.KeyC},
 		{ui.Shift, ui.KeyInsert}, {ui.Super, ui.KeyF1}, {ui.Ctrl, ui.KeyComma}, {ui.Ctrl, ui.KeyBackspace}, {ui.Alt, ui.KeyEnter}} {
+		if runtime.GOOS == "darwin" && key.key == ui.KeyInsert {
+			continue // macOS does not paste with it, so it can be bound
+		}
 		if name, refusal := keyName(key.mods, key.key); name != "" || refusal == "" {
 			t.Errorf("%v %v: accepted as %s", key.mods, key.key, name)
 		}
