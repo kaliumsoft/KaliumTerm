@@ -3,7 +3,7 @@ module kaliumterm
 go 1.27.3
 
 require (
-	github.com/egoist/mygo v1.0.0-beta.17
+	github.com/egoist/mygo v1.0.0-beta.18
 	github.com/kaliumsoft/Kalium3270 v0.4.2
 	github.com/kaliumsoft/Kalium5250 v0.0.4
 	golang.org/x/crypto v0.62.0
